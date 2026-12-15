@@ -52,6 +52,7 @@ class MainActivity : Activity() {
     private lateinit var repeatEvery: EditText
     private lateinit var scanStatus: TextView
     private lateinit var listBox: LinearLayout
+    @Volatile private var scanProgress: String? = null
     private lateinit var minConf: EditText
     private lateinit var dryRun: CheckBox
     private val ruleChecks = LinkedHashMap<String, CheckBox>()
@@ -234,12 +235,15 @@ class MainActivity : Activity() {
             toast("Allow 'Notifications and gallery' first (Setup)")
             return
         }
-        toast("Scan started; progress shows in the Log")
+        scanProgress = "Scan started…"
+        refresh()
         runInBackground {
             val result = Sync.run(this) { msg ->
                 CleanLog.add(msg)
+                scanProgress = msg.removePrefix("sync: ")
                 runOnUiThread { refresh() }
             }
+            scanProgress = result.lineSequence().first().take(160)
             runOnUiThread { loadReview() }
             result
         }
@@ -480,7 +484,8 @@ class MainActivity : Activity() {
             "No run scheduled"
         }
         scanStatus.text = (if (Backend.isConnected(this)) "AI server connected" else "Connecting to the AI server…") +
-            "  •  ${LabelStore.get(this).labelCount()} photos labeled"
+            "  •  ${LabelStore.get(this).labelCount()} photos labeled" +
+            (scanProgress?.let { "\n$it" } ?: "")
         logView.text = CleanLog.read(6000).ifBlank { "(empty)" }
     }
 

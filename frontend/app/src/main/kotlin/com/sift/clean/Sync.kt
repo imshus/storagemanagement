@@ -60,7 +60,7 @@ object Sync {
                 }
                 store.putHash(im.id, im.size, im.modified, fresh)
                 hashed++
-                if (hashed % 250 == 0) progress("sync: hashed $hashed new images")
+                if (hashed % 250 == 0) progress("sync: step 1/2, reading photos: ${byHash.size + 1} of ${imgs.size}")
                 fresh
             }
             if (!byHash.containsKey(h)) byHash[h] = im
@@ -116,7 +116,7 @@ object Sync {
                 failsInRow = 0
                 if (err != null) progress("sync: part of an upload failed: ${err.take(200)}")
             }
-            if (batches % 5 == 0) progress("sync: $classified/${unknown.size} classified")
+            progress("sync: step 2/2, AI labeled $classified of ${unknown.size} new photos")
             return null
         }
 
