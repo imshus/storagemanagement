@@ -26,6 +26,20 @@ It listens on `0.0.0.0:8787`. On the phone, the server URL is your PC's Wi-Fi ad
 
 Without `OPENAI_API_KEY` the server starts with the **mock** provider, which only guesses from folder names. It is there to test the phone; never clean on mock labels.
 
+## Localhost (this PC only)
+
+```powershell
+npm run local
+```
+
+Listens on `http://localhost:8787` only; no other device on the network can reach it. If `PAIR_CODE` is not in `.env`, a new one is made for each run and printed in the console. `npm run dev` is the same, and also restarts on code changes. `npm start` is the network/production mode (Render uses it) and needs `PAIR_CODE`.
+
+Reaching it from Android:
+- Emulator: server URL `http://10.0.2.2:8787`.
+- Phone on USB: `adb reverse tcp:8787 tcp:8787`, then server URL `http://localhost:8787` on the phone.
+
+Check it in a browser: http://localhost:8787/health
+
 ## Try the LLM on one image
 
 ```powershell

@@ -10,7 +10,8 @@
   },
   "scripts": {
     "start": "node src/server.js",
-    "dev": "node --watch src/server.js",
+    "dev": "node --watch src/server.js --local",
+    "local": "node src/server.js --local",
     "test": "node --test",
     "try": "node scripts/try-image.js"
   },

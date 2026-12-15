@@ -242,21 +242,54 @@ export async function startServer(config, { log = console.log } = {}) {
   // A classify call with 50 images can take a few minutes.
   server.requestTimeout = 10 * 60_000;
   server.on('close', () => db.close());
-  await new Promise((resolve) => server.listen(config.port, config.host, resolve));
+  try {
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(config.port, config.host, resolve);
+    });
+  } catch (err) {
+    await db.close();
+    if (err.code === 'EADDRINUSE') {
+      err.message = `Port ${config.port} is already in use: another Sift server is probably running. Stop it (Ctrl+C in its window) or set PORT to another number.`;
+    }
+    throw err;
+  }
   return { server, db, provider };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const config = loadConfig();
+  // --local: listen on this PC only (http://localhost). Nothing on the network can
+  // reach it, so when PAIR_CODE is not set a fresh one is made for this run.
+  const local = process.argv.includes('--local');
+  if (local) config.host = '127.0.0.1';
+  let generatedPairCode = null;
+  if (local && !config.pairCode) {
+    generatedPairCode = randomBytes(6).toString('hex');
+    config.pairCode = generatedPairCode;
+  }
   const problems = checkConfig(config);
   if (problems.length) {
-    console.error(`Cannot start:\n- ${problems.join('\n- ')}\nCopy .env.example to .env and fill it in.`);
+    console.error(`Cannot start:\n- ${problems.join('\n- ')}\nCopy .env.example to .env and fill it in, or run "npm run local" for this PC only.`);
     process.exit(1);
   }
-  const { server, db, provider } = await startServer(config);
+  let started;
+  try {
+    started = await startServer(config);
+  } catch (err) {
+    console.error(`Cannot start: ${err.message}`);
+    process.exit(1);
+  }
+  const { server, db, provider } = started;
   const { port } = server.address();
   const where = db.kind === 'mongo' ? `mongo db=${db.databaseName}` : `sqlite ${config.dbPath}`;
-  console.log(`Sift backend on http://${config.host}:${port}  provider=${provider.name} model=${provider.model}  store=${where}`);
+  const shown = local ? 'localhost' : config.host;
+  console.log(`Sift backend on http://${shown}:${port}  provider=${provider.name} model=${provider.model}  store=${where}`);
+  if (local) {
+    console.log(`Local mode: only this PC can connect. Health check: http://localhost:${port}/health`);
+    console.log('  Android emulator: http://10.0.2.2:' + port + '   USB phone: run "adb reverse tcp:' + port + ' tcp:' + port + '", then http://localhost:' + port);
+    if (generatedPairCode) console.log(`  Pair code for this run: ${generatedPairCode}`);
+  }
   if (provider.name === 'mock') console.log('WARNING: mock provider guesses from folder names only. Set OPENAI_API_KEY for real labels.');
   const stop = () => {
     server.close();
