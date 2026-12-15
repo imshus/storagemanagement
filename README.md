@@ -14,4 +14,4 @@ To run the backend on the internet (no shared Wi-Fi needed), see [`DEPLOY.md`](D
 ## Quick start (local)
 1. Backend: `cd backend`, `npm install`, copy `.env.example` to `.env`, fill in `OPENAI_API_KEY`, `npm start`.
 2. Frontend: open `frontend/` in Android Studio, build and install the APK.
-3. In the app: **AI backend** card, enter `http://<PC IP>:8787`, tap **Connect**, then **Sync + classify now**.
+3. In the app: **AI backend** card, the server URL `https://phoneclean.amitaash.com` is prefilled, tap **Connect**, then **Sync + classify now**.

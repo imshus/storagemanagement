@@ -94,7 +94,7 @@ class MainActivity : Activity() {
             "AI backend",
             "The server asks the AI (LLM) what each photo is. Only 512px thumbnails are sent; the phone does all moving.",
         )
-        serverUrl = textField(ai, "Server URL", prefs().getString("server_url", null) ?: "https://", uri = true)
+        serverUrl = textField(ai, "Server URL", prefs().getString("server_url", null) ?: Backend.DEFAULT_URL, uri = true)
         aiStatus = label("", 13f, muted).apply { setPadding(0, dp(6), 0, 0) }.also { ai.addView(it) }
         wifiOnly = checkBox(ai, "Upload thumbnails on Wi-Fi only", prefs().getBoolean("wifi_only", true)) {
             prefs().edit().putBoolean("wifi_only", it).apply()

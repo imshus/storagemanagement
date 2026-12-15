@@ -15,13 +15,12 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
-    <!-- usesCleartextTraffic: lets the test build reach the backend over plain http on home Wi-Fi.
-         Use an https URL (and remove this) once the server is hosted on the internet. -->
+    <!-- Backend: https://phoneclean.amitaash.com. Plain http only for a local dev server (see res/xml). -->
     <application
         android:allowBackup="false"
         android:label="Sift Clean"
         android:requestLegacyExternalStorage="true"
-        android:usesCleartextTraffic="true"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
 
         <activity

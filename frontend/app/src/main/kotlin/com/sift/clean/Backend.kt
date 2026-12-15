@@ -14,6 +14,9 @@ object Backend {
 
     private class Body(val type: String, val bytes: ByteArray)
 
+    /** The hosted backend; prefilled in the app. Can be changed in the Server URL field. */
+    const val DEFAULT_URL = "https://phoneclean.amitaash.com"
+
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("clean", Context.MODE_PRIVATE)
 
     fun serverUrl(ctx: Context): String = prefs(ctx).getString("server_url", "") ?: ""
