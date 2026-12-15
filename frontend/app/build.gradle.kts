@@ -3,9 +3,21 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Backend URL from frontend/.env (BACKEND_URL=...), falling back to the hosted server.
+val backendUrl: String = rootProject.file(".env").takeIf { it.isFile }?.readLines()
+    ?.map { it.trim() }
+    ?.firstOrNull { it.startsWith("BACKEND_URL=") }
+    ?.substringAfter("=")?.trim()?.trim('"')?.trimEnd('/')
+    ?.takeIf { it.isNotEmpty() }
+    ?: "https://phoneclean.amitaash.com"
+
 android {
     namespace = "com.sift.clean"
     compileSdk = 36
+
+    buildFeatures {
+        buildConfig = true
+    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -18,6 +30,7 @@ android {
         targetSdk = 35
         versionCode = 5
         versionName = "0.5-ai"
+        buildConfigField("String", "BACKEND_URL", "\"$backendUrl\"")
     }
 
     buildTypes {

@@ -22,7 +22,7 @@ This app asks for All files access, so Google Play Protect may block the install
 
 ## Using the AI clean
 1. Put the backend on the internet (see `../DEPLOY.md`), or for local testing run it on a PC on the same Wi-Fi (`../backend/README.md`).
-2. In the app, **AI backend**: the server URL is already filled in (`https://phoneclean.amitaash.com`); tap **Connect**. For a backend on your own PC use `http://10.0.2.2:8787` (emulator) or `adb reverse tcp:8787 tcp:8787` + `http://localhost:8787` (USB phone); other plain-http addresses are blocked.
+2. In the app, **AI backend**: the server URL is already filled in from `frontend/.env` (`BACKEND_URL`, default `https://phoneclean.amitaash.com`); tap **Connect**. To point the app at another backend, change `BACKEND_URL` in `frontend/.env` (copy it from `.env.example` if missing) and rebuild. For a backend on your own PC use `http://10.0.2.2:8787` (emulator) or `adb reverse tcp:8787 tcp:8787` + `http://localhost:8787` (USB phone); other plain-http addresses are blocked.
 3. Tap **Sync + classify now** (Wi-Fi only by default). Progress goes to the Log. It can be stopped and re-run; finished images are never sent again.
 4. **AI summary** shows what the LLM found. **Clean rules**: tick the kinds to remove and the minimum confidence (70% or more).
 5. **Dry run is on by default**: **Run clean now** only logs what would move, with the AI's caption for each. Check that list, then untick Dry run and save.
