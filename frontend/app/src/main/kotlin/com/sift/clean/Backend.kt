@@ -124,7 +124,12 @@ object Backend {
             val stream = if (code in 200..299) c.inputStream else c.errorStream
             val text = stream?.use { it.readBytes().toString(Charsets.UTF_8) } ?: ""
             if (code !in 200..299) {
-                val msg = try { JSONObject(text).optString("error", text) } catch (_: Exception) { text }
+                val msg = try {
+                    JSONObject(text).optString("error", text)
+                } catch (_: Exception) {
+                    // Proxy error pages (nginx 413/502/504) are HTML: keep just the title.
+                    Regex("<title>(.*?)</title>", RegexOption.IGNORE_CASE).find(text)?.groupValues?.get(1) ?: text
+                }
                 throw ApiException(code, "HTTP $code from $path: ${msg.take(300)}")
             }
             return text
