@@ -89,7 +89,11 @@ object Sync {
             val unk = res.getJSONArray("unknown")
             for (i in 0 until unk.length()) unknown.add(unk.getString(i))
         }
-        if (unknown.isNotEmpty()) progress("sync: ${unknown.size} images need the AI, uploading thumbnails")
+        progress(
+            "sync: ${byHash.size - missing.size} already labeled on this phone, $fromServer reused from the server " +
+                "(MongoDB, no upload, no AI tokens), ${unknown.size} new for the AI",
+        )
+        if (unknown.isNotEmpty()) progress("sync: uploading thumbnails for ${unknown.size} new images")
 
         // 3. Thumbnails for the rest, in uploads of at most MAX_ITEMS images / MAX_BYTES.
         var classified = 0
@@ -148,7 +152,8 @@ object Sync {
         val left = unknown.size - classified
         return "SYNC: gallery=${imgs.size} unique=${byHash.size} newlyHashed=$hashed hashFailed=$hashFailed " +
             "fromServer=$fromServer classified=$classified failed=$failed left=$left" +
-            (if (stop != null) " stopped=($stop)" else "")
+            (if (stop != null) " stopped=($stop)" else "") +
+            "\nScan done. Open 'Review & delete' to choose what to remove."
     }
 
     /**

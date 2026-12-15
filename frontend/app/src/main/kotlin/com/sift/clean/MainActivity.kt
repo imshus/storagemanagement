@@ -2,6 +2,7 @@ package com.sift.clean
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -25,6 +26,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -54,6 +56,10 @@ class MainActivity : Activity() {
     private lateinit var minConf: EditText
     private lateinit var dryRun: CheckBox
     private val ruleChecks = LinkedHashMap<String, CheckBox>()
+    private lateinit var reviewBox: LinearLayout
+    private lateinit var deleteBtn: Button
+    private val reviewChecks = LinkedHashMap<String, CheckBox>()
+    private var lastReview: Engine.Review? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -108,6 +114,22 @@ class MainActivity : Activity() {
         space(ai, 8)
         ai.addView(secondary("AI spend so far") { runInBackground { spendLine() } })
 
+        // Review & delete
+        val rv = card(
+            "Review & delete",
+            "After a scan: see what the AI found and tick what to remove. Photos go to /SiftTrash " +
+                "(restorable for 7 days). ID cards, documents and personal photos are never listed.",
+        )
+        reviewBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        reviewBox.addView(label("Run a sync, then tap 'Show what was found'.", 13f, muted))
+        rv.addView(reviewBox)
+        space(rv, 8)
+        rv.addView(secondary("Show what was found") { loadReview() })
+        space(rv, 8)
+        deleteBtn = primary("Delete selected") { confirmDelete() }.also { rv.addView(it) }
+        space(rv, 8)
+        rv.addView(secondary("Empty trash for good") { confirmEmptyTrash() })
+
         // Clean rules
         val rc = card(
             "Clean rules",
@@ -158,6 +180,8 @@ class MainActivity : Activity() {
         log.addView(bar)
 
         setContentView(scroll, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        updateDeleteButton()
+        if (LabelStore.get(this).labelCount() > 0 && galleryOk()) loadReview()
     }
 
     override fun onResume() {
@@ -215,12 +239,145 @@ class MainActivity : Activity() {
         toast("Sync started; progress shows in the Log")
         val wifi = wifiOnly.isChecked
         runInBackground {
-            Sync.run(this, wifiOnly = wifi) { msg ->
+            val result = Sync.run(this, wifiOnly = wifi) { msg ->
                 CleanLog.add(msg)
                 runOnUiThread { refresh() }
             }
+            runOnUiThread { loadReview() }
+            result
         }
     }
+
+    // ------------------------------------------------------- review & delete
+
+    private fun reviewPct() = (minConf.text.toString().toIntOrNull() ?: 90).coerceIn(70, 100)
+
+    private fun loadReview() {
+        val pct = reviewPct()
+        Thread {
+            val r = try {
+                Engine.review(this, pct / 100.0)
+            } catch (e: Exception) {
+                CleanLog.add("REVIEW failed: ${e.javaClass.simpleName}: ${e.message}")
+                null
+            }
+            runOnUiThread {
+                if (r != null) showReview(r, pct)
+                refresh()
+            }
+        }.start()
+    }
+
+    private fun showReview(r: Engine.Review, pct: Int) {
+        lastReview = r
+        reviewBox.removeAllViews()
+        reviewChecks.clear()
+        reviewBox.addView(
+            label("${r.labeled} of ${r.total} photos scanned by the AI. Listing photos it is at least $pct% sure about.", 13f, muted),
+        )
+        if (r.byCategory.isEmpty()) {
+            reviewBox.addView(label("Nothing to remove at this confidence.", 14f, ink).apply { setPadding(0, dp(6), 0, 0) })
+        }
+        for ((cat, picks) in r.byCategory) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(4), 0, dp(4))
+            }
+            val cb = CheckBox(this).apply {
+                text = "${Rules.TRASHABLE[cat] ?: cat}: ${picks.size} (${mb(picks.sumOf { it.size })})"
+                textSize = 14f
+                setTextColor(ink)
+                setOnCheckedChangeListener { _, _ -> updateDeleteButton() }
+            }
+            row.addView(cb, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            val list = secondary("List") { showList(cat, picks) }.apply { minHeight = 0; minimumHeight = 0 }
+            row.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)))
+            reviewBox.addView(row)
+            reviewChecks[cat] = cb
+        }
+        if (r.protectedCounts.isNotEmpty()) {
+            val kept = r.protectedCounts.entries.joinToString { "${Rules.PROTECTED_NAMES[it.key] ?: it.key} ${it.value}" }
+            reviewBox.addView(label("Kept safe, never listed: $kept", 12f, good).apply { setPadding(0, dp(6), 0, 0) })
+        }
+        updateDeleteButton()
+    }
+
+    private fun selectedPicks(): List<Engine.Pick> {
+        val r = lastReview ?: return emptyList()
+        return reviewChecks.filter { it.value.isChecked }.flatMap { r.byCategory[it.key] ?: emptyList() }
+    }
+
+    private fun updateDeleteButton() {
+        val sel = selectedPicks()
+        deleteBtn.text = if (sel.isEmpty()) "Delete selected" else "Delete selected (${sel.size} photos, ${mb(sel.sumOf { it.size })})"
+        deleteBtn.isEnabled = sel.isNotEmpty()
+        deleteBtn.alpha = if (sel.isEmpty()) 0.5f else 1f
+    }
+
+    private fun showList(cat: String, picks: List<Engine.Pick>) {
+        val shown = picks.take(300)
+        val sb = StringBuilder()
+        for (p in shown) {
+            sb.append(String.format(Locale.US, "%.0f%%  %s\n", p.conf * 100, File(p.path).name))
+            if (p.caption.isNotBlank()) sb.append("      ").append(p.caption).append('\n')
+        }
+        if (picks.size > shown.size) sb.append("\n…and ${picks.size - shown.size} more")
+        AlertDialog.Builder(this)
+            .setTitle("${Rules.TRASHABLE[cat] ?: cat}: ${picks.size} photos")
+            .setMessage(sb.toString())
+            .setPositiveButton("Close", null)
+            .show()
+    }
+
+    private fun confirmDelete() {
+        val sel = selectedPicks()
+        if (sel.isEmpty()) {
+            toast("Tick at least one kind of photo")
+            return
+        }
+        if (!allFiles()) {
+            toast("Grant All files access first (Setup)")
+            return
+        }
+        val perCat = reviewChecks.filter { it.value.isChecked }.keys
+            .joinToString("\n") { "• ${Rules.TRASHABLE[it] ?: it}: ${lastReview?.byCategory?.get(it)?.size ?: 0}" }
+        AlertDialog.Builder(this)
+            .setTitle("Delete ${sel.size} photos?")
+            .setMessage(
+                "$perCat\n\n${sel.size} photos (${mb(sel.sumOf { it.size })}) will leave the gallery and go to /SiftTrash. " +
+                    "'Restore last clean' brings them back for 7 days; after that they are deleted for good.",
+            )
+            .setPositiveButton("Delete") { _, _ ->
+                runInBackground {
+                    val res = Engine.moveToTrash(this, sel)
+                    runOnUiThread { loadReview() }
+                    res
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun confirmEmptyTrash() {
+        Thread {
+            val (n, bytes) = Engine.trashSize()
+            runOnUiThread {
+                if (n == 0) {
+                    toast("Trash is empty")
+                    return@runOnUiThread
+                }
+                AlertDialog.Builder(this)
+                    .setTitle("Empty trash for good?")
+                    .setMessage("$n photos (${mb(bytes)}) in /SiftTrash will be deleted permanently. This cannot be undone.")
+                    .setPositiveButton("Delete for good") { _, _ -> runInBackground { Engine.emptyTrash(this) } }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+        }.start()
+    }
+
+    private fun mb(bytes: Long) = String.format(Locale.US, "%.1f MB", bytes / 1_048_576.0)
 
     private fun spendLine(): String {
         val s = Backend.stats(this)

@@ -136,23 +136,118 @@ object Engine {
         return sb.toString()
     }
 
+    // ------------------------------------------------------------ review & delete
+
+    /** One image the user may choose to remove. */
+    class Pick(val path: String, val size: Long, val hash: String, val conf: Double, val caption: String)
+
+    class Review(
+        val total: Int,
+        val labeled: Int,
+        /** Trashable category -> images whose best trashable label is that category, most sure first. */
+        val byCategory: LinkedHashMap<String, List<Pick>>,
+        /** Protected category -> images kept safe because the AI saw an ID card, document or person. */
+        val protectedCounts: Map<String, Int>,
+    )
+
+    /**
+     * Groups the labeled gallery by what the AI saw, for the user to pick what to delete.
+     * Images with a protected label >= PROTECT_AT, images restored before, and images the
+     * AI is less sure about than minConf are left out.
+     */
+    fun review(ctx: Context, minConf: Double): Review {
+        val store = LabelStore.get(ctx)
+        val imgs = Gallery.list(ctx)
+        val floor = maxOf(minConf, Rules.MIN_CONF_FLOOR)
+        val trashPath = trashRoot.canonicalPath
+        val groups = HashMap<String, ArrayList<Pick>>()
+        val safe = HashMap<String, Int>()
+        var labeled = 0
+        for (im in imgs) {
+            val x = labelFor(store, im) ?: continue
+            labeled++
+            val s = x.label.scores
+            val prot = Rules.PROTECTED.filter { (s[it] ?: 0.0) >= Rules.PROTECT_AT }.maxByOrNull { s[it] ?: 0.0 }
+            if (prot != null) { safe[prot] = (safe[prot] ?: 0) + 1; continue }
+            if (store.isKept(x.hash) || im.path.isBlank()) continue
+            if (File(im.path).canonicalPath.startsWith(trashPath)) continue
+            val best = Rules.TRASHABLE.keys.maxByOrNull { s[it] ?: 0.0 } ?: continue
+            val c = s[best] ?: 0.0
+            if (c < floor) continue
+            groups.getOrPut(best) { ArrayList() }.add(Pick(im.path, im.size, x.hash, c, x.label.caption))
+        }
+        val ordered = LinkedHashMap<String, List<Pick>>()
+        for (cat in Rules.TRASHABLE.keys) groups[cat]?.let { list -> ordered[cat] = list.sortedByDescending { it.conf } }
+        return Review(imgs.size, labeled, ordered, safe)
+    }
+
+    /** Moves the chosen images to SiftTrash/<day> (kept TRASH_DAYS days, restorable). */
+    fun moveToTrash(ctx: Context, picks: List<Pick>): String {
+        val r = moveFiles(ctx, picks.map { File(it.path) })
+        return "DELETE: moved ${r.first} images to SiftTrash (restorable for $TRASH_DAYS days), failed=${r.second}"
+    }
+
+    /** Images and bytes currently in SiftTrash. */
+    fun trashSize(): Pair<Int, Long> {
+        var n = 0
+        var bytes = 0L
+        trashRoot.listFiles()?.filter { it.isDirectory }?.forEach { d ->
+            d.walkTopDown().filter { it.isFile && !it.name.endsWith(".tsv") }.forEach { n++; bytes += it.length() }
+        }
+        return n to bytes
+    }
+
+    /** Permanently deletes everything in SiftTrash. Cannot be undone. */
+    fun emptyTrash(ctx: Context): String {
+        val (n, bytes) = trashSize()
+        var deleted = 0
+        trashRoot.listFiles()?.filter { it.isDirectory }?.forEach { d -> deleted += d.walkBottomUp().count { it.delete() } }
+        prefs(ctx).edit().remove("last_trash_day").apply()
+        return "TRASH EMPTIED: $n images (${bytes / (1024 * 1024)} MB) deleted for good ($deleted files and folders)"
+    }
+
+    /** Renames files into today's trash folder, writes the restore list, updates the gallery. */
+    private fun moveFiles(ctx: Context, files: List<File>): Pair<Int, Int> {
+        val day = dayStamp()
+        val dayDir = File(trashRoot, day)
+        val trashPath = trashRoot.canonicalPath
+        var moved = 0
+        var failed = 0
+        val manifest = StringBuilder()
+        val gone = ArrayList<String>()
+        for (src in files) {
+            if (src.canonicalPath.startsWith(trashPath)) continue
+            if (!src.isFile || !ensureTrashDir(dayDir)) { failed++; continue }
+            val dest = freeName(File(dayDir, src.name))
+            if (src.renameTo(dest)) {
+                moved++
+                gone.add(src.path)
+                manifest.append(src.path).append('\t').append(dest.path).append('\n')
+            } else {
+                failed++
+            }
+        }
+        if (manifest.isNotEmpty()) {
+            File(dayDir, "restore.tsv").appendText(manifest.toString())
+            prefs(ctx).edit().putString("last_trash_day", day).apply()
+        }
+        // Tell MediaStore the moved files are gone from the gallery.
+        if (gone.isNotEmpty()) MediaScannerConnection.scanFile(ctx, gone.toTypedArray(), null, null)
+        return moved to failed
+    }
+
     /** The scheduled AI job: move images matching the rules to SiftTrash/<day>, purge old days. */
     fun cleanByRules(ctx: Context): String {
         val rules = Rules.load(ctx)
         val dry = Rules.dryRun(ctx)
         val store = LabelStore.get(ctx)
         val imgs = Gallery.list(ctx)
-        val day = dayStamp()
-        val dayDir = File(trashRoot, day)
         val trashPath = trashRoot.canonicalPath
         var unlabeled = 0
         var matched = 0
-        var moved = 0
-        var failed = 0
         val byRule = LinkedHashMap<String, Int>()
         val samples = ArrayList<String>()
-        val manifest = StringBuilder()
-        val gone = ArrayList<String>()
+        val toMove = ArrayList<File>()
 
         if (rules.isNotEmpty()) {
             for (im in imgs) {
@@ -168,24 +263,10 @@ object Engine {
                 if (samples.size < 15) {
                     samples.add(String.format(Locale.US, "%s %.2f %s | %s", cat, x.label.scores[cat] ?: 0.0, im.path, x.label.caption))
                 }
-                if (dry) continue
-                if (!src.isFile || !ensureTrashDir(dayDir)) { failed++; continue }
-                val dest = freeName(File(dayDir, src.name))
-                if (src.renameTo(dest)) {
-                    moved++
-                    gone.add(src.path)
-                    manifest.append(src.path).append('\t').append(dest.path).append('\n')
-                } else {
-                    failed++
-                }
+                if (!dry) toMove.add(src)
             }
         }
-        if (manifest.isNotEmpty()) {
-            File(dayDir, "restore.tsv").appendText(manifest.toString())
-            prefs(ctx).edit().putString("last_trash_day", day).apply()
-        }
-        // Tell MediaStore the moved files are gone from the gallery.
-        if (gone.isNotEmpty()) MediaScannerConnection.scanFile(ctx, gone.toTypedArray(), null, null)
+        val (moved, failed) = if (toMove.isEmpty()) 0 to 0 else moveFiles(ctx, toMove)
         val purged = purgeTrash()
 
         val head = when {

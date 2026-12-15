@@ -20,6 +20,7 @@ object Rules {
 
     /** If the AI thinks an image might be one of these, it is never moved, whatever the rules say. */
     val PROTECTED = listOf("id_card", "document", "person_photo")
+    val PROTECTED_NAMES = mapOf("id_card" to "ID cards", "document" to "Documents", "person_photo" to "Personal photos")
     const val PROTECT_AT = 0.5
 
     /** No rule can move an image the AI is less sure about than this. */
