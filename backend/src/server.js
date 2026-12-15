@@ -1,7 +1,7 @@
 // Sift backend: classifies gallery thumbnails with an LLM and stores labels and
 // rules. The phone does all moving and deleting; this server never sees full
 // images and never stores thumbnails.
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import http from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { createClassifier } from './classifier.js';
@@ -118,7 +118,6 @@ function validateRules(body) {
 
 export function createApp({ config, db, provider, log = console.log }) {
   const classifier = createClassifier({ db, provider, config });
-  const pairFailures = []; // timestamps of wrong pair codes, for a simple lockout
 
   function authed(handler) {
     return async (req, res, url) => {
@@ -134,15 +133,8 @@ export function createApp({ config, db, provider, log = console.log }) {
       send(res, 200, { ok: true, provider: provider.name, model: provider.model, store: db.kind, taxonomy_v: TAXONOMY_V, categories: CATEGORIES }),
 
     'POST /v1/devices/register': async (req, res) => {
-      const now = Date.now();
-      while (pairFailures.length && pairFailures[0] < now - 10 * 60_000) pairFailures.shift();
-      if (pairFailures.length >= 10) throw new HttpError(429, 'too many wrong pair codes, wait 10 minutes');
-      const body = await readJson(req, 10_000);
-      const given = sha256(String(body?.pair_code ?? ''));
-      if (!timingSafeEqual(given, sha256(config.pairCode))) {
-        pairFailures.push(now);
-        throw new HttpError(401, 'wrong pair code');
-      }
+      // Open registration: any app that reaches the server gets its own device token.
+      const body = (await readJson(req, 10_000)) ?? {};
       const id = randomUUID();
       const token = randomBytes(32).toString('base64url');
       await db.addDevice({ id, name: String(body.name ?? 'phone').slice(0, 100), tokenHash: sha256(token).toString('hex') });
@@ -259,18 +251,12 @@ export async function startServer(config, { log = console.log } = {}) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const config = loadConfig();
-  // --local: listen on this PC only (http://localhost). Nothing on the network can
-  // reach it, so when PAIR_CODE is not set a fresh one is made for this run.
+  // --local: listen on this PC only (http://localhost); nothing on the network can reach it.
   const local = process.argv.includes('--local');
   if (local) config.host = '127.0.0.1';
-  let generatedPairCode = null;
-  if (local && !config.pairCode) {
-    generatedPairCode = randomBytes(6).toString('hex');
-    config.pairCode = generatedPairCode;
-  }
   const problems = checkConfig(config);
   if (problems.length) {
-    console.error(`Cannot start:\n- ${problems.join('\n- ')}\nCopy .env.example to .env and fill it in, or run "npm run local" for this PC only.`);
+    console.error(`Cannot start:\n- ${problems.join('\n- ')}\nCopy .env.example to .env and fill it in.`);
     process.exit(1);
   }
   let started;
@@ -288,7 +274,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (local) {
     console.log(`Local mode: only this PC can connect. Health check: http://localhost:${port}/health`);
     console.log('  Android emulator: http://10.0.2.2:' + port + '   USB phone: run "adb reverse tcp:' + port + ' tcp:' + port + '", then http://localhost:' + port);
-    if (generatedPairCode) console.log(`  Pair code for this run: ${generatedPairCode}`);
   }
   if (provider.name === 'mock') console.log('WARNING: mock provider guesses from folder names only. Set OPENAI_API_KEY for real labels.');
   const stop = () => {

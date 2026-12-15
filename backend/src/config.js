@@ -38,7 +38,6 @@ export function loadConfig() {
     dbPath: path.resolve(root, str('DB_PATH', 'data/sift.db')),
     // The phone must send this once to get a device token. Keeps strangers on the
     // network from spending your OpenAI credit.
-    pairCode: str('PAIR_CODE', ''),
     provider: str('VISION_PROVIDER', apiKey ? 'openai' : 'mock'),
     openai: {
       apiKey,
@@ -64,7 +63,6 @@ export function loadConfig() {
 
 export function checkConfig(config) {
   const problems = [];
-  if (config.pairCode.length < 6) problems.push('PAIR_CODE must be set (at least 6 characters).');
   if (!['openai', 'mock'].includes(config.provider)) problems.push(`VISION_PROVIDER must be "openai" or "mock", got "${config.provider}".`);
   if (config.provider === 'openai' && !config.openai.apiKey) problems.push('OPENAI_API_KEY is required when VISION_PROVIDER=openai.');
   if (config.mongo.url && !/^mongodb(\+srv)?:\/\//.test(config.mongo.url)) problems.push('MONGO_DB_URL must start with mongodb:// or mongodb+srv://.');

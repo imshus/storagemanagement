@@ -14,7 +14,7 @@ npm install
 copy .env.example .env
 ```
 
-Edit `.env`: set `OPENAI_API_KEY` and a long `PAIR_CODE`. Then:
+Edit `.env`: set `OPENAI_API_KEY`. Then:
 
 ```powershell
 npm start
@@ -32,7 +32,9 @@ Without `OPENAI_API_KEY` the server starts with the **mock** provider, which onl
 npm run local
 ```
 
-Listens on `http://localhost:8787` only; no other device on the network can reach it. If `PAIR_CODE` is not in `.env`, a new one is made for each run and printed in the console. `npm run dev` is the same, and also restarts on code changes. `npm start` is the network/production mode (Render uses it) and needs `PAIR_CODE`.
+Listens on `http://localhost:8787` only; no other device on the network can reach it. `npm run dev` is the same, and also restarts on code changes. `npm start` is the network/production mode (Render uses it).
+
+There is no pair code: any app that can reach the server can register and gets its own device token, which it sends with every later request.
 
 Reaching it from Android:
 - Emulator: server URL `http://10.0.2.2:8787`.
@@ -65,7 +67,7 @@ All `/v1` calls except register need `Authorization: Bearer <token>`.
 | Call | What it does |
 |---|---|
 | `GET /health` | Provider, model, taxonomy version, category list |
-| `POST /v1/devices/register` `{pair_code, name}` | Returns `{device_id, token}`. Ten wrong codes lock pairing for 10 minutes |
+| `POST /v1/devices/register` `{name}` | Returns `{device_id, token}`. Open: no code needed |
 | `POST /v1/lookup` `{hashes:[...]}` | `{known:{hash:{labels,top,caption,model,taxonomy_v}}, unknown:[...]}`, up to 5000 hashes |
 | `POST /v1/classify` multipart | Field `items` = JSON `[{hash,bucket,rel_path,size,width,height}]`, plus one JPEG/PNG/WEBP per item in a field named by its hash. Max 50. Returns `{results:[...], errors:[{hash,error,retryable,fatal}]}`. Never calls the LLM twice for the same hash |
 | `GET /v1/rules`, `PUT /v1/rules` | `[{category, action:"trash", min_conf, schedule?}]`, stored per device |

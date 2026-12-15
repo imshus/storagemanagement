@@ -20,15 +20,14 @@ object Backend {
     private fun token(ctx: Context): String = prefs(ctx).getString("token", "") ?: ""
     fun isConnected(ctx: Context) = serverUrl(ctx).isNotBlank() && token(ctx).isNotBlank()
 
-    /** Pairs this phone with the server using the PAIR_CODE from the server's .env. */
-    fun register(ctx: Context, url: String, pairCode: String): String {
+    /** Registers this phone with the server and stores the device token it returns. */
+    fun register(ctx: Context, url: String): String {
         val base = url.trim().trimEnd('/')
         require(base.startsWith("http://") || base.startsWith("https://")) {
             "Server URL must start with http:// or https://"
         }
         val body = JSONObject()
-            .put("pair_code", pairCode)
-            .put("name", "${Build.MANUFACTURER} ${Build.MODEL}")
+            .put("name","${Build.MANUFACTURER} ${Build.MODEL}")
         val res = JSONObject(call(base, "POST", "/v1/devices/register", null, json(body.toString())))
         prefs(ctx).edit()
             .putString("server_url", base)

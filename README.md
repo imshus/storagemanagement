@@ -12,6 +12,6 @@ The original backend brief is [`backend/HANDOFF-BACKEND.md`](backend/HANDOFF-BAC
 To run the backend on the internet (no shared Wi-Fi needed), see [`DEPLOY.md`](DEPLOY.md).
 
 ## Quick start (local)
-1. Backend: `cd backend`, `npm install`, copy `.env.example` to `.env`, fill in `OPENAI_API_KEY` and `PAIR_CODE`, `npm start`.
+1. Backend: `cd backend`, `npm install`, copy `.env.example` to `.env`, fill in `OPENAI_API_KEY`, `npm start`.
 2. Frontend: open `frontend/` in Android Studio, build and install the APK.
-3. In the app: **AI backend** card, enter `http://<PC IP>:8787` and the pair code, tap **Connect**, then **Sync + classify now**.
+3. In the app: **AI backend** card, enter `http://<PC IP>:8787`, tap **Connect**, then **Sync + classify now**.

@@ -8,7 +8,6 @@ import { after, before, describe, test } from 'node:test';
 import { startServer } from '../src/server.js';
 import { CATEGORIES } from '../src/taxonomy.js';
 
-const PAIR = 'test-pair-code';
 const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(200, 7)]);
 const hashOf = (s) => createHash('sha256').update(s).digest('hex');
 
@@ -18,7 +17,6 @@ function testConfig(overrides = {}) {
     port: 0,
     dbPath: ':memory:',
     mongo: { url: undefined, dbName: undefined, dnsServers: [] },
-    pairCode: PAIR,
     provider: 'mock',
     openai: {
       apiKey: 'sk-test', baseURL: undefined, model: 'gpt-6-luna', reasoningEffort: 'low',
@@ -42,7 +40,7 @@ async function boot(config) {
     const res = await fetch(base + path, { method, headers: h, body: json !== undefined ? JSON.stringify(json) : body });
     return { status: res.status, body: await res.json() };
   };
-  const reg = await api('POST', '/v1/devices/register', { json: { pair_code: PAIR, name: 'test phone' } });
+  const reg = await api('POST', '/v1/devices/register', { json: { name: 'test phone' } });
   assert.equal(reg.status, 200);
   return { server, db, api, token: reg.body.token };
 }
@@ -82,8 +80,10 @@ for (const store of stores) describe(`API with mock provider, ${store.name} stor
     assert.deepEqual(r.body.categories, CATEGORIES);
   });
 
-  test('wrong pair code and missing token are refused', async () => {
-    assert.equal((await ctx.api('POST', '/v1/devices/register', { json: { pair_code: 'nope' } })).status, 401);
+  test('register needs no code; missing or unknown token is refused', async () => {
+    const reg = await ctx.api('POST', '/v1/devices/register', { json: {} });
+    assert.equal(reg.status, 200);
+    assert.ok(reg.body.token && reg.body.device_id);
     assert.equal((await ctx.api('POST', '/v1/lookup', { json: { hashes: [] } })).status, 401);
     assert.equal((await ctx.api('POST', '/v1/lookup', { token: 'bogus', json: { hashes: [] } })).status, 401);
   });

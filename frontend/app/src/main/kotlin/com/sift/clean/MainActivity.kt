@@ -49,7 +49,6 @@ class MainActivity : Activity() {
     private lateinit var startIn: EditText
     private lateinit var repeatEvery: EditText
     private lateinit var serverUrl: EditText
-    private lateinit var pairCode: EditText
     private lateinit var aiStatus: TextView
     private lateinit var wifiOnly: CheckBox
     private lateinit var minConf: EditText
@@ -96,7 +95,6 @@ class MainActivity : Activity() {
             "The server asks the AI (LLM) what each photo is. Only 512px thumbnails are sent; the phone does all moving.",
         )
         serverUrl = textField(ai, "Server URL", prefs().getString("server_url", null) ?: "https://", uri = true)
-        pairCode = textField(ai, "Pair code (from the server's .env)", "", uri = false)
         aiStatus = label("", 13f, muted).apply { setPadding(0, dp(6), 0, 0) }.also { ai.addView(it) }
         wifiOnly = checkBox(ai, "Upload thumbnails on Wi-Fi only", prefs().getBoolean("wifi_only", true)) {
             prefs().edit().putBoolean("wifi_only", it).apply()
@@ -191,13 +189,12 @@ class MainActivity : Activity() {
 
     private fun connect() {
         val url = serverUrl.text.toString().trim()
-        val code = pairCode.text.toString().trim()
-        if (url.isEmpty() || code.isEmpty()) {
-            toast("Enter the server URL and the pair code")
+        if (url.isEmpty()) {
+            toast("Enter the server URL")
             return
         }
         runInBackground {
-            val id = Backend.register(this, url, code)
+            val id = Backend.register(this, url)
             val h = Backend.health(this)
             val serverRules = Rules.fromJson(Backend.getRules(this))
             if (serverRules.isNotEmpty()) {
@@ -205,7 +202,7 @@ class MainActivity : Activity() {
             } else {
                 Backend.putRules(this, Rules.toJson(Rules.load(this)))
             }
-            runOnUiThread { pairCode.setText(""); showRules() }
+            runOnUiThread { showRules() }
             "CONNECTED device=${id.take(8)} server=$url provider=${h.optString("provider")} model=${h.optString("model")}"
         }
     }

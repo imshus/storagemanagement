@@ -1,6 +1,6 @@
 # Sift: backend brief (DRAFT v0.1)
 
-> Status (2026-12-15): built in `backend/` (Node.js, OpenAI `gpt-6-luna`, SQLite). Endpoints as below plus `GET /health` and `GET /v1/stats`; register needs a `pair_code`. The accuracy gate is still open: run the 200-image check before turning off dry run.
+> Status (2026-12-15): built in `backend/` (Node.js, OpenAI `gpt-6-luna`, SQLite). Endpoints as below plus `GET /health` and `GET /v1/stats`; register is open (no pair code). The accuracy gate is still open: run the 200-image check before turning off dry run.
 
 ## Goal
 Private Android APK for one user. It scans the phone gallery (about 5,000 images, camera included), gets each image classified by a vision API (wishes / greetings, gods, etc.), and at a user-set schedule moves the matching files to a trash folder (7 days). The phone does all deleting. The backend only classifies, caches and stores labels and rules.

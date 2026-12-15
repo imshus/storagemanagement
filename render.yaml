@@ -20,7 +20,5 @@ services:
         value: low
       - key: OPENAI_API_KEY
         sync: false
-      - key: PAIR_CODE
-        sync: false
       - key: MONGO_DB_URL
         sync: false
