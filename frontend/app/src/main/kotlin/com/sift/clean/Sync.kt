@@ -1,8 +1,6 @@
 package com.sift.clean
 
 import android.content.Context
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -25,29 +23,22 @@ object Sync {
         var error: String? = null
     }
 
-    fun unmetered(ctx: Context): Boolean {
-        val cm = ctx.getSystemService(ConnectivityManager::class.java)
-        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
-    }
-
+    /** Works on any network (Wi-Fi or mobile data); connects to the backend by itself. */
     fun run(
         ctx: Context,
         deadline: Long = Long.MAX_VALUE,
-        wifiOnly: Boolean = true,
         progress: (String) -> Unit = {},
     ): String {
         if (!running.compareAndSet(false, true)) return "SYNC: already running"
         try {
-            return doRun(ctx, deadline, wifiOnly, progress)
+            return doRun(ctx, deadline, progress)
         } finally {
             running.set(false)
         }
     }
 
-    private fun doRun(ctx: Context, deadline: Long, wifiOnly: Boolean, progress: (String) -> Unit): String {
-        if (!Backend.isConnected(ctx)) return "SYNC skipped: backend not connected"
-        if (wifiOnly && !unmetered(ctx)) return "SYNC skipped: not on Wi-Fi (untick 'Wi-Fi only' to use mobile data)"
+    private fun doRun(ctx: Context, deadline: Long, progress: (String) -> Unit): String {
+        Backend.ensureConnected(ctx)
         val store = LabelStore.get(ctx)
         val imgs = Gallery.list(ctx)
         if (imgs.isEmpty()) return "SYNC: gallery empty or permission missing"
@@ -131,7 +122,6 @@ object Sync {
 
         for (h in unknown) {
             if (System.currentTimeMillis() > deadline) { stop = "time limit"; break }
-            if (wifiOnly && !unmetered(ctx)) { stop = "left Wi-Fi"; break }
             val im = byHash[h] ?: continue
             val t = try {
                 Gallery.thumbJpeg(ctx, im)
@@ -153,7 +143,7 @@ object Sync {
         return "SYNC: gallery=${imgs.size} unique=${byHash.size} newlyHashed=$hashed hashFailed=$hashFailed " +
             "fromServer=$fromServer classified=$classified failed=$failed left=$left" +
             (if (stop != null) " stopped=($stop)" else "") +
-            "\nScan done. Open 'Review & delete' to choose what to remove."
+            "\nScan done. See 'AI list' and 'Review & delete' to choose what to remove."
     }
 
     /**
@@ -203,7 +193,7 @@ object Sync {
             } else {
                 o.failed += items.size
                 o.error = e.message
-                if (e.code == 401) o.fatal = "device token refused, tap Connect again"
+                if (e.code == 401) o.fatal = "device token refused; the app registers again on the next scan"
             }
         } catch (e: Exception) {
             // Timeouts and dropped connections: report and let the next upload try.

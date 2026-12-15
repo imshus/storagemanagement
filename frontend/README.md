@@ -21,12 +21,12 @@ This app asks for All files access, so Google Play Protect may block the install
 - Everything is logged to `clean.log` and can be shared from the Log card.
 
 ## Using the AI clean
-1. Put the backend on the internet (see `../DEPLOY.md`), or for local testing run it on a PC on the same Wi-Fi (`../backend/README.md`).
-2. In the app, **AI backend**: the server URL is already filled in from `frontend/.env` (`BACKEND_URL`, default `https://phoneclean.amitaash.com`); tap **Connect**. To point the app at another backend, change `BACKEND_URL` in `frontend/.env` (copy it from `.env.example` if missing) and rebuild. For a backend on your own PC use `http://10.0.2.2:8787` (emulator) or `adb reverse tcp:8787 tcp:8787` + `http://localhost:8787` (USB phone); other plain-http addresses are blocked.
-3. Tap **Sync + classify now** (Wi-Fi only by default). Progress goes to the Log. It can be stopped and re-run; finished images are never sent again.
-4. **AI summary** shows what the LLM found. **Clean rules**: tick the kinds to remove and the minimum confidence (70% or more).
-5. **Dry run is on by default**: **Run clean now** only logs what would move, with the AI's caption for each. Check that list, then untick Dry run and save.
-6. **Restore last clean** moves the last day's files back; restored images are never moved again.
+1. Put the backend on the internet (see `../DEPLOY.md`), or for local testing run it on your PC (`../backend/README.md`).
+2. The app connects by itself to `BACKEND_URL` from `frontend/.env` (default `https://phoneclean.amitaash.com`); there is no server screen. To use another backend, change `BACKEND_URL` (copy `.env.example` if missing) and rebuild. For a backend on your own PC use `http://10.0.2.2:8787` (emulator) or `adb reverse tcp:8787 tcp:8787` + `http://localhost:8787` (USB phone); other plain-http addresses are blocked.
+3. Tap **Scan new photos** (Wi-Fi or mobile data). Progress goes to the Log. It can be stopped and re-run; photos already labeled (on the phone or in MongoDB) are never sent again.
+4. **AI list** shows how many photos of each kind the AI found, and how many have text in them (OCR). **Open photo list** shows every labeled photo with thumbnail, kind, confidence, caption and the text read from it; search it, tick photos, then **Move to trash** or **Delete forever**. **Save list as CSV file** writes it all to `Download/SiftClean/`.
+5. **Review & delete** suggests kinds to remove at the confidence set in Clean rules; tick kinds, or tap **List** to pick single photos. Deleting asks first: trash (restorable 7 days) or forever.
+6. **Clean rules** + **Schedule** do the same automatically. **Dry run is on by default**: **Run clean now** only logs what would move. **Restore last clean** moves the last day's files back; restored images are never moved again.
 
 Safety rails on the phone: if the AI gives an image 50% or more for ID card, document or personal photo, it is never moved, whatever the rules say. Images with no AI label are never moved.
 
@@ -35,7 +35,8 @@ Safety rails on the phone: if the AI gives an image 50% or more for ID card, doc
 - `Scheduler.kt`, `AlarmReceiver.kt`, `BootReceiver.kt`: alarm scheduling.
 - `CleanService.kt`: foreground service that runs the job (sync, then clean).
 - `Backend.kt`: HTTP client for the backend (pairing, lookup, thumbnail upload, rules).
-- `Sync.kt`: hash, lookup, classify loop (Wi-Fi only, resumable).
+- `Sync.kt`: hash, lookup, classify loop (any network, resumable).
+- `PhotosActivity.kt`: the photo list (thumbnails, OCR text, search, select, trash or delete forever).
 - `LabelStore.kt`: on-phone SQLite cache of hashes, labels and restored images.
 - `Rules.kt`: clean rules and the safety limits.
 - `Engine.kt`: AI clean, restore, trash purge (7 days), and the old test mode.

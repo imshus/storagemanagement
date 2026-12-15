@@ -20,6 +20,7 @@ export function createMockProvider() {
         labels,
         top,
         caption: `mock label from folder "${hint.bucket ?? ''}"`,
+        text: '',
         usage: { input_tokens: 0, cached_tokens: 0, output_tokens: 0, reasoning_tokens: 0 },
         model: 'mock-folder-guess',
       };

@@ -192,7 +192,7 @@ describe('OpenAI provider against a fake OpenAI server', () => {
       labels.god_religious = 1.4; // out of range on purpose: must be clamped to 1
       const content = mode === 'refusal'
         ? [{ type: 'refusal', refusal: 'I cannot help with that.' }]
-        : [{ type: 'output_text', annotations: [], text: JSON.stringify({ caption: 'Good morning card with Ganesha', labels, top: 'wishes_greeting' }) }];
+        : [{ type: 'output_text', annotations: [], text: JSON.stringify({ caption: 'Good morning card with Ganesha', text: 'शुभ प्रभात\n  Good   Morning', labels, top: 'wishes_greeting' }) }];
       reply(200, {
         id: 'resp_1', object: 'response', created_at: 0, status: 'completed', model: 'gpt-6-luna',
         output: [
@@ -225,7 +225,10 @@ describe('OpenAI provider against a fake OpenAI server', () => {
     assert.equal(res.top, 'wishes_greeting');
     assert.equal(res.labels.god_religious, 1);
     assert.equal(res.caption, 'Good morning card with Ganesha');
+    assert.equal(res.text, 'शुभ प्रभात Good Morning', 'OCR text is kept, whitespace collapsed');
     assert.equal(res.model, 'gpt-6-luna');
+    const looked = await ctx.api('POST', '/v1/lookup', { token: ctx.token, json: { hashes: [h] } });
+    assert.equal(looked.body.known[h].text, 'शुभ प्रभात Good Morning', 'lookup returns the stored OCR text');
 
     const sent = seen.at(-1);
     assert.equal(sent.path, '/v1/responses');

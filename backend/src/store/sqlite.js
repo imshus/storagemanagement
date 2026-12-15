@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS labels (
   labels      TEXT NOT NULL,
   top         TEXT NOT NULL,
   caption     TEXT NOT NULL,
+  ocr         TEXT NOT NULL DEFAULT '',
   model       TEXT NOT NULL,
   provider    TEXT NOT NULL,
   device_id   TEXT,
@@ -63,6 +64,7 @@ function rowToLabel(r) {
     labels: JSON.parse(r.labels),
     top: r.top,
     caption: r.caption,
+    text: r.ocr ?? '',
     model: r.model,
     taxonomy_v: r.taxonomy_v,
     updated_at: r.updated_at,
@@ -73,6 +75,9 @@ export function openSqliteStore(file) {
   if (file !== ':memory:') mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
   db.exec(SCHEMA);
+  // Databases made before OCR was added lack the column.
+  const cols = db.prepare('PRAGMA table_info(labels)').all().map((c) => c.name);
+  if (!cols.includes('ocr')) db.exec("ALTER TABLE labels ADD COLUMN ocr TEXT NOT NULL DEFAULT ''");
 
   const q = {
     insertDevice: db.prepare('INSERT INTO devices (id, name, token_hash, created_at) VALUES (?, ?, ?, ?)'),
@@ -85,10 +90,10 @@ export function openSqliteStore(file) {
       'SELECT * FROM labels WHERE taxonomy_v = ? AND updated_at > ? ORDER BY updated_at, hash LIMIT ?',
     ),
     upsertLabel: db.prepare(`
-      INSERT INTO labels (hash, taxonomy_v, labels, top, caption, model, provider, device_id, bucket, first_seen, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO labels (hash, taxonomy_v, labels, top, caption, ocr, model, provider, device_id, bucket, first_seen, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (hash, taxonomy_v) DO UPDATE SET
-        labels = excluded.labels, top = excluded.top, caption = excluded.caption,
+        labels = excluded.labels, top = excluded.top, caption = excluded.caption, ocr = excluded.ocr,
         model = excluded.model, provider = excluded.provider, updated_at = excluded.updated_at`),
     getRules: db.prepare('SELECT rules, updated_at FROM rules WHERE device_id = ?'),
     putRules: db.prepare(`
@@ -127,10 +132,10 @@ export function openSqliteStore(file) {
     labelsSince(since, limit) {
       return q.labelsSince.all(TAXONOMY_V, since, limit).map(rowToLabel);
     },
-    saveLabel({ hash, labels, top, caption, model, provider, deviceId, bucket }) {
+    saveLabel({ hash, labels, top, caption, text, model, provider, deviceId, bucket }) {
       const now = Date.now();
       q.upsertLabel.run(
-        hash, TAXONOMY_V, JSON.stringify(labels), top, caption, model, provider,
+        hash, TAXONOMY_V, JSON.stringify(labels), top, caption, text ?? '', model, provider,
         deviceId ?? null, bucket ?? null, now, now,
       );
       return this.getLabel(hash);

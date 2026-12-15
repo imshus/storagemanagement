@@ -50,9 +50,8 @@ class MainActivity : Activity() {
     private lateinit var logView: TextView
     private lateinit var startIn: EditText
     private lateinit var repeatEvery: EditText
-    private lateinit var serverUrl: EditText
-    private lateinit var aiStatus: TextView
-    private lateinit var wifiOnly: CheckBox
+    private lateinit var scanStatus: TextView
+    private lateinit var listBox: LinearLayout
     private lateinit var minConf: EditText
     private lateinit var dryRun: CheckBox
     private val ruleChecks = LinkedHashMap<String, CheckBox>()
@@ -95,38 +94,38 @@ class MainActivity : Activity() {
         space(gallery, 8)
         gallery.addView(secondary("Run speed test") { runInBackground { Gallery.benchmark(this) } })
 
-        // AI backend
-        val ai = card(
-            "AI backend",
-            "The server asks the AI (LLM) what each photo is. Only 512px thumbnails are sent; the phone does all moving.",
+        // Scan
+        val scan = card(
+            "Scan with AI",
+            "The AI looks at each photo and reads the text in it. Works on Wi-Fi and mobile data. " +
+                "Photos it has already seen are never sent again.",
         )
-        serverUrl = textField(ai, "Server URL", prefs().getString("server_url", null) ?: Backend.DEFAULT_URL, uri = true)
-        aiStatus = label("", 13f, muted).apply { setPadding(0, dp(6), 0, 0) }.also { ai.addView(it) }
-        wifiOnly = checkBox(ai, "Upload thumbnails on Wi-Fi only", prefs().getBoolean("wifi_only", true)) {
-            prefs().edit().putBoolean("wifi_only", it).apply()
-        }
-        space(ai, 8)
-        ai.addView(primary("Connect") { connect() })
-        space(ai, 8)
-        ai.addView(secondary("Sync + classify now") { syncNow() })
-        space(ai, 8)
-        ai.addView(secondary("AI summary") { runInBackground { Engine.aiSummary(this) } })
-        space(ai, 8)
-        ai.addView(secondary("AI spend so far") { runInBackground { spendLine() } })
+        scanStatus = label("", 13f, muted).apply { setPadding(0, 0, 0, dp(8)) }.also { scan.addView(it) }
+        scan.addView(primary("Scan new photos") { syncNow() })
+
+        // AI list
+        val lc = card("AI list", "Everything the AI labeled: kind, caption and the text it read in each photo.")
+        listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        listBox.addView(label("No photos labeled yet. Tap 'Scan new photos'.", 13f, muted))
+        lc.addView(listBox)
+        space(lc, 8)
+        lc.addView(primary("Open photo list (search, select, delete)") { openPhotos(null, 0) })
+        space(lc, 8)
+        lc.addView(secondary("Save list as CSV file") { runInBackground { Engine.exportCsv(this) } })
 
         // Review & delete
         val rv = card(
             "Review & delete",
-            "After a scan: see what the AI found and tick what to remove. Photos go to /SiftTrash " +
-                "(restorable for 7 days). ID cards, documents and personal photos are never listed.",
+            "What the AI suggests removing. Tick kinds, or tap List to pick single photos. " +
+                "ID cards, documents and personal photos are never suggested.",
         )
         reviewBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        reviewBox.addView(label("Run a sync, then tap 'Show what was found'.", 13f, muted))
+        reviewBox.addView(label("Scan first; suggestions show here.", 13f, muted))
         rv.addView(reviewBox)
         space(rv, 8)
-        rv.addView(secondary("Show what was found") { loadReview() })
-        space(rv, 8)
         deleteBtn = primary("Delete selected") { confirmDelete() }.also { rv.addView(it) }
+        space(rv, 8)
+        rv.addView(secondary("Restore last trash move") { runInBackground { Engine.restoreLast(this) } })
         space(rv, 8)
         rv.addView(secondary("Empty trash for good") { confirmEmptyTrash() })
 
@@ -149,7 +148,7 @@ class MainActivity : Activity() {
         // Schedule
         val schedule = card(
             "Schedule",
-            "With the AI backend connected: labels new photos, then applies the clean rules. Otherwise moves test files in /SiftTest/in. Works with the screen locked.",
+            "Scans new photos with the AI, then applies the clean rules. Works with the screen locked.",
         )
         startIn = field(schedule, "Start in (minutes)", "2")
         repeatEvery = field(schedule, "Repeat every (minutes, 0 = once)", "0")
@@ -181,12 +180,31 @@ class MainActivity : Activity() {
 
         setContentView(scroll, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         updateDeleteButton()
-        if (LabelStore.get(this).labelCount() > 0 && galleryOk()) loadReview()
+        // Connect to the backend from frontend/.env on its own; no setup screen.
+        Thread {
+            try {
+                Backend.ensureConnected(this)
+                runOnUiThread { showRules() }
+            } catch (e: Exception) {
+                CleanLog.add("server not reachable yet (${e.javaClass.simpleName}: ${e.message}); will retry on scan")
+            }
+            runOnUiThread { refresh() }
+        }.start()
     }
 
     override fun onResume() {
         super.onResume()
         refresh()
+        // Back from the photo list: counts may have changed.
+        if (galleryOk() && LabelStore.get(this).labelCount() > 0) loadReview()
+    }
+
+    private fun openPhotos(group: String?, minPct: Int) {
+        startActivity(
+            Intent(this, PhotosActivity::class.java)
+                .putExtra(PhotosActivity.EXTRA_GROUP, group)
+                .putExtra(PhotosActivity.EXTRA_MIN_PCT, minPct),
+        )
     }
 
     // ------------------------------------------------------------ actions
@@ -211,35 +229,14 @@ class MainActivity : Activity() {
         refresh()
     }
 
-    private fun connect() {
-        val url = serverUrl.text.toString().trim()
-        if (url.isEmpty()) {
-            toast("Enter the server URL")
-            return
-        }
-        runInBackground {
-            val id = Backend.register(this, url)
-            val h = Backend.health(this)
-            val serverRules = Rules.fromJson(Backend.getRules(this))
-            if (serverRules.isNotEmpty()) {
-                Rules.save(this, serverRules)
-            } else {
-                Backend.putRules(this, Rules.toJson(Rules.load(this)))
-            }
-            runOnUiThread { showRules() }
-            "CONNECTED device=${id.take(8)} server=$url provider=${h.optString("provider")} model=${h.optString("model")}"
-        }
-    }
-
     private fun syncNow() {
-        if (!Backend.isConnected(this)) {
-            toast("Connect to the AI backend first")
+        if (!galleryOk()) {
+            toast("Allow 'Notifications and gallery' first (Setup)")
             return
         }
-        toast("Sync started; progress shows in the Log")
-        val wifi = wifiOnly.isChecked
+        toast("Scan started; progress shows in the Log")
         runInBackground {
-            val result = Sync.run(this, wifiOnly = wifi) { msg ->
+            val result = Sync.run(this) { msg ->
                 CleanLog.add(msg)
                 runOnUiThread { refresh() }
             }
@@ -270,10 +267,27 @@ class MainActivity : Activity() {
 
     private fun showReview(r: Engine.Review, pct: Int) {
         lastReview = r
+        // AI list: how many of each kind, with size and how many have text in them.
+        listBox.removeAllViews()
+        listBox.addView(label("${r.labeled} of ${r.total} photos labeled by the AI", 14f, ink, bold = true))
+        val byKind = r.all.groupBy { it.group }
+        for (cat in Rules.TRASHABLE.keys + Rules.PROTECTED) {
+            val l = byKind[cat] ?: continue
+            val withText = l.count { it.ocr.isNotBlank() }
+            val row = label(
+                "${Engine.kindName(cat)}: ${l.size}  (${mb(l.sumOf { it.size })}${if (withText > 0) ", $withText with text" else ""})",
+                13f, if (cat in Rules.PROTECTED) good else ink,
+            ).apply {
+                setPadding(0, dp(5), 0, dp(5))
+                setOnClickListener { openPhotos(cat, 0) }
+            }
+            listBox.addView(row)
+        }
+
         reviewBox.removeAllViews()
         reviewChecks.clear()
         reviewBox.addView(
-            label("${r.labeled} of ${r.total} photos scanned by the AI. Listing photos it is at least $pct% sure about.", 13f, muted),
+            label("Suggested: photos the AI is at least $pct% sure about (change % in Clean rules).", 13f, muted),
         )
         if (r.byCategory.isEmpty()) {
             reviewBox.addView(label("Nothing to remove at this confidence.", 14f, ink).apply { setPadding(0, dp(6), 0, 0) })
@@ -291,7 +305,7 @@ class MainActivity : Activity() {
                 setOnCheckedChangeListener { _, _ -> updateDeleteButton() }
             }
             row.addView(cb, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            val list = secondary("List") { showList(cat, picks) }.apply { minHeight = 0; minimumHeight = 0 }
+            val list = secondary("List") { openPhotos(cat, pct) }.apply { minHeight = 0; minimumHeight = 0 }
             row.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)))
             reviewBox.addView(row)
             reviewChecks[cat] = cb
@@ -315,21 +329,6 @@ class MainActivity : Activity() {
         deleteBtn.alpha = if (sel.isEmpty()) 0.5f else 1f
     }
 
-    private fun showList(cat: String, picks: List<Engine.Pick>) {
-        val shown = picks.take(300)
-        val sb = StringBuilder()
-        for (p in shown) {
-            sb.append(String.format(Locale.US, "%.0f%%  %s\n", p.conf * 100, File(p.path).name))
-            if (p.caption.isNotBlank()) sb.append("      ").append(p.caption).append('\n')
-        }
-        if (picks.size > shown.size) sb.append("\n…and ${picks.size - shown.size} more")
-        AlertDialog.Builder(this)
-            .setTitle("${Rules.TRASHABLE[cat] ?: cat}: ${picks.size} photos")
-            .setMessage(sb.toString())
-            .setPositiveButton("Close", null)
-            .show()
-    }
-
     private fun confirmDelete() {
         val sel = selectedPicks()
         if (sel.isEmpty()) {
@@ -343,20 +342,32 @@ class MainActivity : Activity() {
         val perCat = reviewChecks.filter { it.value.isChecked }.keys
             .joinToString("\n") { "• ${Rules.TRASHABLE[it] ?: it}: ${lastReview?.byCategory?.get(it)?.size ?: 0}" }
         AlertDialog.Builder(this)
-            .setTitle("Delete ${sel.size} photos?")
+            .setTitle("Delete ${sel.size} photos (${mb(sel.sumOf { it.size })})?")
             .setMessage(
-                "$perCat\n\n${sel.size} photos (${mb(sel.sumOf { it.size })}) will leave the gallery and go to /SiftTrash. " +
-                    "'Restore last clean' brings them back for 7 days; after that they are deleted for good.",
+                "$perCat\n\nMove to trash: they leave the gallery and go to /SiftTrash; " +
+                    "'Restore last trash move' brings them back for 7 days.\n\n" +
+                    "Delete forever: removed from the phone now. This cannot be undone.",
             )
-            .setPositiveButton("Delete") { _, _ ->
-                runInBackground {
-                    val res = Engine.moveToTrash(this, sel)
-                    runOnUiThread { loadReview() }
-                    res
-                }
+            .setPositiveButton("Move to trash") { _, _ -> deleteNow(sel, forever = false) }
+            .setNeutralButton("Delete forever") { _, _ ->
+                AlertDialog.Builder(this)
+                    .setTitle("Sure? ${sel.size} photos deleted forever")
+                    .setMessage("This cannot be undone.")
+                    .setPositiveButton("Delete forever") { _, _ -> deleteNow(sel, forever = true) }
+                    .setNegativeButton("Cancel", null)
+                    .show()
             }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+    private fun deleteNow(sel: List<Engine.Pick>, forever: Boolean) {
+        runInBackground {
+            val res = if (forever) Engine.deleteForever(this, sel) else Engine.moveToTrash(this, sel)
+            Thread.sleep(1500) // let MediaStore drop the removed files before recounting
+            runOnUiThread { loadReview() }
+            res
+        }
     }
 
     private fun confirmEmptyTrash() {
@@ -378,12 +389,6 @@ class MainActivity : Activity() {
     }
 
     private fun mb(bytes: Long) = String.format(Locale.US, "%.1f MB", bytes / 1_048_576.0)
-
-    private fun spendLine(): String {
-        val s = Backend.stats(this)
-        return "AI SPEND: \$${s.optDouble("total_cost_usd", 0.0)} total, ${s.optInt("labels_stored")} labels on the server\n" +
-            "  ${s.optJSONArray("by_model")?.toString() ?: "[]"}"
-    }
 
     /** Puts the saved rules into the checkboxes. */
     private fun showRules() {
@@ -474,11 +479,8 @@ class MainActivity : Activity() {
         } else {
             "No run scheduled"
         }
-        aiStatus.text = if (Backend.isConnected(this)) {
-            "Connected: ${Backend.serverUrl(this)}  |  ${LabelStore.get(this).labelCount()} images labeled on this phone"
-        } else {
-            "Not connected"
-        }
+        scanStatus.text = (if (Backend.isConnected(this)) "AI server connected" else "Connecting to the AI server…") +
+            "  •  ${LabelStore.get(this).labelCount()} photos labeled"
         logView.text = CleanLog.read(6000).ifBlank { "(empty)" }
     }
 

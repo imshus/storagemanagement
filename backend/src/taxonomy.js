@@ -22,6 +22,7 @@ export const SYSTEM_PROMPT = `You label images from a personal Android phone gal
 
 Return:
 - caption: one short English line (at most 15 words) saying what the image shows.
+- text: the readable text in the image (OCR), copied as written, in its own language and script (Hindi, English, etc.), lines joined with " / ", at most 300 characters. Empty string if there is no readable text.
 - labels: for EVERY category, an independent confidence from 0 to 1 that it applies. Several can be high at once; they do not need to add up to 1.
 - top: the single best category.
 
@@ -48,6 +49,7 @@ export const LABEL_SCHEMA = {
   type: 'object',
   properties: {
     caption: { type: 'string', description: 'One short English line describing the image.' },
+    text: { type: 'string', description: 'Readable text in the image (OCR), at most 300 characters; empty if none.' },
     labels: {
       type: 'object',
       properties: Object.fromEntries(
@@ -58,7 +60,7 @@ export const LABEL_SCHEMA = {
     },
     top: { type: 'string', enum: CATEGORIES },
   },
-  required: ['caption', 'labels', 'top'],
+  required: ['caption', 'text', 'labels', 'top'],
   additionalProperties: false,
 };
 
@@ -81,5 +83,6 @@ export function normalize(raw) {
     ? raw.top
     : CATEGORIES.reduce((best, c) => (labels[c] > labels[best] ? c : best), 'other');
   const caption = String(raw.caption ?? '').trim().slice(0, 200);
-  return { labels, top, caption };
+  const text = String(raw.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 500);
+  return { labels, top, caption, text };
 }

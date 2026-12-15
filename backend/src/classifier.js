@@ -29,7 +29,7 @@ export function createClassifier({ db, provider, config }) {
     }
     await db.logCall({ ...base, model: out.model, ok: true, ms: Date.now() - t0, usage: out.usage, costUsd: costOf(out.usage) });
     return db.saveLabel({
-      hash: item.hash, labels: out.labels, top: out.top, caption: out.caption,
+      hash: item.hash, labels: out.labels, top: out.top, caption: out.caption, text: out.text ?? '',
       model: out.model, provider: provider.name, deviceId, bucket: item.bucket,
     });
   }

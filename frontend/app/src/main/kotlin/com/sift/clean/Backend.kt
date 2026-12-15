@@ -14,7 +14,7 @@ object Backend {
 
     private class Body(val type: String, val bytes: ByteArray)
 
-    /** Backend from frontend/.env (BACKEND_URL) at build time; prefilled in the Server URL field. */
+    /** Backend from frontend/.env (BACKEND_URL) at build time; the app connects to it on its own. */
     val DEFAULT_URL: String = BuildConfig.BACKEND_URL
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("clean", Context.MODE_PRIVATE)
@@ -22,6 +22,19 @@ object Backend {
     fun serverUrl(ctx: Context): String = prefs(ctx).getString("server_url", "") ?: ""
     private fun token(ctx: Context): String = prefs(ctx).getString("token", "") ?: ""
     fun isConnected(ctx: Context) = serverUrl(ctx).isNotBlank() && token(ctx).isNotBlank()
+
+    /**
+     * Makes sure this phone is registered with the backend from frontend/.env (no UI needed):
+     * registers on first use or when the built-in URL changed, then syncs the clean rules.
+     */
+    @Synchronized
+    fun ensureConnected(ctx: Context) {
+        val want = DEFAULT_URL.trim().trimEnd('/')
+        if (isConnected(ctx) && serverUrl(ctx) == want) return
+        register(ctx, want)
+        val serverRules = Rules.fromJson(getRules(ctx))
+        if (serverRules.isNotEmpty()) Rules.save(ctx, serverRules) else putRules(ctx, Rules.toJson(Rules.load(ctx)))
+    }
 
     /** Registers this phone with the server and stores the device token it returns. */
     fun register(ctx: Context, url: String): String {
@@ -95,8 +108,14 @@ object Backend {
     private fun json(s: String) = Body("application/json", s.toByteArray(Charsets.UTF_8))
 
     private fun authed(ctx: Context, method: String, path: String, body: Body?, readTimeoutMs: Int = 60_000): String {
-        check(isConnected(ctx)) { "Not connected to the backend (tap Connect first)" }
-        return call(serverUrl(ctx), method, path, token(ctx), body, readTimeoutMs)
+        check(isConnected(ctx)) { "Not connected to the AI server yet" }
+        try {
+            return call(serverUrl(ctx), method, path, token(ctx), body, readTimeoutMs)
+        } catch (e: ApiException) {
+            // Token unknown to the server (for example a new database): register again next time.
+            if (e.code == 401) prefs(ctx).edit().remove("token").apply()
+            throw e
+        }
     }
 
     private fun call(

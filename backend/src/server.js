@@ -149,7 +149,7 @@ export function createApp({ config, db, provider, log = console.log }) {
       if (!hashes.every((h) => HASH_RE.test(h))) throw new HttpError(400, 'every hash must be a lowercase sha256 hex string');
       const known = {};
       for (const l of await db.getLabels([...new Set(hashes)])) {
-        known[l.hash] = { labels: l.labels, top: l.top, caption: l.caption, model: l.model, taxonomy_v: l.taxonomy_v };
+        known[l.hash] = { labels: l.labels, top: l.top, caption: l.caption, text: l.text ?? '', model: l.model, taxonomy_v: l.taxonomy_v };
       }
       send(res, 200, { known, unknown: [...new Set(hashes)].filter((h) => !known[h]) });
     }),
@@ -178,7 +178,7 @@ export function createApp({ config, db, provider, log = console.log }) {
       }
       const out = ready.length ? await classifier.classifyBatch(ready, thumbs, device.id) : { results: [], errors: [] };
       const results = out.results.map((l) => ({
-        hash: l.hash, labels: l.labels, top: l.top, caption: l.caption, model: l.model, taxonomy_v: l.taxonomy_v, cached: l.cached,
+        hash: l.hash, labels: l.labels, top: l.top, caption: l.caption, text: l.text ?? '', model: l.model, taxonomy_v: l.taxonomy_v, cached: l.cached,
       }));
       const fresh = results.filter((r) => !r.cached).length;
       log(`classify device=${device.id.slice(0, 8)} items=${items.length} new=${fresh} cached=${results.length - fresh} errors=${errors.length + out.errors.length}`);

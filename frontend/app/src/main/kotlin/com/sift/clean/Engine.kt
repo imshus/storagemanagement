@@ -138,53 +138,125 @@ object Engine {
 
     // ------------------------------------------------------------ review & delete
 
-    /** One image the user may choose to remove. */
-    class Pick(val path: String, val size: Long, val hash: String, val conf: Double, val caption: String)
+    /**
+     * One labeled gallery image. [group] is the protected kind when the AI saw an ID card,
+     * document or person (score >= PROTECT_AT), otherwise its best trashable kind.
+     */
+    class Pick(
+        val id: Long,
+        val path: String,
+        val size: Long,
+        val hash: String,
+        val group: String,
+        val conf: Double,
+        val caption: String,
+        val ocr: String,
+        val isProtected: Boolean,
+        val kept: Boolean,
+    ) {
+        val name: String get() = File(path).name
+    }
 
     class Review(
         val total: Int,
-        val labeled: Int,
-        /** Trashable category -> images whose best trashable label is that category, most sure first. */
+        /** Every labeled image (outside SiftTrash), most recent first. */
+        val all: List<Pick>,
+        /** Trashable kind -> images the AI is at least minConf sure about, most sure first. */
         val byCategory: LinkedHashMap<String, List<Pick>>,
-        /** Protected category -> images kept safe because the AI saw an ID card, document or person. */
+        /** Protected kind -> number of images kept safe. */
         val protectedCounts: Map<String, Int>,
-    )
+    ) {
+        val labeled: Int get() = all.size
+    }
 
-    /**
-     * Groups the labeled gallery by what the AI saw, for the user to pick what to delete.
-     * Images with a protected label >= PROTECT_AT, images restored before, and images the
-     * AI is less sure about than minConf are left out.
-     */
-    fun review(ctx: Context, minConf: Double): Review {
+    /** Every labeled image in the gallery with its AI kind, confidence, caption and text. */
+    fun catalog(ctx: Context): Pair<Int, List<Pick>> {
         val store = LabelStore.get(ctx)
         val imgs = Gallery.list(ctx)
-        val floor = maxOf(minConf, Rules.MIN_CONF_FLOOR)
-        val trashPath = trashRoot.canonicalPath
-        val groups = HashMap<String, ArrayList<Pick>>()
-        val safe = HashMap<String, Int>()
-        var labeled = 0
+        val hashes = store.allHashes()
+        val labels = store.allLabels()
+        val kept = store.keptHashes()
+        val trashPath = trashRoot.absolutePath
+        val out = ArrayList<Pick>()
         for (im in imgs) {
-            val x = labelFor(store, im) ?: continue
-            labeled++
-            val s = x.label.scores
+            val h = hashes[im.id]?.takeIf { it.first == im.size && it.second == im.modified }?.third ?: continue
+            val l = labels[h] ?: continue
+            if (im.path.isBlank() || im.path.startsWith(trashPath)) continue
+            val s = l.scores
             val prot = Rules.PROTECTED.filter { (s[it] ?: 0.0) >= Rules.PROTECT_AT }.maxByOrNull { s[it] ?: 0.0 }
-            if (prot != null) { safe[prot] = (safe[prot] ?: 0) + 1; continue }
-            if (store.isKept(x.hash) || im.path.isBlank()) continue
-            if (File(im.path).canonicalPath.startsWith(trashPath)) continue
-            val best = Rules.TRASHABLE.keys.maxByOrNull { s[it] ?: 0.0 } ?: continue
-            val c = s[best] ?: 0.0
-            if (c < floor) continue
-            groups.getOrPut(best) { ArrayList() }.add(Pick(im.path, im.size, x.hash, c, x.label.caption))
+            val group = prot ?: Rules.TRASHABLE.keys.maxByOrNull { s[it] ?: 0.0 } ?: "other"
+            out.add(Pick(im.id, im.path, im.size, h, group, s[group] ?: 0.0, l.caption, l.ocr, prot != null, h in kept))
         }
-        val ordered = LinkedHashMap<String, List<Pick>>()
-        for (cat in Rules.TRASHABLE.keys) groups[cat]?.let { list -> ordered[cat] = list.sortedByDescending { it.conf } }
-        return Review(imgs.size, labeled, ordered, safe)
+        return imgs.size to out
     }
+
+    /**
+     * Groups the labeled gallery for the user to pick what to delete. Protected images,
+     * images restored before, and images the AI is less sure about than minConf are left out.
+     */
+    fun review(ctx: Context, minConf: Double): Review {
+        val (total, all) = catalog(ctx)
+        val floor = maxOf(minConf, Rules.MIN_CONF_FLOOR)
+        val ordered = LinkedHashMap<String, List<Pick>>()
+        for (cat in Rules.TRASHABLE.keys) {
+            val list = all.filter { it.group == cat && !it.isProtected && !it.kept && it.conf >= floor }
+            if (list.isNotEmpty()) ordered[cat] = list.sortedByDescending { it.conf }
+        }
+        val safe = all.filter { it.isProtected }.groupingBy { it.group }.eachCount()
+        return Review(total, all, ordered, safe)
+    }
+
+    /** Display name of any AI kind. */
+    fun kindName(cat: String): String = Rules.TRASHABLE[cat] ?: Rules.PROTECTED_NAMES[cat] ?: cat
 
     /** Moves the chosen images to SiftTrash/<day> (kept TRASH_DAYS days, restorable). */
     fun moveToTrash(ctx: Context, picks: List<Pick>): String {
         val r = moveFiles(ctx, picks.map { File(it.path) })
         return "DELETE: moved ${r.first} images to SiftTrash (restorable for $TRASH_DAYS days), failed=${r.second}"
+    }
+
+    /** Deletes the chosen images for good. Cannot be undone. */
+    fun deleteForever(ctx: Context, picks: List<Pick>): String {
+        var deleted = 0
+        var failed = 0
+        var bytes = 0L
+        val gone = ArrayList<String>()
+        for (p in picks) {
+            val f = File(p.path)
+            val len = f.length()
+            if (f.isFile && f.delete()) {
+                deleted++
+                bytes += len
+                gone.add(p.path)
+            } else {
+                failed++
+            }
+        }
+        if (gone.isNotEmpty()) MediaScannerConnection.scanFile(ctx, gone.toTypedArray(), null, null)
+        return "DELETED FOR GOOD: $deleted images (${bytes / 1_048_576} MB freed), failed=$failed"
+    }
+
+    /** Writes every label (file, folder, kind, confidence, caption, text in the image) to Download/SiftClean. */
+    fun exportCsv(ctx: Context): String {
+        val (total, all) = catalog(ctx)
+        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "SiftClean")
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+        val f = if (dir.isDirectory || dir.mkdirs()) File(dir, "sift-labels-$stamp.csv")
+        else File(ctx.getExternalFilesDir(null), "sift-labels-$stamp.csv")
+        fun q(s: String) = "\"" + s.replace("\"", "\"\"").replace('\n', ' ') + "\""
+        f.bufferedWriter(Charsets.UTF_8).use { w ->
+            w.write("﻿file,folder,size_kb,kind,confidence,protected,caption,text_in_image\n")
+            for (p in all) {
+                w.write(
+                    listOf(
+                        q(p.name), q(File(p.path).parent ?: ""), (p.size / 1024).toString(), q(kindName(p.group)),
+                        String.format(Locale.US, "%.2f", p.conf), if (p.isProtected) "yes" else "no",
+                        q(p.caption), q(p.ocr),
+                    ).joinToString(",") + "\n",
+                )
+            }
+        }
+        return "LIST SAVED: ${all.size} labeled of $total photos -> ${f.absolutePath}"
     }
 
     /** Images and bytes currently in SiftTrash. */

@@ -10,6 +10,7 @@ function toLabel(d) {
     labels: d.labels,
     top: d.top,
     caption: d.caption,
+    text: d.text ?? '',
     model: d.model,
     taxonomy_v: d.taxonomy_v,
     updated_at: d.updated_at,
@@ -81,12 +82,12 @@ export async function openMongoStore(cfg, { log = console.log } = {}) {
         .toArray();
       return docs.map(toLabel);
     },
-    async saveLabel({ hash, labels: scores, top, caption, model, provider, deviceId, bucket }) {
+    async saveLabel({ hash, labels: scores, top, caption, text, model, provider, deviceId, bucket }) {
       const now = Date.now();
       await labels.updateOne(
         { hash, taxonomy_v: TAXONOMY_V },
         {
-          $set: { labels: scores, top, caption, model, provider, updated_at: now },
+          $set: { labels: scores, top, caption, text: text ?? '', model, provider, updated_at: now },
           $setOnInsert: { device_id: deviceId ?? null, bucket: bucket ?? null, first_seen: now },
         },
         { upsert: true },

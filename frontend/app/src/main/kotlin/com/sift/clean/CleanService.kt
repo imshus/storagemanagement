@@ -4,7 +4,6 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
-import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
@@ -38,19 +37,14 @@ class CleanService : Service() {
         wl.acquire(15 * 60_000L)
         Thread {
             try {
-                if (Backend.isConnected(this)) {
-                    // AI mode: label new photos first (bounded in time), then apply the rules.
-                    val wifiOnly = getSharedPreferences("clean", Context.MODE_PRIVATE).getBoolean("wifi_only", true)
-                    try {
-                        val deadline = System.currentTimeMillis() + 10 * 60_000L
-                        CleanLog.add(Sync.run(this, deadline, wifiOnly) { CleanLog.add(it) })
-                    } catch (e: Exception) {
-                        CleanLog.add("FAIL sync (cleaning with the labels already on the phone): ${e.javaClass.simpleName} ${e.message}")
-                    }
-                    CleanLog.add(Engine.cleanByRules(this))
-                } else {
-                    CleanLog.add(Engine.cleanTest(this))
+                // Label new photos first (bounded in time, any network), then apply the rules.
+                try {
+                    val deadline = System.currentTimeMillis() + 10 * 60_000L
+                    CleanLog.add(Sync.run(this, deadline) { CleanLog.add(it) })
+                } catch (e: Exception) {
+                    CleanLog.add("FAIL sync (cleaning with the labels already on the phone): ${e.javaClass.simpleName} ${e.message}")
                 }
+                CleanLog.add(Engine.cleanByRules(this))
             } catch (e: Exception) {
                 CleanLog.add("FAIL clean: ${e.javaClass.simpleName} ${e.message}")
             } finally {
