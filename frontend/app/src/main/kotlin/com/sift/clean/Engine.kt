@@ -1,0 +1,261 @@
+package com.sift.clean
+
+import android.content.Context
+import android.media.MediaScannerConnection
+import android.os.Environment
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** File operations: test files, WhatsApp folder checks, the AI clean run and its trash. */
+object Engine {
+    private const val TRASH_DAYS = 7
+
+    val base: File get() = File(Environment.getExternalStorageDirectory(), "SiftTest")
+
+    /** Trash for AI cleans. A .nomedia file keeps it out of the gallery and out of the next scan. */
+    val trashRoot: File get() = File(Environment.getExternalStorageDirectory(), "SiftTrash")
+
+    private val whatsappRoots: List<File> get() {
+        val s = Environment.getExternalStorageDirectory()
+        return listOf(
+            File(s, "Android/media/com.whatsapp/WhatsApp/Media"),
+            File(s, "Android/media/com.whatsapp.w4b/WhatsApp Business/Media"),
+            File(s, "WhatsApp/Media"),
+            File(s, "WhatsApp Business/Media"),
+        )
+    }
+
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("clean", Context.MODE_PRIVATE)
+    private fun dayStamp() = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+
+    fun makeTestFiles(): String {
+        val dir = File(base, "in")
+        if (!dir.exists() && !dir.mkdirs()) return "FAIL: could not create SiftTest/in (is All files access granted?)"
+        var ok = 0
+        for (i in 1..20) {
+            val f = File(dir, "dummy_${System.currentTimeMillis()}_$i.jpg")
+            try { f.writeText("sift test file $i"); ok++ } catch (_: Exception) {}
+        }
+        return "$ok/20 test files created: ${dir.absolutePath}"
+    }
+
+    /** Read-only look at the WhatsApp media folders. */
+    fun scanWhatsApp(): String {
+        val sb = StringBuilder()
+        for (r in whatsappRoots) {
+            sb.append("${r.path}\n  exists=${r.exists()} canRead=${r.canRead()} canWrite=${r.canWrite()}\n")
+            if (r.exists()) {
+                val kids = r.listFiles()
+                if (kids == null) sb.append("  listFiles = null (access blocked)\n")
+                else kids.filter { it.isDirectory }.sortedBy { it.name }.forEach { d ->
+                    val n = d.listFiles()?.count { it.isFile }
+                    sb.append("  ${d.name}: ${n ?: "?"} files\n")
+                }
+            }
+        }
+        return sb.toString()
+    }
+
+    /** Creates, moves and deletes a harmless probe file inside each WhatsApp Images folder. */
+    fun probeWhatsApp(ctx: Context): String {
+        val sb = StringBuilder()
+        val trash = File(base, "trash").also { it.mkdirs() }
+        var tried = 0
+        for (r in whatsappRoots) {
+            val images = r.listFiles()?.firstOrNull { it.isDirectory && it.name.endsWith("Images") } ?: continue
+            tried++
+            val probe = File(images, "sift_probe_${System.currentTimeMillis()}.tmp")
+            val created = try { probe.writeText("probe"); probe.exists() } catch (e: Exception) { false }
+            val target = File(trash, probe.name)
+            val moved = created && probe.renameTo(target)
+            val deleted = if (moved) target.delete() else (created && probe.delete())
+            sb.append("${images.path}\n  create=$created move=$moved delete=$deleted\n")
+            MediaScannerConnection.scanFile(ctx, arrayOf(probe.path), null, null)
+        }
+        if (tried == 0) sb.append("No WhatsApp Images folder found (is WhatsApp installed?)\n")
+        return sb.toString()
+    }
+
+    /** The test job (no backend): move everything in SiftTest/in to dated trash, purge old trash. */
+    fun cleanTest(ctx: Context): String {
+        val inDir = File(base, "in")
+        val day = dayStamp()
+        val trashDay = File(base, "trash/$day")
+        var moved = 0
+        var failed = 0
+        val files = inDir.listFiles()?.filter { it.isFile } ?: emptyList()
+        if (files.isNotEmpty()) trashDay.mkdirs()
+        val paths = ArrayList<String>()
+        for (f in files) {
+            val t = File(trashDay, f.name)
+            if (f.renameTo(t)) { moved++; paths.add(f.path) } else failed++
+        }
+        if (paths.isNotEmpty()) MediaScannerConnection.scanFile(ctx, paths.toTypedArray(), null, null)
+
+        var purged = 0
+        val cutoff = System.currentTimeMillis() - TRASH_DAYS * 24L * 3600 * 1000
+        File(base, "trash").listFiles()?.forEach { d ->
+            if (d.isDirectory && d.lastModified() < cutoff) { purged += d.walkBottomUp().count { it.delete() } }
+        }
+        return "clean: found=${files.size} moved=$moved failed=$failed purgedOldTrash=$purged"
+    }
+
+    // ------------------------------------------------------------------ AI clean
+
+    private class Labeled(val hash: String, val label: LabelStore.Label)
+
+    private fun labelFor(store: LabelStore, im: Gallery.Img): Labeled? {
+        val h = store.cachedHash(im.id, im.size, im.modified) ?: return null
+        val l = store.label(h) ?: return null
+        return Labeled(h, l)
+    }
+
+    /** What the AI thinks the gallery holds, and how much the current rules would move. */
+    fun aiSummary(ctx: Context): String {
+        val store = LabelStore.get(ctx)
+        val rules = Rules.load(ctx)
+        val imgs = Gallery.list(ctx)
+        val tops = HashMap<String, Int>()
+        var labeled = 0
+        var protectedCount = 0
+        var wouldMove = 0
+        for (im in imgs) {
+            val x = labelFor(store, im) ?: continue
+            labeled++
+            tops[x.label.top] = (tops[x.label.top] ?: 0) + 1
+            if (Rules.PROTECTED.any { (x.label.scores[it] ?: 0.0) >= Rules.PROTECT_AT }) protectedCount++
+            if (!store.isKept(x.hash) && Rules.match(x.label, rules) != null) wouldMove++
+        }
+        val sb = StringBuilder("AI SUMMARY: ${imgs.size} images, $labeled labeled, ${imgs.size - labeled} not labeled yet\n")
+        tops.entries.sortedByDescending { it.value }.forEach { sb.append("  ${it.key}: ${it.value}\n") }
+        sb.append("Protected (ID / document / personal photo): $protectedCount\n")
+        val ruleText = rules.joinToString { "${it.category}>=${Math.round(it.minConf * 100)}%" }.ifEmpty { "none" }
+        sb.append("Current rules ($ruleText) would move: $wouldMove")
+        return sb.toString()
+    }
+
+    /** The scheduled AI job: move images matching the rules to SiftTrash/<day>, purge old days. */
+    fun cleanByRules(ctx: Context): String {
+        val rules = Rules.load(ctx)
+        val dry = Rules.dryRun(ctx)
+        val store = LabelStore.get(ctx)
+        val imgs = Gallery.list(ctx)
+        val day = dayStamp()
+        val dayDir = File(trashRoot, day)
+        val trashPath = trashRoot.canonicalPath
+        var unlabeled = 0
+        var matched = 0
+        var moved = 0
+        var failed = 0
+        val byRule = LinkedHashMap<String, Int>()
+        val samples = ArrayList<String>()
+        val manifest = StringBuilder()
+        val gone = ArrayList<String>()
+
+        if (rules.isNotEmpty()) {
+            for (im in imgs) {
+                val x = labelFor(store, im)
+                if (x == null) { unlabeled++; continue }
+                if (store.isKept(x.hash)) continue
+                val cat = Rules.match(x.label, rules) ?: continue
+                if (im.path.isBlank()) continue
+                val src = File(im.path)
+                if (src.canonicalPath.startsWith(trashPath)) continue
+                matched++
+                byRule[cat] = (byRule[cat] ?: 0) + 1
+                if (samples.size < 15) {
+                    samples.add(String.format(Locale.US, "%s %.2f %s | %s", cat, x.label.scores[cat] ?: 0.0, im.path, x.label.caption))
+                }
+                if (dry) continue
+                if (!src.isFile || !ensureTrashDir(dayDir)) { failed++; continue }
+                val dest = freeName(File(dayDir, src.name))
+                if (src.renameTo(dest)) {
+                    moved++
+                    gone.add(src.path)
+                    manifest.append(src.path).append('\t').append(dest.path).append('\n')
+                } else {
+                    failed++
+                }
+            }
+        }
+        if (manifest.isNotEmpty()) {
+            File(dayDir, "restore.tsv").appendText(manifest.toString())
+            prefs(ctx).edit().putString("last_trash_day", day).apply()
+        }
+        // Tell MediaStore the moved files are gone from the gallery.
+        if (gone.isNotEmpty()) MediaScannerConnection.scanFile(ctx, gone.toTypedArray(), null, null)
+        val purged = purgeTrash()
+
+        val head = when {
+            rules.isEmpty() -> "AI CLEAN: no rules ticked, nothing moved"
+            dry -> "AI CLEAN (DRY RUN, nothing moved): gallery=${imgs.size} unlabeled=$unlabeled wouldMove=$matched"
+            else -> "AI CLEAN: gallery=${imgs.size} unlabeled=$unlabeled matched=$matched moved=$moved failed=$failed"
+        }
+        val sb = StringBuilder(head)
+        if (byRule.isNotEmpty()) sb.append("\n  by rule: $byRule")
+        for (s in samples) sb.append("\n  ").append(s)
+        sb.append("\n  purgedOldTrash=$purged")
+        return sb.toString()
+    }
+
+    /** Moves everything from the last clean day back to where it was, and never moves it again. */
+    fun restoreLast(ctx: Context): String {
+        val day = prefs(ctx).getString("last_trash_day", null) ?: return "RESTORE: nothing to restore"
+        val dir = File(trashRoot, day)
+        val list = File(dir, "restore.tsv")
+        if (!list.isFile) return "RESTORE: no restore list for $day (already restored or purged)"
+        val store = LabelStore.get(ctx)
+        var restored = 0
+        var failed = 0
+        val back = ArrayList<String>()
+        for (line in list.readLines()) {
+            val parts = line.split('\t')
+            if (parts.size != 2) continue
+            val orig = File(parts[0])
+            val trashed = File(parts[1])
+            if (!trashed.isFile || orig.exists()) { failed++; continue }
+            try { store.keep(trashed.inputStream().use { Gallery.sha256(it) }) } catch (_: Exception) {}
+            orig.parentFile?.mkdirs()
+            if (trashed.renameTo(orig)) { restored++; back.add(orig.path) } else failed++
+        }
+        File(dir, "restore.done.tsv").appendText(list.readText())
+        list.delete()
+        prefs(ctx).edit().remove("last_trash_day").apply()
+        if (back.isNotEmpty()) MediaScannerConnection.scanFile(ctx, back.toTypedArray(), null, null)
+        return "RESTORE $day: restored=$restored failed=$failed (restored images are never moved again)"
+    }
+
+    private fun ensureTrashDir(dayDir: File): Boolean {
+        if (!dayDir.isDirectory && !dayDir.mkdirs()) return false
+        val noMedia = File(trashRoot, ".nomedia")
+        if (!noMedia.exists()) try { noMedia.createNewFile() } catch (_: Exception) {}
+        return true
+    }
+
+    private fun freeName(f: File): File {
+        if (!f.exists()) return f
+        val stem = f.nameWithoutExtension
+        val ext = if (f.extension.isEmpty()) "" else ".${f.extension}"
+        var i = 1
+        while (true) {
+            val c = File(f.parentFile, "${stem}_$i$ext")
+            if (!c.exists()) return c
+            i++
+        }
+    }
+
+    /** Deletes SiftTrash/<yyyyMMdd> folders older than TRASH_DAYS. */
+    private fun purgeTrash(): Int {
+        val fmt = SimpleDateFormat("yyyyMMdd", Locale.US).apply { isLenient = false }
+        val cutoff = System.currentTimeMillis() - TRASH_DAYS * 24L * 3600 * 1000
+        var n = 0
+        trashRoot.listFiles()?.forEach { d ->
+            if (!d.isDirectory || d.name.length != 8) return@forEach
+            val t = (try { fmt.parse(d.name)?.time } catch (_: Exception) { null }) ?: return@forEach
+            if (t < cutoff) n += d.walkBottomUp().count { it.delete() }
+        }
+        return n
+    }
+}

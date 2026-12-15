@@ -1,0 +1,72 @@
+// Reads settings from environment variables (and backend/.env if present).
+// Secrets live only here, never in the repo or the APK.
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const envFile = path.join(root, '.env');
+if (existsSync(envFile)) process.loadEnvFile(envFile);
+
+function str(name, def) {
+  const v = process.env[name];
+  return v === undefined || v.trim() === '' ? def : v.trim();
+}
+
+function num(name, def) {
+  const v = str(name, undefined);
+  if (v === undefined) return def;
+  const n = Number(v);
+  if (!Number.isFinite(n)) throw new Error(`${name} must be a number, got "${v}"`);
+  return n;
+}
+
+export function loadConfig() {
+  const apiKey = str('OPENAI_API_KEY', undefined);
+  return {
+    root,
+    host: str('HOST', '0.0.0.0'),
+    port: num('PORT', 8787),
+    // MongoDB when MONGO_DB_URL is set; otherwise a local SQLite file at DB_PATH.
+    mongo: {
+      url: str('MONGO_DB_URL', undefined),
+      dbName: str('MONGO_DB_NAME', undefined), // empty: the database named in the URL
+      user: str('MONGO_DB_USER', undefined), // only used when the URL has no user:password@
+      password: str('MONGO_DB_PASSWORD', undefined),
+      dnsServers: str('MONGO_DNS_SERVERS', '').split(',').map((s) => s.trim()).filter(Boolean),
+    },
+    dbPath: path.resolve(root, str('DB_PATH', 'data/sift.db')),
+    // The phone must send this once to get a device token. Keeps strangers on the
+    // network from spending your OpenAI credit.
+    pairCode: str('PAIR_CODE', ''),
+    provider: str('VISION_PROVIDER', apiKey ? 'openai' : 'mock'),
+    openai: {
+      apiKey,
+      baseURL: str('OPENAI_BASE_URL', undefined),
+      model: str('OPENAI_MODEL', 'gpt-6-luna'),
+      reasoningEffort: str('OPENAI_REASONING_EFFORT', 'low'),
+      imageDetail: str('OPENAI_IMAGE_DETAIL', 'low'),
+      timeoutMs: num('OPENAI_TIMEOUT_MS', 60_000),
+      maxRetries: num('OPENAI_MAX_RETRIES', 4),
+      maxOutputTokens: num('OPENAI_MAX_OUTPUT_TOKENS', 2_000),
+    },
+    // USD per 1M tokens, used for the cost log. Defaults are gpt-6-luna list prices.
+    price: {
+      inputPerM: num('PRICE_INPUT_PER_M', 0.10),
+      cachedInputPerM: num('PRICE_CACHED_INPUT_PER_M', 0.01),
+      outputPerM: num('PRICE_OUTPUT_PER_M', 0.50),
+    },
+    concurrency: Math.max(1, num('CLASSIFY_CONCURRENCY', 4)),
+    maxBatch: 50,
+    maxThumbBytes: num('MAX_THUMB_BYTES', 1_500_000),
+  };
+}
+
+export function checkConfig(config) {
+  const problems = [];
+  if (config.pairCode.length < 6) problems.push('PAIR_CODE must be set (at least 6 characters).');
+  if (!['openai', 'mock'].includes(config.provider)) problems.push(`VISION_PROVIDER must be "openai" or "mock", got "${config.provider}".`);
+  if (config.provider === 'openai' && !config.openai.apiKey) problems.push('OPENAI_API_KEY is required when VISION_PROVIDER=openai.');
+  if (config.mongo.url && !/^mongodb(\+srv)?:\/\//.test(config.mongo.url)) problems.push('MONGO_DB_URL must start with mongodb:// or mongodb+srv://.');
+  return problems;
+}

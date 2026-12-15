@@ -1,0 +1,17 @@
+# Secrets: never commit
+.env
+**/.env
+local.properties
+
+# Backend
+backend/node_modules/
+backend/data/
+
+# Android
+frontend/.gradle/
+frontend/.kotlin/
+frontend/build/
+frontend/app/build/
+frontend/.idea/
+*.apk
+*.iml

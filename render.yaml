@@ -1,0 +1,26 @@
+# Render blueprint: runs backend/ as a web service with a public https URL.
+# Secrets (sync: false) are typed into the Render dashboard, never committed.
+services:
+  - type: web
+    name: sift-backend
+    runtime: node
+    plan: free
+    rootDir: backend
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: VISION_PROVIDER
+        value: openai
+      - key: OPENAI_MODEL
+        value: gpt-6-luna
+      - key: OPENAI_REASONING_EFFORT
+        value: low
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: PAIR_CODE
+        sync: false
+      - key: MONGO_DB_URL
+        sync: false

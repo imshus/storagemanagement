@@ -1,0 +1,168 @@
+// SQLite store (Node's built-in node:sqlite, no native module to compile).
+// Used when MONGO_DB_URL is not set, and by the tests. Same methods as store/mongo.js;
+// these are synchronous, and callers await them so both stores work the same way.
+import { mkdirSync } from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { TAXONOMY_V } from '../taxonomy.js';
+
+const SCHEMA = `
+PRAGMA journal_mode = WAL;
+PRAGMA busy_timeout = 5000;
+
+CREATE TABLE IF NOT EXISTS devices (
+  id          TEXT PRIMARY KEY,
+  name        TEXT NOT NULL,
+  token_hash  TEXT NOT NULL UNIQUE,
+  created_at  INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS labels (
+  hash        TEXT NOT NULL,
+  taxonomy_v  INTEGER NOT NULL,
+  labels      TEXT NOT NULL,
+  top         TEXT NOT NULL,
+  caption     TEXT NOT NULL,
+  model       TEXT NOT NULL,
+  provider    TEXT NOT NULL,
+  device_id   TEXT,
+  bucket      TEXT,
+  first_seen  INTEGER NOT NULL,
+  updated_at  INTEGER NOT NULL,
+  PRIMARY KEY (hash, taxonomy_v)
+);
+CREATE INDEX IF NOT EXISTS labels_updated ON labels (taxonomy_v, updated_at);
+
+CREATE TABLE IF NOT EXISTS rules (
+  device_id   TEXT PRIMARY KEY,
+  rules       TEXT NOT NULL,
+  updated_at  INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS llm_calls (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts               INTEGER NOT NULL,
+  device_id        TEXT,
+  hash             TEXT NOT NULL,
+  provider         TEXT NOT NULL,
+  model            TEXT NOT NULL,
+  ok               INTEGER NOT NULL,
+  error            TEXT,
+  ms               INTEGER NOT NULL,
+  input_tokens     INTEGER NOT NULL,
+  cached_tokens    INTEGER NOT NULL,
+  output_tokens    INTEGER NOT NULL,
+  reasoning_tokens INTEGER NOT NULL,
+  cost_usd         REAL NOT NULL
+);
+`;
+
+function rowToLabel(r) {
+  return {
+    hash: r.hash,
+    labels: JSON.parse(r.labels),
+    top: r.top,
+    caption: r.caption,
+    model: r.model,
+    taxonomy_v: r.taxonomy_v,
+    updated_at: r.updated_at,
+  };
+}
+
+export function openSqliteStore(file) {
+  if (file !== ':memory:') mkdirSync(path.dirname(file), { recursive: true });
+  const db = new DatabaseSync(file);
+  db.exec(SCHEMA);
+
+  const q = {
+    insertDevice: db.prepare('INSERT INTO devices (id, name, token_hash, created_at) VALUES (?, ?, ?, ?)'),
+    deviceByToken: db.prepare('SELECT id, name FROM devices WHERE token_hash = ?'),
+    labelByHash: db.prepare('SELECT * FROM labels WHERE hash = ? AND taxonomy_v = ?'),
+    labelsIn: db.prepare(
+      'SELECT * FROM labels WHERE taxonomy_v = ? AND hash IN (SELECT value FROM json_each(?))',
+    ),
+    labelsSince: db.prepare(
+      'SELECT * FROM labels WHERE taxonomy_v = ? AND updated_at > ? ORDER BY updated_at, hash LIMIT ?',
+    ),
+    upsertLabel: db.prepare(`
+      INSERT INTO labels (hash, taxonomy_v, labels, top, caption, model, provider, device_id, bucket, first_seen, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (hash, taxonomy_v) DO UPDATE SET
+        labels = excluded.labels, top = excluded.top, caption = excluded.caption,
+        model = excluded.model, provider = excluded.provider, updated_at = excluded.updated_at`),
+    getRules: db.prepare('SELECT rules, updated_at FROM rules WHERE device_id = ?'),
+    putRules: db.prepare(`
+      INSERT INTO rules (device_id, rules, updated_at) VALUES (?, ?, ?)
+      ON CONFLICT (device_id) DO UPDATE SET rules = excluded.rules, updated_at = excluded.updated_at`),
+    logCall: db.prepare(`
+      INSERT INTO llm_calls (ts, device_id, hash, provider, model, ok, error, ms,
+        input_tokens, cached_tokens, output_tokens, reasoning_tokens, cost_usd)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+    stats: db.prepare(`
+      SELECT provider, model, COUNT(*) AS calls, SUM(ok) AS ok,
+             SUM(input_tokens) AS input_tokens, SUM(cached_tokens) AS cached_tokens,
+             SUM(output_tokens) AS output_tokens, SUM(reasoning_tokens) AS reasoning_tokens,
+             ROUND(SUM(cost_usd), 6) AS cost_usd
+      FROM llm_calls GROUP BY provider, model ORDER BY calls DESC`),
+    labelCount: db.prepare('SELECT COUNT(*) AS n FROM labels WHERE taxonomy_v = ?'),
+  };
+
+  return {
+    kind: 'sqlite',
+
+    addDevice({ id, name, tokenHash }) {
+      q.insertDevice.run(id, name, tokenHash, Date.now());
+    },
+    deviceByTokenHash(tokenHash) {
+      return q.deviceByToken.get(tokenHash) ?? null;
+    },
+
+    getLabel(hash) {
+      const r = q.labelByHash.get(hash, TAXONOMY_V);
+      return r ? rowToLabel(r) : null;
+    },
+    getLabels(hashes) {
+      return q.labelsIn.all(TAXONOMY_V, JSON.stringify(hashes)).map(rowToLabel);
+    },
+    labelsSince(since, limit) {
+      return q.labelsSince.all(TAXONOMY_V, since, limit).map(rowToLabel);
+    },
+    saveLabel({ hash, labels, top, caption, model, provider, deviceId, bucket }) {
+      const now = Date.now();
+      q.upsertLabel.run(
+        hash, TAXONOMY_V, JSON.stringify(labels), top, caption, model, provider,
+        deviceId ?? null, bucket ?? null, now, now,
+      );
+      return this.getLabel(hash);
+    },
+
+    getRules(deviceId) {
+      const r = q.getRules.get(deviceId);
+      return r ? JSON.parse(r.rules) : [];
+    },
+    putRules(deviceId, rules) {
+      q.putRules.run(deviceId, JSON.stringify(rules), Date.now());
+    },
+
+    logCall(c) {
+      q.logCall.run(
+        Date.now(), c.deviceId ?? null, c.hash, c.provider, c.model, c.ok ? 1 : 0, c.error ?? null,
+        c.ms, c.usage.input_tokens, c.usage.cached_tokens, c.usage.output_tokens,
+        c.usage.reasoning_tokens, c.costUsd,
+      );
+    },
+    stats() {
+      const byModel = q.stats.all();
+      const total = byModel.reduce((s, r) => s + (r.cost_usd ?? 0), 0);
+      return {
+        labels_stored: q.labelCount.get(TAXONOMY_V).n,
+        total_cost_usd: Math.round(total * 1e6) / 1e6,
+        by_model: byModel,
+      };
+    },
+
+    close() {
+      db.close();
+    },
+  };
+}

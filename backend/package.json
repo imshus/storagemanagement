@@ -1,0 +1,21 @@
+{
+  "name": "sift-backend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Sift Clean backend: classifies gallery thumbnails with an LLM, stores labels and clean rules.",
+  "type": "module",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test",
+    "try": "node scripts/try-image.js"
+  },
+  "dependencies": {
+    "mongodb": "^7.10.0",
+    "openai": "^7.74.1"
+  }
+}
