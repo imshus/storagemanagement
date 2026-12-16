@@ -153,8 +153,17 @@ object Engine {
         val ocr: String,
         val isProtected: Boolean,
         val kept: Boolean,
+        val scores: Map<String, Double> = emptyMap(),
     ) {
         val name: String get() = File(path).name
+
+        /** The rule kind that would send this photo to trash, or null to keep it. */
+        fun matches(rules: List<Rules.Rule>): String? =
+            if (isProtected || kept) null else Rules.match(LabelStore.Label(group, caption, scores), rules)
+
+        /** True when this photo would be cleaned if [kind] were switched on at [minConf]. */
+        fun wouldClean(kind: String, minConf: Double): Boolean =
+            !isProtected && !kept && (scores[kind] ?: 0.0) >= maxOf(minConf, Rules.MIN_CONF_FLOOR)
     }
 
     class Review(
@@ -185,7 +194,7 @@ object Engine {
             val s = l.scores
             val prot = Rules.PROTECTED.filter { (s[it] ?: 0.0) >= Rules.PROTECT_AT }.maxByOrNull { s[it] ?: 0.0 }
             val group = prot ?: Rules.TRASHABLE.keys.maxByOrNull { s[it] ?: 0.0 } ?: "other"
-            out.add(Pick(im.id, im.path, im.size, h, group, s[group] ?: 0.0, l.caption, l.ocr, prot != null, h in kept))
+            out.add(Pick(im.id, im.path, im.size, h, group, s[group] ?: 0.0, l.caption, l.ocr, prot != null, h in kept, s))
         }
         return imgs.size to out
     }
@@ -211,7 +220,7 @@ object Engine {
 
     /** Moves the chosen images to SiftTrash/<day> (kept TRASH_DAYS days, restorable). */
     fun moveToTrash(ctx: Context, picks: List<Pick>): String {
-        val r = moveFiles(ctx, picks.map { File(it.path) })
+        val r = moveFiles(ctx, picks.map { File(it.path) to it.group })
         return "DELETE: moved ${r.first} images to SiftTrash (restorable for $TRASH_DAYS days), failed=${r.second}"
     }
 
@@ -278,8 +287,82 @@ object Engine {
         return "TRASH EMPTIED: $n images (${bytes / (1024 * 1024)} MB) deleted for good ($deleted files and folders)"
     }
 
+    // ------------------------------------------------------------------ trash
+
+    /** One photo in SiftTrash: where it came from, where it is now, the AI kind, the day it was moved. */
+    class TrashItem(val orig: String, val file: File, val kind: String, val day: String)
+
+    /** Every photo in SiftTrash that can still be restored, newest day first. */
+    fun trashItems(): List<TrashItem> {
+        val out = ArrayList<TrashItem>()
+        val days = trashRoot.listFiles()?.filter { it.isDirectory && it.name.length == 8 }?.sortedByDescending { it.name } ?: return out
+        for (d in days) {
+            val list = File(d, "restore.tsv")
+            if (!list.isFile) continue
+            for (line in list.readLines().asReversed()) {
+                val p = line.split('\t')
+                if (p.size < 2) continue
+                val f = File(p[1])
+                if (f.isFile) out.add(TrashItem(p[0], f, p.getOrElse(2) { "" }, d.name))
+            }
+        }
+        return out
+    }
+
+    /** Puts photos back where they were; restored photos are never moved again by the rules. */
+    fun restore(ctx: Context, items: List<TrashItem>): String {
+        val store = LabelStore.get(ctx)
+        var restored = 0
+        var failed = 0
+        val back = ArrayList<String>()
+        val done = HashSet<String>()
+        for (t in items) {
+            val orig = File(t.orig)
+            if (!t.file.isFile || orig.exists()) { failed++; continue }
+            try { store.keep(t.file.inputStream().use { Gallery.sha256(it) }) } catch (_: Exception) {}
+            orig.parentFile?.mkdirs()
+            if (t.file.renameTo(orig)) {
+                restored++
+                back.add(orig.path)
+                done.add(t.file.path)
+            } else {
+                failed++
+            }
+        }
+        dropFromManifests(items.map { it.day }.toSet(), done)
+        if (back.isNotEmpty()) MediaScannerConnection.scanFile(ctx, back.toTypedArray(), null, null)
+        return "RESTORE: $restored photos back in the gallery, failed=$failed (restored photos are never moved again)"
+    }
+
+    /** Deletes photos in SiftTrash for good. */
+    fun deleteFromTrash(items: List<TrashItem>): String {
+        var deleted = 0
+        var bytes = 0L
+        val done = HashSet<String>()
+        for (t in items) {
+            val len = t.file.length()
+            if (t.file.delete()) {
+                deleted++
+                bytes += len
+                done.add(t.file.path)
+            }
+        }
+        dropFromManifests(items.map { it.day }.toSet(), done)
+        return "TRASH: $deleted photos deleted for good (${bytes / 1_048_576} MB freed)"
+    }
+
+    private fun dropFromManifests(days: Set<String>, trashedPaths: Set<String>) {
+        if (trashedPaths.isEmpty()) return
+        for (day in days) {
+            val list = File(File(trashRoot, day), "restore.tsv")
+            if (!list.isFile) continue
+            val keep = list.readLines().filter { line -> line.split('\t').getOrNull(1) !in trashedPaths }
+            if (keep.isEmpty()) list.delete() else list.writeText(keep.joinToString("\n", postfix = "\n"))
+        }
+    }
+
     /** Renames files into today's trash folder, writes the restore list, updates the gallery. */
-    private fun moveFiles(ctx: Context, files: List<File>): Pair<Int, Int> {
+    private fun moveFiles(ctx: Context, files: List<Pair<File, String>>): Pair<Int, Int> {
         val day = dayStamp()
         val dayDir = File(trashRoot, day)
         val trashPath = trashRoot.canonicalPath
@@ -287,14 +370,14 @@ object Engine {
         var failed = 0
         val manifest = StringBuilder()
         val gone = ArrayList<String>()
-        for (src in files) {
+        for ((src, kind) in files) {
             if (src.canonicalPath.startsWith(trashPath)) continue
             if (!src.isFile || !ensureTrashDir(dayDir)) { failed++; continue }
             val dest = freeName(File(dayDir, src.name))
             if (src.renameTo(dest)) {
                 moved++
                 gone.add(src.path)
-                manifest.append(src.path).append('\t').append(dest.path).append('\n')
+                manifest.append(src.path).append('\t').append(dest.path).append('\t').append(kind).append('\n')
             } else {
                 failed++
             }
@@ -319,7 +402,7 @@ object Engine {
         var matched = 0
         val byRule = LinkedHashMap<String, Int>()
         val samples = ArrayList<String>()
-        val toMove = ArrayList<File>()
+        val toMove = ArrayList<Pair<File, String>>()
 
         if (rules.isNotEmpty()) {
             for (im in imgs) {
@@ -335,7 +418,7 @@ object Engine {
                 if (samples.size < 15) {
                     samples.add(String.format(Locale.US, "%s %.2f %s | %s", cat, x.label.scores[cat] ?: 0.0, im.path, x.label.caption))
                 }
-                if (!dry) toMove.add(src)
+                if (!dry) toMove.add(src to cat)
             }
         }
         val (moved, failed) = if (toMove.isEmpty()) 0 to 0 else moveFiles(ctx, toMove)
@@ -356,28 +439,10 @@ object Engine {
     /** Moves everything from the last clean day back to where it was, and never moves it again. */
     fun restoreLast(ctx: Context): String {
         val day = prefs(ctx).getString("last_trash_day", null) ?: return "RESTORE: nothing to restore"
-        val dir = File(trashRoot, day)
-        val list = File(dir, "restore.tsv")
-        if (!list.isFile) return "RESTORE: no restore list for $day (already restored or purged)"
-        val store = LabelStore.get(ctx)
-        var restored = 0
-        var failed = 0
-        val back = ArrayList<String>()
-        for (line in list.readLines()) {
-            val parts = line.split('\t')
-            if (parts.size != 2) continue
-            val orig = File(parts[0])
-            val trashed = File(parts[1])
-            if (!trashed.isFile || orig.exists()) { failed++; continue }
-            try { store.keep(trashed.inputStream().use { Gallery.sha256(it) }) } catch (_: Exception) {}
-            orig.parentFile?.mkdirs()
-            if (trashed.renameTo(orig)) { restored++; back.add(orig.path) } else failed++
-        }
-        File(dir, "restore.done.tsv").appendText(list.readText())
-        list.delete()
+        val items = trashItems().filter { it.day == day }
+        if (items.isEmpty()) return "RESTORE: nothing left from $day (already restored or purged)"
         prefs(ctx).edit().remove("last_trash_day").apply()
-        if (back.isNotEmpty()) MediaScannerConnection.scanFile(ctx, back.toTypedArray(), null, null)
-        return "RESTORE $day: restored=$restored failed=$failed (restored images are never moved again)"
+        return restore(ctx, items)
     }
 
     private fun ensureTrashDir(dayDir: File): Boolean {

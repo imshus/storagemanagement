@@ -30,4 +30,41 @@ object Scheduler {
         ctx.getSystemService(AlarmManager::class.java).cancel(pi(ctx))
         ctx.getSharedPreferences("clean", Context.MODE_PRIVATE).edit().remove("next_at").apply()
     }
+
+    /** How often the clean runs: off, daily, every 3 days, weekly or custom. */
+    enum class Freq(val days: Int) { OFF(0), DAILY(1), EVERY_3_DAYS(3), WEEKLY(7), CUSTOM(0) }
+
+    fun freq(ctx: Context): Freq = try {
+        Freq.valueOf(ctx.getSharedPreferences("clean", Context.MODE_PRIVATE).getString("freq", "OFF") ?: "OFF")
+    } catch (_: Exception) {
+        Freq.OFF
+    }
+
+    /** The next 2:00 AM from now. */
+    fun nextNight(): Long {
+        val c = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 2)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        if (c.timeInMillis <= System.currentTimeMillis()) c.add(java.util.Calendar.DAY_OF_MONTH, 1)
+        return c.timeInMillis
+    }
+
+    /**
+     * Sets the schedule: first run at [firstAt], then every [repeatDays] days (0 = once).
+     * OFF cancels it. Returns false when exact alarms are not allowed.
+     */
+    fun plan(ctx: Context, freq: Freq, firstAt: Long = nextNight(), repeatDays: Int = freq.days): Boolean {
+        val p = ctx.getSharedPreferences("clean", Context.MODE_PRIVATE)
+        if (freq == Freq.OFF) {
+            cancel(ctx)
+            p.edit().putString("freq", freq.name).putInt("repeat_min", 0).apply()
+            return true
+        }
+        if (!canExact(ctx)) return false
+        p.edit().putString("freq", freq.name).putInt("repeat_min", repeatDays * 24 * 60).apply()
+        return arm(ctx, (firstAt - System.currentTimeMillis()).coerceAtLeast(5_000))
+    }
 }

@@ -42,14 +42,17 @@ class PhotosActivity : Activity() {
     companion object {
         const val EXTRA_GROUP = "group"
         const val EXTRA_MIN_PCT = "min_pct"
+        /** Show only the photos the current clean rules would remove ("Review before cleaning"). */
+        const val EXTRA_RULES = "rules"
     }
 
-    private val ink = Color.parseColor("#111827")
-    private val muted = Color.parseColor("#6B7280")
-    private val line = Color.parseColor("#E5E7EB")
-    private val accent = Color.parseColor("#2563EB")
-    private val bad = Color.parseColor("#DC2626")
-    private val good = Color.parseColor("#16A34A")
+    private val ink = Ui.INK
+    private val muted = Ui.MUTED
+    private val line = Ui.LINE
+    private val accent = Ui.ACCENT
+    private val bad = Ui.BAD
+    private val good = Ui.GOOD
+    private var rulesMode = false
 
     private var all: List<Engine.Pick> = emptyList()
     private var shown: List<Engine.Pick> = emptyList()
@@ -77,16 +80,18 @@ class PhotosActivity : Activity() {
         super.onCreate(savedInstanceState)
         wantGroup = intent.getStringExtra(EXTRA_GROUP)
         minPct = intent.getIntExtra(EXTRA_MIN_PCT, 0)
+        rulesMode = intent.getBooleanExtra(EXTRA_RULES, false)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#F7F7F8"))
+            setBackgroundColor(Ui.BG)
+            fitsSystemWindows = true
         }
         val head = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(20), dp(14), dp(6))
+            setPadding(dp(16), dp(14), dp(16), dp(6))
         }
-        head.addView(text("AI photo list", 20f, ink, bold = true))
+        head.addView(text(if (rulesMode) "Ready to clean" else "All photos", 22f, ink, bold = true))
         status = text("Loading…", 13f, muted).also { head.addView(it) }
 
         search = EditText(this).apply {
@@ -110,7 +115,8 @@ class PhotosActivity : Activity() {
             text = "Only photos the AI is at least ${if (minPct > 0) minPct else 90}% sure about"
             textSize = 13f
             setTextColor(ink)
-            isChecked = minPct > 0
+            isChecked = minPct > 0 && !rulesMode
+            visibility = if (rulesMode) View.GONE else View.VISIBLE
             setOnCheckedChangeListener { _, _ -> applyFilter() }
         }
         head.addView(sureOnly)
@@ -136,7 +142,7 @@ class PhotosActivity : Activity() {
         }
         trashBtn = button("Move to trash", true) { confirmTrash() }.also { bottom.addView(it, weight()) }
         foreverBtn = button("Delete forever", true) { confirmForever() }.apply {
-            background = shape(bad, 10, null)
+            background = shape(bad, 12, null)
         }.also { bottom.addView(it, weight()) }
         root.addView(bottom)
 
@@ -154,7 +160,13 @@ class PhotosActivity : Activity() {
     private fun load() {
         status.text = "Loading…"
         Thread {
-            val (total, items) = try { Engine.catalog(this) } catch (e: Exception) { 0 to emptyList() }
+            val (total, everything) = try { Engine.catalog(this) } catch (e: Exception) { 0 to emptyList() }
+            val items = if (rulesMode) {
+                val rules = Rules.load(this)
+                everything.filter { it.matches(rules) != null }
+            } else {
+                everything
+            }
             runOnUiThread {
                 all = items
                 selected.retainAll(items.map { it.id }.toSet())
@@ -200,7 +212,7 @@ class PhotosActivity : Activity() {
     private fun selectionChanged() {
         val sel = selectedPicks()
         val total = status.tag as? String ?: "?"
-        status.text = "${all.size} of $total photos labeled by the AI  •  showing ${shown.size}  •  selected ${sel.size} (${mb(sel.sumOf { it.size })})"
+        status.text = (if (rulesMode) "${all.size} photos the clean would remove" else "${all.size} of $total photos labeled by the AI") + "  •  showing ${shown.size}  •  selected ${sel.size} (${mb(sel.sumOf { it.size })})"
         trashBtn.text = "Move to trash (${sel.size})"
         foreverBtn.text = "Delete forever (${sel.size})"
         val on = sel.isNotEmpty()
@@ -392,7 +404,7 @@ class PhotosActivity : Activity() {
         text = label
         isAllCaps = false
         setTextColor(if (primary) Color.WHITE else ink)
-        background = if (primary) shape(accent, 10, null) else shape(Color.WHITE, 10, line)
+        background = if (primary) shape(accent, 12, null) else shape(Color.WHITE, 12, line)
         stateListAnimator = null
         setOnClickListener { action() }
     }

@@ -3,12 +3,15 @@ package com.sift.clean
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -16,171 +19,119 @@ import android.os.Environment
 import android.os.PowerManager
 import android.provider.Settings
 import android.text.InputType
+import android.util.LruCache
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import java.io.File
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
 
+/**
+ * The app screen, built to the design in sift-clean/preview/index.html:
+ * Home (what to clean and how often), Trash (last 7 days) and Settings (permissions, logs).
+ */
 class MainActivity : Activity() {
 
-    private val bgColor = Color.parseColor("#F7F7F8")
-    private val ink = Color.parseColor("#111827")
-    private val muted = Color.parseColor("#6B7280")
-    private val line = Color.parseColor("#E5E7EB")
-    private val accent = Color.parseColor("#2563EB")
-    private val good = Color.parseColor("#16A34A")
-    private val bad = Color.parseColor("#DC2626")
+    private enum class Tab { HOME, TRASH, SETTINGS, DEV }
 
-    private class Row(val dot: View, val state: TextView, val btn: Button, val ok: () -> Boolean)
+    private var tab = Tab.HOME
+    private lateinit var views: Map<Tab, View>
+    private val navButtons = LinkedHashMap<Tab, TextView>()
+    private lateinit var loading: View
 
-    private val rows = ArrayList<Row>()
-    private lateinit var root: LinearLayout
-    private lateinit var subtitle: TextView
-    private lateinit var nextRun: TextView
+    // Home
+    private lateinit var heroSmall: TextView
+    private lateinit var heroBig: TextView
+    private lateinit var heroNext: TextView
+    private lateinit var heroBtn: Button
+    private val kindCounts = LinkedHashMap<String, TextView>()
+    private val kindToggles = LinkedHashMap<String, Toggle>()
+    private val chips = LinkedHashMap<Scheduler.Freq, TextView>()
+    private lateinit var customBox: LinearLayout
+    private lateinit var customDate: TextView
+    private lateinit var customTime: TextView
+    private lateinit var customDays: EditText
+    private val customAt: Calendar = Calendar.getInstance()
+    private lateinit var scanText: TextView
+
+    // Trash
+    private lateinit var trashGrid: LinearLayout
+    private lateinit var trashTitle: TextView
+    private val thumbPool = Executors.newFixedThreadPool(2)
+    private val thumbCache = object : LruCache<String, Bitmap>(16 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap) = value.byteCount
+    }
+
+    // Settings
+    private class Perm(val state: TextView, val btn: TextView, val ok: () -> Boolean)
+    private val perms = ArrayList<Perm>()
+    private lateinit var confValue: TextView
+    private lateinit var testToggle: Toggle
     private lateinit var logView: TextView
-    private lateinit var startIn: EditText
-    private lateinit var repeatEvery: EditText
-    private lateinit var scanStatus: TextView
-    private lateinit var listBox: LinearLayout
+
+    // Data
+    private var catalog: List<Engine.Pick> = emptyList()
+    private var galleryTotal = 0
+    private var loadedOnce = false
     @Volatile private var scanProgress: String? = null
-    private lateinit var minConf: EditText
-    private lateinit var dryRun: CheckBox
-    private val ruleChecks = LinkedHashMap<String, CheckBox>()
-    private lateinit var reviewBox: LinearLayout
-    private lateinit var deleteBtn: Button
-    private val reviewChecks = LinkedHashMap<String, CheckBox>()
-    private var lastReview: Engine.Review? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         CleanLog.init(this)
 
-        root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(28), dp(16), dp(24))
-        }
-        val scroll = ScrollView(this).apply { setBackgroundColor(bgColor); addView(root) }
+        val frame = FrameLayout(this).apply { setBackgroundColor(Ui.BG); fitsSystemWindows = true }
+        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        frame.addView(column, FrameLayout.LayoutParams(MATCH, MATCH))
 
-        // Header
-        root.addView(label("Sift Clean", 24f, ink, bold = true))
-        subtitle = label("", 13f, muted).also { root.addView(it) }
-        space(root, 16)
+        column.addView(text("Sift", 22f, Ui.INK, bold = true).apply { setPadding(dp(20), dp(14), dp(20), dp(8)) })
 
-        // Setup
-        val setup = card("Setup", "Grant these once. Each turns green when done.")
-        setupRow(setup, "All files access", { allFiles() }, "Grant") { requestAllFiles() }
-        setupRow(setup, "Battery unrestricted", { batteryOk() }, "Allow") {
-            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
-        }
-        setupRow(setup, "Notifications and gallery", { notifOk() && galleryOk() }, "Allow") { requestRuntimePerms() }
-        setupRow(setup, "Exact alarms", { Scheduler.canExact(this) }, "Allow") {
-            if (Build.VERSION.SDK_INT >= 31) {
-                startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
+        val content = FrameLayout(this)
+        column.addView(content, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        views = mapOf(
+            Tab.HOME to buildHome(),
+            Tab.TRASH to buildTrash(),
+            Tab.SETTINGS to buildSettings(),
+            Tab.DEV to buildDev(),
+        )
+        for (v in views.values) content.addView(v, FrameLayout.LayoutParams(MATCH, MATCH))
+
+        column.addView(View(this).apply { setBackgroundColor(Ui.LINE) }, LinearLayout.LayoutParams(MATCH, dp(1)))
+        val nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Color.WHITE) }
+        for ((t, name) in listOf(Tab.HOME to "Home", Tab.TRASH to "Trash", Tab.SETTINGS to "Settings")) {
+            val b = text(name, 13f, Ui.MUTED).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(12), 0, dp(14))
+                setOnClickListener { show(t) }
             }
+            nav.addView(b, LinearLayout.LayoutParams(0, WRAP, 1f))
+            navButtons[t] = b
         }
+        column.addView(nav)
 
-        // Gallery
-        val gallery = card("Gallery", "Reads every image on the device and measures processing speed.")
-        gallery.addView(secondary("Scan gallery") { runInBackground { Gallery.scanSummary(this) } })
-        space(gallery, 8)
-        gallery.addView(secondary("Run speed test") { runInBackground { Gallery.benchmark(this) } })
-
-        // Scan
-        val scan = card(
-            "Scan with AI",
-            "The AI looks at each photo and reads the text in it. Works on Wi-Fi and mobile data. " +
-                "Photos it has already seen are never sent again.",
-        )
-        scanStatus = label("", 13f, muted).apply { setPadding(0, 0, 0, dp(8)) }.also { scan.addView(it) }
-        scan.addView(primary("Scan new photos") { syncNow() })
-
-        // AI list
-        val lc = card("AI list", "Everything the AI labeled: kind, caption and the text it read in each photo.")
-        listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        listBox.addView(label("No photos labeled yet. Tap 'Scan new photos'.", 13f, muted))
-        lc.addView(listBox)
-        space(lc, 8)
-        lc.addView(primary("Open photo list (search, select, delete)") { openPhotos(null, 0) })
-        space(lc, 8)
-        lc.addView(secondary("Save list as CSV file") { runInBackground { Engine.exportCsv(this) } })
-
-        // Review & delete
-        val rv = card(
-            "Review & delete",
-            "What the AI suggests removing. Tick kinds, or tap List to pick single photos. " +
-                "ID cards, documents and personal photos are never suggested.",
-        )
-        reviewBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        reviewBox.addView(label("Scan first; suggestions show here.", 13f, muted))
-        rv.addView(reviewBox)
-        space(rv, 8)
-        deleteBtn = primary("Delete selected") { confirmDelete() }.also { rv.addView(it) }
-        space(rv, 8)
-        rv.addView(secondary("Restore last trash move") { runInBackground { Engine.restoreLast(this) } })
-        space(rv, 8)
-        rv.addView(secondary("Empty trash for good") { confirmEmptyTrash() })
-
-        // Clean rules
-        val rc = card(
-            "Clean rules",
-            "Ticked kinds go to /SiftTrash (kept 7 days, can be restored). ID cards, documents and personal photos are never moved.",
-        )
-        for ((cat, title) in Rules.TRASHABLE) ruleChecks[cat] = checkBox(rc, title, false) {}
-        minConf = field(rc, "Min AI confidence (70-100 %)", "90")
-        dryRun = checkBox(rc, "Dry run: only log what would move", true) {}
-        showRules()
-        space(rc, 8)
-        rc.addView(primary("Save rules") { saveRules() })
-        space(rc, 8)
-        rc.addView(secondary("Run clean now") { saveRules(); runInBackground { Engine.cleanByRules(this) } })
-        space(rc, 8)
-        rc.addView(secondary("Restore last clean") { runInBackground { Engine.restoreLast(this) } })
-
-        // Schedule
-        val schedule = card(
-            "Schedule",
-            "Scans new photos with the AI, then applies the clean rules. Works with the screen locked.",
-        )
-        startIn = field(schedule, "Start in (minutes)", "2")
-        repeatEvery = field(schedule, "Repeat every (minutes, 0 = once)", "0")
-        nextRun = label("", 13f, muted).also { schedule.addView(it) }
-        space(schedule, 10)
-        schedule.addView(primary("Start schedule") { startSchedule() })
-        space(schedule, 8)
-        schedule.addView(secondary("Stop schedule") { stopSchedule() })
-
-        // Test files
-        val files = card("Test files", "Creates 20 dummy files in /SiftTest/in for the schedule to move.")
-        files.addView(secondary("Create test files") { runInBackground { Engine.makeTestFiles() } })
-
-        // Log
-        val log = card("Log", null)
-        logView = label("", 11f, ink).apply {
-            typeface = Typeface.MONOSPACE
-            setTextIsSelectable(true)
-            background = shape(Color.parseColor("#F3F4F6"), 8, null)
-            setPadding(dp(10), dp(10), dp(10), dp(10))
+        loading = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#99FFFFFF"))
+            isClickable = true
+            visibility = View.GONE
+            contentDescription = "Loading"
+            addView(ProgressBar(this@MainActivity), FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER))
         }
-        log.addView(logView)
-        space(log, 10)
-        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        bar.addView(secondary("Refresh") { refresh() }, weight())
-        bar.addView(secondary("Share") { shareLog() }, weight())
-        bar.addView(secondary("Clear") { CleanLog.clear(); refresh() }, weight())
-        log.addView(bar)
+        frame.addView(loading, FrameLayout.LayoutParams(MATCH, MATCH))
 
-        setContentView(scroll, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        updateDeleteButton()
+        setContentView(frame)
+        show(Tab.HOME)
+
         // Connect to the backend from frontend/.env on its own; no setup screen.
         Thread {
             try {
@@ -189,255 +140,635 @@ class MainActivity : Activity() {
             } catch (e: Exception) {
                 CleanLog.add("server not reachable yet (${e.javaClass.simpleName}: ${e.message}); will retry on scan")
             }
-            runOnUiThread { refresh() }
         }.start()
     }
 
     override fun onResume() {
         super.onResume()
-        refresh()
-        // Back from the photo list: counts may have changed.
-        if (galleryOk() && LabelStore.get(this).labelCount() > 0) loadReview()
+        refreshPerms()
+        showSchedule()
+        loadHome()
+        if (tab == Tab.TRASH) loadTrash()
     }
 
-    private fun openPhotos(group: String?, minPct: Int) {
-        startActivity(
-            Intent(this, PhotosActivity::class.java)
-                .putExtra(PhotosActivity.EXTRA_GROUP, group)
-                .putExtra(PhotosActivity.EXTRA_MIN_PCT, minPct),
+    override fun onDestroy() {
+        thumbPool.shutdownNow()
+        super.onDestroy()
+    }
+
+    @Deprecated("Back from Logs goes to Settings")
+    override fun onBackPressed() {
+        if (tab == Tab.DEV) show(Tab.SETTINGS) else super.onBackPressed()
+    }
+
+    private fun show(t: Tab) {
+        tab = t
+        for ((k, v) in views) v.visibility = if (k == t) View.VISIBLE else View.GONE
+        val navTab = if (t == Tab.DEV) Tab.SETTINGS else t
+        for ((k, b) in navButtons) {
+            val on = k == navTab
+            b.setTextColor(if (on) Ui.ACCENT else Ui.MUTED)
+            b.typeface = if (on) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        }
+        when (t) {
+            Tab.TRASH -> loadTrash()
+            Tab.SETTINGS -> refreshPerms()
+            Tab.DEV -> loadLog()
+            Tab.HOME -> {}
+        }
+    }
+
+    // =================================================================== Home
+
+    private fun buildHome(): View {
+        val body = page()
+
+        val hero = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Ui.shape(this@MainActivity, Ui.ACCENT, 18)
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+        }
+        heroSmall = text("Ready to clean", 13f, Color.WHITE).apply { alpha = 0.85f }
+        heroBig = text("…", 34f, Color.WHITE, bold = true).apply { setPadding(0, dp(2), 0, dp(2)) }
+        heroNext = text("", 13f, Color.WHITE).apply { alpha = 0.85f }
+        heroBtn = Button(this).apply {
+            text = "Review before cleaning"
+            isAllCaps = false
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Ui.ACCENT)
+            background = Ui.shape(this@MainActivity, Color.WHITE, 12)
+            stateListAnimator = null
+            setOnClickListener { heroAction() }
+        }
+        hero.addView(heroSmall)
+        hero.addView(heroBig)
+        hero.addView(heroNext)
+        hero.addView(heroBtn, LinearLayout.LayoutParams(MATCH, dp(48)).apply { topMargin = dp(14) })
+        body.addView(hero, cardParams())
+
+        // What to clean
+        body.addView(h2("What to clean"))
+        val kinds = listCard(body)
+        for ((cat, name) in Rules.TRASHABLE) {
+            val count = text("", 12f, Ui.MUTED)
+            val toggle = Toggle(this).apply {
+                contentDescription = name
+                onChange = { saveRules() }
+            }
+            listRow(kinds, name, count, toggle) { openPhotos(group = cat, minPct = confPct()) }
+            kindCounts[cat] = count
+            kindToggles[cat] = toggle
+        }
+
+        // How often
+        body.addView(h2("How often"))
+        val often = card(body)
+        val flow = FlowLayout(this, dp(8))
+        for ((f, name) in listOf(
+            Scheduler.Freq.OFF to "Off",
+            Scheduler.Freq.DAILY to "Daily",
+            Scheduler.Freq.EVERY_3_DAYS to "Every 3 days",
+            Scheduler.Freq.WEEKLY to "Weekly",
+            Scheduler.Freq.CUSTOM to "Custom",
+        )) {
+            val c = text(name, 13f, Ui.INK).apply {
+                setPadding(dp(14), dp(8), dp(14), dp(8))
+                setOnClickListener { chipClicked(f) }
+            }
+            flow.addView(c)
+            chips[f] = c
+        }
+        often.addView(flow)
+
+        customBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(0, dp(8), 0, 0)
+        }
+        customAt.timeInMillis = Scheduler.nextNight()
+        customDate = valueText().apply { setOnClickListener { pickDate() } }
+        customTime = valueText().apply { setOnClickListener { pickTime() } }
+        customDays = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setText("3")
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTextColor(Ui.INK)
+            background = Ui.shape(this@MainActivity, Color.WHITE, 8, Ui.LINE)
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+        }
+        formRow(customBox, "Date", customDate)
+        formRow(customBox, "Time", customTime)
+        formRow(customBox, "Repeat every (days)", customDays)
+        customBox.addView(
+            button("Save", primary = true) { saveCustom() },
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(12) },
         )
+        often.addView(customBox)
+        showCustomValues()
+
+        // AI scan (needed before anything can be cleaned)
+        body.addView(h2("AI scan"))
+        val scan = card(body)
+        scanText = text("", 13f, Ui.MUTED).apply { setPadding(0, 0, 0, dp(10)) }
+        scan.addView(scanText)
+        scan.addView(button("Scan new photos") { syncNow() })
+        val two = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(8), 0, 0) }
+        two.addView(button("All photos") { openPhotos() }, LinearLayout.LayoutParams(0, WRAP, 1f).apply { rightMargin = dp(4) })
+        two.addView(button("Save as CSV") { runInBackground { Engine.exportCsv(this) } }, LinearLayout.LayoutParams(0, WRAP, 1f).apply { leftMargin = dp(4) })
+        scan.addView(two)
+
+        showRules()
+        return body.parent as View
     }
 
-    // ------------------------------------------------------------ actions
+    private fun heroAction() {
+        if (LabelStore.get(this).labelCount() == 0) syncNow() else openPhotos(rules = true)
+    }
 
-    private fun startSchedule() {
-        val m = startIn.text.toString().toIntOrNull() ?: 2
-        val r = repeatEvery.text.toString().toIntOrNull() ?: 0
-        prefs().edit().putInt("repeat_min", r).apply()
-        if (!Scheduler.canExact(this)) {
-            toast("Allow exact alarms first (Setup)")
+    /** Recounts the hero and the per-kind numbers from the catalog (fast, in memory). */
+    private fun showCounts() {
+        val rules = Rules.load(this)
+        val labeled = catalog.size
+        if (!loadedOnce) return
+        if (labeled == 0) {
+            heroSmall.text = "Scan your photos first"
+            heroBig.text = "0 photos"
+            heroBtn.text = "Scan photos"
+        } else {
+            val ready = catalog.filter { it.matches(rules) != null }
+            heroSmall.text = if (Rules.dryRun(this)) "Ready to clean (test mode: nothing is moved)" else "Ready to clean"
+            heroBig.text = "${fmt(ready.size)} photos"
+            heroBtn.text = "Review before cleaning"
+        }
+        val min = confPct() / 100.0
+        for ((cat, tv) in kindCounts) {
+            val n = catalog.count { it.wouldClean(cat, min) }
+            tv.text = "${fmt(n)} photos"
+        }
+        val prog = scanProgress
+        scanText.text = "${fmt(LabelStore.get(this).labelCount())} of ${fmt(galleryTotal)} photos scanned by the AI" +
+            (if (prog != null) "\n$prog" else "")
+    }
+
+    private fun loadHome() {
+        if (!galleryOk()) {
+            loadedOnce = true
+            catalog = emptyList()
+            showCounts()
+            scanText.text = "Allow 'Notifications and gallery' in Settings first."
             return
         }
-        Scheduler.arm(this, m * 60_000L)
-        CleanLog.add("scheduled in $m min, repeat=$r min")
-        refresh()
+        if (!loadedOnce) loading.visibility = View.VISIBLE
+        Thread {
+            val (total, all) = try { Engine.catalog(this) } catch (e: Exception) { 0 to emptyList() }
+            runOnUiThread {
+                galleryTotal = total
+                catalog = all
+                loadedOnce = true
+                loading.visibility = View.GONE
+                showCounts()
+            }
+        }.start()
     }
 
-    private fun stopSchedule() {
-        Scheduler.cancel(this)
-        prefs().edit().putInt("repeat_min", 0).apply()
-        CleanLog.add("schedule cancelled")
-        refresh()
+    /** Puts the saved rules into the switches. */
+    private fun showRules() {
+        val on = Rules.load(this).map { it.category }.toSet()
+        for ((cat, t) in kindToggles) t.checked = cat in on
+        if (::confValue.isInitialized) {
+            confValue.text = "${confPct()}%"
+            testToggle.checked = Rules.dryRun(this)
+        }
+        showCounts()
     }
+
+    private fun confPct(): Int {
+        val saved = getSharedPreferences("clean", Context.MODE_PRIVATE).getInt("min_conf_pct", 0)
+        if (saved > 0) return saved
+        return Math.round((Rules.load(this).firstOrNull()?.minConf ?: 0.9) * 100).toInt()
+    }
+
+    private fun saveRules() {
+        val pct = confPct()
+        val rules = kindToggles.filter { it.value.checked }.map { Rules.Rule(it.key, pct / 100.0) }
+        Rules.save(this, rules)
+        CleanLog.add("rules saved: ${rules.joinToString { it.category }.ifEmpty { "(none)" }} min=$pct%")
+        showCounts()
+        if (Backend.isConnected(this)) {
+            Thread { try { Backend.putRules(this, Rules.toJson(rules)) } catch (_: Exception) {} }.start()
+        }
+    }
+
+    // ---------------------------------------------------------------- schedule
+
+    private fun showSchedule() {
+        val f = Scheduler.freq(this)
+        for ((k, c) in chips) {
+            val on = k == f
+            c.background = Ui.shape(this, if (on) Ui.SOFT else Color.WHITE, 999, if (on) Ui.ACCENT else Ui.LINE)
+            c.setTextColor(if (on) Ui.ACCENT else Ui.INK)
+            c.typeface = if (on) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        }
+        if (f != Scheduler.Freq.CUSTOM) customBox.visibility = View.GONE
+        val at = getSharedPreferences("clean", Context.MODE_PRIVATE).getLong("next_at", 0L)
+        heroNext.text = if (at > System.currentTimeMillis()) "Next run: ${whenText(at)}" else "No clean scheduled"
+    }
+
+    private fun chipClicked(f: Scheduler.Freq) {
+        if (f == Scheduler.Freq.CUSTOM) {
+            for ((k, c) in chips) {
+                val on = k == f
+                c.background = Ui.shape(this, if (on) Ui.SOFT else Color.WHITE, 999, if (on) Ui.ACCENT else Ui.LINE)
+                c.setTextColor(if (on) Ui.ACCENT else Ui.INK)
+                c.typeface = if (on) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            }
+            customBox.visibility = View.VISIBLE
+            (views[Tab.HOME] as ScrollView).post { (views[Tab.HOME] as ScrollView).fullScroll(View.FOCUS_DOWN) }
+            return
+        }
+        if (!Scheduler.plan(this, f)) {
+            toast("Allow Exact alarms in Settings first")
+            show(Tab.SETTINGS)
+            return
+        }
+        CleanLog.add("schedule: ${f.name}")
+        showSchedule()
+    }
+
+    private fun saveCustom() {
+        val days = (customDays.text.toString().toIntOrNull() ?: 0).coerceIn(0, 365)
+        if (customAt.timeInMillis <= System.currentTimeMillis()) {
+            heroNext.text = "Pick a future date and time"
+            return
+        }
+        if (!Scheduler.plan(this, Scheduler.Freq.CUSTOM, customAt.timeInMillis, days)) {
+            toast("Allow Exact alarms in Settings first")
+            show(Tab.SETTINGS)
+            return
+        }
+        CleanLog.add("schedule: custom first=${whenText(customAt.timeInMillis)} repeat=$days days")
+        showSchedule()
+        customBox.visibility = View.VISIBLE
+        (views[Tab.HOME] as ScrollView).smoothScrollTo(0, 0)
+    }
+
+    private fun pickDate() {
+        DatePickerDialog(this, { _, y, m, d ->
+            customAt.set(y, m, d)
+            showCustomValues()
+        }, customAt.get(Calendar.YEAR), customAt.get(Calendar.MONTH), customAt.get(Calendar.DAY_OF_MONTH)).apply {
+            datePicker.minDate = System.currentTimeMillis() - 1000
+        }.show()
+    }
+
+    private fun pickTime() {
+        TimePickerDialog(this, { _, h, m ->
+            customAt.set(Calendar.HOUR_OF_DAY, h)
+            customAt.set(Calendar.MINUTE, m)
+            customAt.set(Calendar.SECOND, 0)
+            showCustomValues()
+        }, customAt.get(Calendar.HOUR_OF_DAY), customAt.get(Calendar.MINUTE), false).show()
+    }
+
+    private fun showCustomValues() {
+        customDate.text = SimpleDateFormat("EEE, d MMM yyyy", Locale.US).format(customAt.time)
+        customTime.text = SimpleDateFormat("h:mm a", Locale.US).format(customAt.time)
+    }
+
+    private fun whenText(at: Long): String {
+        val now = Calendar.getInstance()
+        val c = Calendar.getInstance().apply { timeInMillis = at }
+        val time = SimpleDateFormat("h:mm a", Locale.US).format(Date(at))
+        val sameDay = now.get(Calendar.YEAR) == c.get(Calendar.YEAR) && now.get(Calendar.DAY_OF_YEAR) == c.get(Calendar.DAY_OF_YEAR)
+        val tomorrow = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, 1) }
+        val isTomorrow = tomorrow.get(Calendar.YEAR) == c.get(Calendar.YEAR) && tomorrow.get(Calendar.DAY_OF_YEAR) == c.get(Calendar.DAY_OF_YEAR)
+        return when {
+            (sameDay && c.get(Calendar.HOUR_OF_DAY) >= 18) || (isTomorrow && c.get(Calendar.HOUR_OF_DAY) < 6) -> "tonight, $time"
+            sameDay -> "today, $time"
+            isTomorrow -> "tomorrow, $time"
+            else -> SimpleDateFormat("MMM d, h:mm a", Locale.US).format(Date(at))
+        }
+    }
+
+    // -------------------------------------------------------------------- scan
 
     private fun syncNow() {
         if (!galleryOk()) {
-            toast("Allow 'Notifications and gallery' first (Setup)")
+            toast("Allow 'Notifications and gallery' in Settings first")
+            show(Tab.SETTINGS)
             return
         }
         scanProgress = "Scan started…"
-        refresh()
+        showCounts()
         runInBackground {
             val result = Sync.run(this) { msg ->
                 CleanLog.add(msg)
                 scanProgress = msg.removePrefix("sync: ")
-                runOnUiThread { refresh() }
+                runOnUiThread { showCounts() }
             }
             scanProgress = result.lineSequence().first().take(160)
-            runOnUiThread { loadReview() }
+            runOnUiThread { loadHome() }
             result
         }
     }
 
-    // ------------------------------------------------------- review & delete
+    private fun openPhotos(group: String? = null, minPct: Int = 0, rules: Boolean = false) {
+        startActivity(
+            Intent(this, PhotosActivity::class.java)
+                .putExtra(PhotosActivity.EXTRA_GROUP, group)
+                .putExtra(PhotosActivity.EXTRA_MIN_PCT, minPct)
+                .putExtra(PhotosActivity.EXTRA_RULES, rules),
+        )
+    }
 
-    private fun reviewPct() = (minConf.text.toString().toIntOrNull() ?: 90).coerceIn(70, 100)
+    // =================================================================== Trash
 
-    private fun loadReview() {
-        val pct = reviewPct()
+    private fun buildTrash(): View {
+        val body = page()
+        trashTitle = h2("Removed in the last 7 days")
+        body.addView(trashTitle)
+        trashGrid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        body.addView(trashGrid, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(12) })
+        body.addView(button("Restore all") { confirmRestoreAll() })
+        body.addView(
+            button("Delete all forever") { confirmEmptyTrash() }.apply { setTextColor(Ui.BAD) },
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(8) },
+        )
+        return body.parent as View
+    }
+
+    private var trashItems: List<Engine.TrashItem> = emptyList()
+
+    private fun loadTrash() {
         Thread {
-            val r = try {
-                Engine.review(this, pct / 100.0)
-            } catch (e: Exception) {
-                CleanLog.add("REVIEW failed: ${e.javaClass.simpleName}: ${e.message}")
-                null
-            }
-            runOnUiThread {
-                if (r != null) showReview(r, pct)
-                refresh()
-            }
+            val items = try { Engine.trashItems() } catch (_: Exception) { emptyList() }
+            runOnUiThread { showTrash(items) }
         }.start()
     }
 
-    private fun showReview(r: Engine.Review, pct: Int) {
-        lastReview = r
-        // AI list: how many of each kind, with size and how many have text in them.
-        listBox.removeAllViews()
-        listBox.addView(label("${r.labeled} of ${r.total} photos labeled by the AI", 14f, ink, bold = true))
-        val byKind = r.all.groupBy { it.group }
-        for (cat in Rules.TRASHABLE.keys + Rules.PROTECTED) {
-            val l = byKind[cat] ?: continue
-            val withText = l.count { it.ocr.isNotBlank() }
-            val row = label(
-                "${Engine.kindName(cat)}: ${l.size}  (${mb(l.sumOf { it.size })}${if (withText > 0) ", $withText with text" else ""})",
-                13f, if (cat in Rules.PROTECTED) good else ink,
-            ).apply {
-                setPadding(0, dp(5), 0, dp(5))
-                setOnClickListener { openPhotos(cat, 0) }
-            }
-            listBox.addView(row)
-        }
-
-        reviewBox.removeAllViews()
-        reviewChecks.clear()
-        reviewBox.addView(
-            label("Suggested: photos the AI is at least $pct% sure about (change % in Clean rules).", 13f, muted),
-        )
-        if (r.byCategory.isEmpty()) {
-            reviewBox.addView(label("Nothing to remove at this confidence.", 14f, ink).apply { setPadding(0, dp(6), 0, 0) })
-        }
-        for ((cat, picks) in r.byCategory) {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, dp(4), 0, dp(4))
-            }
-            val cb = CheckBox(this).apply {
-                text = "${Rules.TRASHABLE[cat] ?: cat}: ${picks.size} (${mb(picks.sumOf { it.size })})"
-                textSize = 14f
-                setTextColor(ink)
-                setOnCheckedChangeListener { _, _ -> updateDeleteButton() }
-            }
-            row.addView(cb, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            val list = secondary("List") { openPhotos(cat, pct) }.apply { minHeight = 0; minimumHeight = 0 }
-            row.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)))
-            reviewBox.addView(row)
-            reviewChecks[cat] = cb
-        }
-        if (r.protectedCounts.isNotEmpty()) {
-            val kept = r.protectedCounts.entries.joinToString { "${Rules.PROTECTED_NAMES[it.key] ?: it.key} ${it.value}" }
-            reviewBox.addView(label("Kept safe, never listed: $kept", 12f, good).apply { setPadding(0, dp(6), 0, 0) })
-        }
-        updateDeleteButton()
-    }
-
-    private fun selectedPicks(): List<Engine.Pick> {
-        val r = lastReview ?: return emptyList()
-        return reviewChecks.filter { it.value.isChecked }.flatMap { r.byCategory[it.key] ?: emptyList() }
-    }
-
-    private fun updateDeleteButton() {
-        val sel = selectedPicks()
-        deleteBtn.text = if (sel.isEmpty()) "Delete selected" else "Delete selected (${sel.size} photos, ${mb(sel.sumOf { it.size })})"
-        deleteBtn.isEnabled = sel.isNotEmpty()
-        deleteBtn.alpha = if (sel.isEmpty()) 0.5f else 1f
-    }
-
-    private fun confirmDelete() {
-        val sel = selectedPicks()
-        if (sel.isEmpty()) {
-            toast("Tick at least one kind of photo")
+    private fun showTrash(items: List<Engine.TrashItem>) {
+        trashItems = items
+        trashGrid.removeAllViews()
+        val bytes = items.sumOf { it.file.length() }
+        trashTitle.text = if (items.isEmpty()) "Removed in the last 7 days" else "Removed in the last 7 days  •  ${fmt(items.size)} photos, ${mb(bytes)}"
+        if (items.isEmpty()) {
+            trashGrid.addView(text("Nothing here. Photos you remove stay here for 7 days, then are deleted for good.", 13f, Ui.MUTED).apply {
+                setPadding(dp(4), dp(4), dp(4), dp(8))
+            })
             return
         }
-        if (!allFiles()) {
-            toast("Grant All files access first (Setup)")
-            return
+        val shown = items.take(300)
+        for (rowItems in shown.chunked(3)) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (i in 0 until 3) {
+                val lp = LinearLayout.LayoutParams(0, WRAP, 1f).apply {
+                    if (i > 0) leftMargin = dp(4)
+                    if (i < 2) rightMargin = dp(4)
+                    bottomMargin = dp(8)
+                }
+                val t = rowItems.getOrNull(i)
+                row.addView(if (t == null) View(this) else tile(t), lp)
+            }
+            trashGrid.addView(row)
         }
-        val perCat = reviewChecks.filter { it.value.isChecked }.keys
-            .joinToString("\n") { "• ${Rules.TRASHABLE[it] ?: it}: ${lastReview?.byCategory?.get(it)?.size ?: 0}" }
+        if (items.size > shown.size) trashGrid.addView(text("…and ${fmt(items.size - shown.size)} more", 12f, Ui.MUTED))
+    }
+
+    private fun tile(t: Engine.TrashItem): View {
+        val sq = SquareFrame(this).apply {
+            background = Ui.shape(this@MainActivity, Ui.THUMB, 12)
+            clipToOutline = true
+            setOnClickListener { trashItemDialog(t) }
+        }
+        val img = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+        sq.addView(img, FrameLayout.LayoutParams(MATCH, MATCH))
+        val label = text(shortKind(t.kind), 11f, Color.parseColor("#334155")).apply {
+            background = Ui.shape(this@MainActivity, Color.parseColor("#E6FFFFFF"), 6)
+            setPadding(dp(5), dp(1), dp(5), dp(1))
+        }
+        sq.addView(label, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.START).apply { setMargins(dp(6), 0, 0, dp(6)) })
+        val key = t.file.path
+        val cached = thumbCache.get(key)
+        if (cached != null) {
+            img.setImageBitmap(cached)
+        } else {
+            img.tag = key
+            thumbPool.execute {
+                val b = decodeThumb(t.file) ?: return@execute
+                thumbCache.put(key, b)
+                runOnUiThread { if (img.tag == key) img.setImageBitmap(b) }
+            }
+        }
+        return sq
+    }
+
+    private fun shortKind(kind: String) = when (kind) {
+        "" -> "Photo"
+        "wishes_greeting" -> "Wishes"
+        "god_religious" -> "Religious"
+        "festival" -> "Festival"
+        "meme_forward" -> "Meme"
+        "screenshot" -> "Screenshot"
+        else -> Engine.kindName(kind)
+    }
+
+    private fun decodeThumb(f: java.io.File): Bitmap? = try {
+        val px = dp(120)
+        val b = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(f.path, b)
+        var s = 1
+        while (maxOf(b.outWidth, b.outHeight) / (s * 2) >= px) s *= 2
+        BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = s })
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun trashItemDialog(t: Engine.TrashItem) {
+        val day = try {
+            SimpleDateFormat("d MMM", Locale.US).format(SimpleDateFormat("yyyyMMdd", Locale.US).parse(t.day)!!)
+        } catch (_: Exception) {
+            t.day
+        }
         AlertDialog.Builder(this)
-            .setTitle("Delete ${sel.size} photos (${mb(sel.sumOf { it.size })})?")
-            .setMessage(
-                "$perCat\n\nMove to trash: they leave the gallery and go to /SiftTrash; " +
-                    "'Restore last trash move' brings them back for 7 days.\n\n" +
-                    "Delete forever: removed from the phone now. This cannot be undone.",
-            )
-            .setPositiveButton("Move to trash") { _, _ -> deleteNow(sel, forever = false) }
-            .setNeutralButton("Delete forever") { _, _ ->
-                AlertDialog.Builder(this)
-                    .setTitle("Sure? ${sel.size} photos deleted forever")
-                    .setMessage("This cannot be undone.")
-                    .setPositiveButton("Delete forever") { _, _ -> deleteNow(sel, forever = true) }
-                    .setNegativeButton("Cancel", null)
-                    .show()
-            }
+            .setTitle(t.file.name)
+            .setMessage("${shortKind(t.kind)}  •  ${mb(t.file.length())}\nRemoved on $day from\n${java.io.File(t.orig).parent}")
+            .setPositiveButton("Restore") { _, _ -> trashAction { Engine.restore(this, listOf(t)) } }
+            .setNeutralButton("Delete forever") { _, _ -> trashAction { Engine.deleteFromTrash(listOf(t)) } }
             .setNegativeButton("Cancel", null)
             .show()
     }
 
-    private fun deleteNow(sel: List<Engine.Pick>, forever: Boolean) {
-        runInBackground {
-            val res = if (forever) Engine.deleteForever(this, sel) else Engine.moveToTrash(this, sel)
-            Thread.sleep(1500) // let MediaStore drop the removed files before recounting
-            runOnUiThread { loadReview() }
-            res
-        }
+    private fun confirmRestoreAll() {
+        if (trashItems.isEmpty()) { toast("Trash is empty"); return }
+        val items = trashItems
+        AlertDialog.Builder(this)
+            .setTitle("Restore ${fmt(items.size)} photos?")
+            .setMessage("They go back to where they were in the gallery and are never removed again by the clean.")
+            .setPositiveButton("Restore all") { _, _ -> trashAction { Engine.restore(this, items) } }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun confirmEmptyTrash() {
+        if (trashItems.isEmpty()) { toast("Trash is empty"); return }
+        val items = trashItems
+        AlertDialog.Builder(this)
+            .setTitle("Delete ${fmt(items.size)} photos forever?")
+            .setMessage("${mb(items.sumOf { it.file.length() })} will be deleted from the phone. This cannot be undone.")
+            .setPositiveButton("Delete forever") { _, _ -> trashAction { Engine.deleteFromTrash(items) } }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun trashAction(work: () -> String) {
+        loading.visibility = View.VISIBLE
         Thread {
-            val (n, bytes) = Engine.trashSize()
+            val msg = try { work() } catch (e: Exception) { "ERROR ${e.javaClass.simpleName}: ${e.message}" }
+            CleanLog.add(msg)
+            Thread.sleep(800) // let MediaStore catch up before recounting
             runOnUiThread {
-                if (n == 0) {
-                    toast("Trash is empty")
-                    return@runOnUiThread
-                }
-                AlertDialog.Builder(this)
-                    .setTitle("Empty trash for good?")
-                    .setMessage("$n photos (${mb(bytes)}) in /SiftTrash will be deleted permanently. This cannot be undone.")
-                    .setPositiveButton("Delete for good") { _, _ -> runInBackground { Engine.emptyTrash(this) } }
-                    .setNegativeButton("Cancel", null)
-                    .show()
+                loading.visibility = View.GONE
+                toast(msg.substringBefore(" (").take(120))
+                loadTrash()
+                loadHome()
             }
         }.start()
     }
 
-    private fun mb(bytes: Long) = String.format(Locale.US, "%.1f MB", bytes / 1_048_576.0)
+    // ================================================================ Settings
 
-    /** Puts the saved rules into the checkboxes. */
-    private fun showRules() {
-        val rules = Rules.load(this)
-        val current = rules.associateBy { it.category }
-        for ((cat, cb) in ruleChecks) cb.isChecked = cat in current
-        val pct = Math.round((rules.firstOrNull()?.minConf ?: 0.9) * 100).toInt()
-        minConf.setText(pct.toString())
-        dryRun.isChecked = Rules.dryRun(this)
-    }
-
-    private fun saveRules() {
-        val pct = (minConf.text.toString().toIntOrNull() ?: 90).coerceIn(70, 100)
-        minConf.setText(pct.toString())
-        val rules = ruleChecks.filter { it.value.isChecked }.map { Rules.Rule(it.key, pct / 100.0) }
-        Rules.save(this, rules)
-        Rules.setDryRun(this, dryRun.isChecked)
-        val names = rules.joinToString { it.category }.ifEmpty { "(none)" }
-        CleanLog.add("rules saved: $names min=$pct% dryRun=${dryRun.isChecked}")
-        if (Backend.isConnected(this)) {
-            runInBackground {
-                Backend.putRules(this, Rules.toJson(rules))
-                "rules synced to server"
+    private fun buildSettings(): View {
+        val body = page()
+        body.addView(h2("Permissions"))
+        val list = listCard(body)
+        permRow(list, "All files access", { allFiles() }) { requestAllFiles() }
+        permRow(list, "Battery unrestricted", { batteryOk() }) {
+            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+        }
+        permRow(list, "Notifications and gallery", { notifOk() && galleryOk() }) { requestRuntimePerms() }
+        permRow(list, "Exact alarms", { Scheduler.canExact(this) }) {
+            if (Build.VERSION.SDK_INT >= 31) {
+                startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
             }
         }
-        refresh()
+
+        body.addView(h2("Cleaning"))
+        val clean = listCard(body)
+        confValue = text("", 14f, Ui.ACCENT, bold = true)
+        listRow(clean, "Minimum AI confidence", text("Only photos the AI is at least this sure about", 12f, Ui.MUTED), confValue) { pickConfidence() }
+        testToggle = Toggle(this).apply {
+            contentDescription = "Test mode"
+            onChange = { on ->
+                Rules.setDryRun(this@MainActivity, on)
+                CleanLog.add("test mode ${if (on) "on" else "off"}")
+                showCounts()
+            }
+        }
+        listRow(clean, "Test mode", text("The scheduled clean only logs what it would remove", 12f, Ui.MUTED), testToggle, null)
+
+        body.addView(h2("Advanced"))
+        body.addView(button("Developer tools") { show(Tab.DEV) })
+        showRules()
+        return body.parent as View
+    }
+
+    private fun pickConfidence() {
+        val options = intArrayOf(70, 80, 90, 95)
+        AlertDialog.Builder(this)
+            .setTitle("Minimum AI confidence")
+            .setItems(options.map { "$it%" }.toTypedArray()) { _, i ->
+                getSharedPreferences("clean", Context.MODE_PRIVATE).edit().putInt("min_conf_pct", options[i]).apply()
+                saveRules()
+                showRules()
+            }
+            .show()
+    }
+
+    private fun refreshPerms() {
+        for (p in perms) {
+            val ok = p.ok()
+            p.state.visibility = if (ok) View.VISIBLE else View.GONE
+            p.btn.visibility = if (ok) View.GONE else View.VISIBLE
+        }
+    }
+
+    // ===================================================================== Dev
+
+    private fun buildDev(): View {
+        val v = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(6), dp(16), dp(16))
+        }
+        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        bar.addView(text("←", 20f, Ui.INK).apply {
+            contentDescription = "Back"
+            setPadding(dp(4), dp(4), dp(12), dp(4))
+            setOnClickListener { show(Tab.SETTINGS) }
+        })
+        bar.addView(text("Logs", 16f, Ui.INK, bold = true))
+        v.addView(bar, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(10) })
+
+        logView = text("", 11f, Ui.LOG_INK).apply {
+            typeface = Typeface.MONOSPACE
+            setLineSpacing(0f, 1.3f)
+            setTextIsSelectable(true)
+        }
+        val logScroll = ScrollView(this).apply {
+            background = Ui.shape(this@MainActivity, Ui.LOG_BG, 14)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            addView(logView)
+        }
+        v.addView(logScroll, LinearLayout.LayoutParams(MATCH, 0, 1f).apply { bottomMargin = dp(10) })
+
+        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        actions.addView(button("Refresh") { loadLog() }, weight())
+        actions.addView(button("Share") { shareLog() }, weight())
+        actions.addView(button("Clear") { CleanLog.clear(); loadLog() }, weight())
+        v.addView(actions)
+        val more = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(8), 0, 0) }
+        more.addView(button("Run clean now") { runInBackground { Engine.cleanByRules(this).also { runOnUiThread { loadLog() } } } }, weight())
+        more.addView(button("Gallery info") { runInBackground { Gallery.scanSummary(this).also { runOnUiThread { loadLog() } } } }, weight())
+        v.addView(more)
+        return v
+    }
+
+    private fun loadLog() {
+        loading.visibility = View.VISIBLE
+        Thread {
+            val t = CleanLog.read(20000)
+            runOnUiThread {
+                logView.text = t.ifBlank { "(empty)" }
+                loading.visibility = View.GONE
+                (logView.parent as ScrollView).post { (logView.parent as ScrollView).fullScroll(View.FOCUS_DOWN) }
+            }
+        }.start()
     }
 
     private fun shareLog() {
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, "${deviceLine()}\n${CleanLog.read(15000)}")
+            putExtra(Intent.EXTRA_TEXT, "${Build.MANUFACTURER} ${Build.MODEL} | Android ${Build.VERSION.RELEASE}\n${CleanLog.read(15000)}")
         }
         startActivity(Intent.createChooser(send, "Share log"))
     }
 
+    // ============================================================= background
+
+    /** Runs work off the main thread; the result goes to the log and a short toast. */
     private fun runInBackground(work: () -> String) {
         Thread {
             val result = try { work() } catch (e: Exception) { "ERROR ${e.javaClass.simpleName}: ${e.message}" }
             CleanLog.add(result)
-            runOnUiThread { refresh() }
+            runOnUiThread {
+                toast(result.lineSequence().first().take(140))
+                showCounts()
+            }
         }.start()
     }
 
-    // --------------------------------------------------------- permissions
+    // ============================================================ permissions
 
     private fun requestAllFiles() {
         if (Build.VERSION.SDK_INT >= 30) {
@@ -448,12 +779,18 @@ class MainActivity : Activity() {
     }
 
     private fun requestRuntimePerms() {
-        val perms = if (Build.VERSION.SDK_INT >= 33) {
+        val p = if (Build.VERSION.SDK_INT >= 33) {
             arrayOf(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.READ_MEDIA_IMAGES)
         } else {
             arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
         }
-        requestPermissions(perms, 1)
+        requestPermissions(p, 1)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        refreshPerms()
+        loadHome()
     }
 
     private fun granted(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
@@ -467,158 +804,113 @@ class MainActivity : Activity() {
     private fun galleryOk() =
         granted(if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE)
 
-    // ------------------------------------------------------------- refresh
+    // ============================================================= UI helpers
 
-    private fun refresh() {
-        subtitle.text = deviceLine()
-        for (r in rows) {
-            val ok = r.ok()
-            (r.dot.background as GradientDrawable).setColor(if (ok) good else bad)
-            r.state.text = if (ok) "Granted" else "Required"
-            r.btn.visibility = if (ok) View.GONE else View.VISIBLE
-        }
-        val at = prefs().getLong("next_at", 0L)
-        nextRun.text = if (at > System.currentTimeMillis()) {
-            "Next run: " + SimpleDateFormat("MMM d, HH:mm:ss", Locale.US).format(Date(at))
-        } else {
-            "No run scheduled"
-        }
-        scanStatus.text = (if (Backend.isConnected(this)) "AI server connected" else "Connecting to the AI server…") +
-            "  •  ${LabelStore.get(this).labelCount()} photos labeled" +
-            (scanProgress?.let { "\n$it" } ?: "")
-        logView.text = CleanLog.read(6000).ifBlank { "(empty)" }
-    }
+    private val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
+    private val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
 
-    private fun deviceLine() =
-        "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}  |  Android ${Build.VERSION.RELEASE}"
-
-    private fun prefs() = getSharedPreferences("clean", Context.MODE_PRIVATE)
+    private fun dp(v: Int) = Ui.dp(this, v)
+    private fun fmt(n: Int) = String.format(Locale.US, "%,d", n)
+    private fun mb(bytes: Long) = String.format(Locale.US, "%.1f MB", bytes / 1_048_576.0)
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
 
-    // ------------------------------------------------------------ UI helpers
-
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-
-    private fun shape(fill: Int, radiusDp: Int, stroke: Int?): GradientDrawable = GradientDrawable().apply {
-        setColor(fill)
-        cornerRadius = dp(radiusDp).toFloat()
-        if (stroke != null) setStroke(dp(1), stroke)
-    }
-
-    private fun label(t: String, size: Float, color: Int, bold: Boolean = false) = TextView(this).apply {
+    private fun text(t: String, size: Float, color: Int, bold: Boolean = false) = TextView(this).apply {
         text = t
         textSize = size
         setTextColor(color)
         if (bold) typeface = Typeface.DEFAULT_BOLD
     }
 
-    private fun space(parent: LinearLayout, h: Int) {
-        parent.addView(View(this), LinearLayout.LayoutParams(1, dp(h)))
+    /** A scrolling tab body; returns the inner column (its parent is the ScrollView). */
+    private fun page(): LinearLayout {
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(6), dp(16), dp(16))
+        }
+        ScrollView(this).apply { addView(col) }
+        return col
     }
 
-    private fun weight() = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-        setMargins(dp(3), 0, dp(3), 0)
+    private fun h2(t: String) = text(t, 13f, Ui.MUTED).apply {
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        setPadding(dp(4), dp(16), dp(4), dp(8))
     }
 
-    private fun card(title: String, sub: String?): LinearLayout {
+    private fun cardParams() = LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(12) }
+
+    private fun card(parent: LinearLayout): LinearLayout {
         val c = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = shape(Color.WHITE, 14, line)
-            setPadding(dp(16), dp(14), dp(16), dp(16))
+            background = Ui.shape(this@MainActivity, Ui.CARD, 18, Ui.LINE)
+            setPadding(dp(16), dp(16), dp(16), dp(16))
         }
-        c.addView(label(title, 16f, ink, bold = true))
-        if (sub != null) {
-            c.addView(label(sub, 13f, muted).apply { setPadding(0, dp(2), 0, dp(10)) })
-        } else {
-            space(c, 8)
-        }
-        root.addView(c, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            .apply { bottomMargin = dp(12) })
+        parent.addView(c, cardParams())
         return c
     }
 
-    private fun primary(text: String, action: () -> Unit) = Button(this).apply {
-        this.text = text
+    private fun listCard(parent: LinearLayout): LinearLayout = card(parent).apply { setPadding(dp(16), dp(4), dp(16), dp(4)) }
+
+    /** A list row: title (15sp) with a small line under it, and a control on the right. */
+    private fun listRow(list: LinearLayout, title: String, sub: TextView?, right: View, onClick: (() -> Unit)?) {
+        if (list.childCount > 0) list.addView(View(this).apply { setBackgroundColor(Ui.LINE) }, LinearLayout.LayoutParams(MATCH, dp(1)))
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(12), 0, dp(12))
+        }
+        val texts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            if (onClick != null) setOnClickListener { onClick() }
+        }
+        texts.addView(text(title, 15f, Ui.INK).apply { typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) })
+        if (sub != null) texts.addView(sub)
+        row.addView(texts, LinearLayout.LayoutParams(0, WRAP, 1f).apply { rightMargin = dp(12) })
+        row.addView(right)
+        list.addView(row)
+    }
+
+    private fun permRow(list: LinearLayout, title: String, ok: () -> Boolean, action: () -> Unit) {
+        val right = FrameLayout(this)
+        val state = text("On", 13f, Ui.GOOD)
+        val btn = text("Allow", 13f, Ui.ACCENT, bold = true).apply {
+            background = Ui.shape(this@MainActivity, Ui.SOFT, 999, Ui.ACCENT)
+            setPadding(dp(14), dp(6), dp(14), dp(6))
+            setOnClickListener { action() }
+        }
+        right.addView(state, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER_VERTICAL or Gravity.END))
+        right.addView(btn, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER_VERTICAL or Gravity.END))
+        listRow(list, title, null, right, null)
+        perms.add(Perm(state, btn, ok))
+    }
+
+    private fun formRow(parent: LinearLayout, label: String, value: View) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(10), 0, dp(10))
+        }
+        row.addView(text(label, 14f, Ui.INK), LinearLayout.LayoutParams(0, WRAP, 1f))
+        row.addView(value, LinearLayout.LayoutParams(dp(160), WRAP))
+        parent.addView(row)
+        parent.addView(View(this).apply { setBackgroundColor(Ui.LINE) }, LinearLayout.LayoutParams(MATCH, dp(1)))
+    }
+
+    private fun valueText() = text("", 14f, Ui.INK).apply {
+        gravity = Gravity.CENTER
+        background = Ui.shape(this@MainActivity, Color.WHITE, 8, Ui.LINE)
+        setPadding(dp(8), dp(8), dp(8), dp(8))
+    }
+
+    private fun button(label: String, primary: Boolean = false, action: () -> Unit) = Button(this).apply {
+        text = label
         isAllCaps = false
-        setTextColor(Color.WHITE)
-        background = shape(accent, 10, null)
+        textSize = 14f
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(if (primary) Color.WHITE else Ui.INK)
+        background = if (primary) Ui.shape(this@MainActivity, Ui.ACCENT, 12) else Ui.shape(this@MainActivity, Color.WHITE, 12, Ui.LINE)
         stateListAnimator = null
         setOnClickListener { action() }
     }
 
-    private fun secondary(text: String, action: () -> Unit) = Button(this).apply {
-        this.text = text
-        isAllCaps = false
-        setTextColor(ink)
-        background = shape(Color.WHITE, 10, line)
-        stateListAnimator = null
-        setOnClickListener { action() }
-    }
-
-    private fun field(parent: LinearLayout, name: String, initial: String): EditText {
-        val rowLayout = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(4), 0, dp(4))
-        }
-        rowLayout.addView(label(name, 14f, ink), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val input = EditText(this).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
-            setText(initial)
-            gravity = Gravity.CENTER
-            textSize = 14f
-            background = shape(Color.WHITE, 8, line)
-            setPadding(dp(8), dp(6), dp(8), dp(6))
-        }
-        rowLayout.addView(input, LinearLayout.LayoutParams(dp(72), ViewGroup.LayoutParams.WRAP_CONTENT))
-        parent.addView(rowLayout)
-        return input
-    }
-
-    /** Full-width text input with its label above it. */
-    private fun textField(parent: LinearLayout, name: String, initial: String, uri: Boolean): EditText {
-        parent.addView(label(name, 13f, muted).apply { setPadding(0, dp(6), 0, dp(2)) })
-        val input = EditText(this).apply {
-            inputType = InputType.TYPE_CLASS_TEXT or
-                (if (uri) InputType.TYPE_TEXT_VARIATION_URI else InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD)
-            setSingleLine(true)
-            setText(initial)
-            textSize = 14f
-            background = shape(Color.WHITE, 8, line)
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-        }
-        parent.addView(input, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        return input
-    }
-
-    private fun checkBox(parent: LinearLayout, text: String, checked: Boolean, onChange: (Boolean) -> Unit): CheckBox {
-        val cb = CheckBox(this).apply {
-            this.text = text
-            textSize = 14f
-            setTextColor(ink)
-            isChecked = checked
-            setOnCheckedChangeListener { _, v -> onChange(v) }
-        }
-        parent.addView(cb)
-        return cb
-    }
-
-    private fun setupRow(parent: LinearLayout, name: String, ok: () -> Boolean, actionText: String, action: () -> Unit) {
-        val r = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(6), 0, dp(6))
-        }
-        val dot = View(this).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(bad) } }
-        r.addView(dot, LinearLayout.LayoutParams(dp(10), dp(10)).apply { rightMargin = dp(10) })
-        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        texts.addView(label(name, 14f, ink))
-        val state = label("", 12f, muted)
-        texts.addView(state)
-        r.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val btn = secondary(actionText, action).apply { minHeight = 0; minimumHeight = 0 }
-        r.addView(btn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)))
-        parent.addView(r)
-        rows.add(Row(dot, state, btn, ok))
-    }
+    private fun weight() = LinearLayout.LayoutParams(0, WRAP, 1f).apply { setMargins(dp(4), 0, dp(4), 0) }
 }
