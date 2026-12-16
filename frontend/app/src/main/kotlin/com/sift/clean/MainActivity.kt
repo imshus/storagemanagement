@@ -67,6 +67,7 @@ class MainActivity : Activity() {
     private lateinit var scanText: TextView
     private lateinit var audioText: TextView
     private val audioCounts = LinkedHashMap<String, TextView>()
+    private lateinit var audioList: LinearLayout
 
     // Trash
     private lateinit var trashGrid: LinearLayout
@@ -298,15 +299,10 @@ class MainActivity : Activity() {
         two.addView(button("Save as CSV") { runInBackground { Engine.exportCsv(this) } }, LinearLayout.LayoutParams(0, WRAP, 1f).apply { leftMargin = dp(4) })
         scan.addView(two)
 
-        // Audio: one row per kind; Call recordings first
+        // Audio: one row per kind, most files on top
         body.addView(h2("Audio"))
-        val audio = listCard(body)
-        for ((kind, name) in Audio.KINDS) {
-            val count = text("Tap Scan audio", 12f, Ui.MUTED)
-            val open = text("›", 22f, Ui.MUTED).apply { setPadding(dp(8), 0, dp(4), 0) }
-            listRow(audio, name, count, open) { openAudio(kind) }
-            audioCounts[kind] = count
-        }
+        audioList = listCard(body)
+        renderAudioRows(emptyMap())
 
         showRules()
         return body.parent as View
@@ -535,19 +531,35 @@ class MainActivity : Activity() {
         val p = getSharedPreferences("clean", Context.MODE_PRIVATE).edit()
         audioText.text = "${fmt(r.clips.size)} audio files, ${mb(r.totalBytes)} (found on the phone, no AI)"
         p.putString("audio_summary", audioText.text.toString())
-        for ((kind, tv) in audioCounts) {
+        val counts = HashMap<String, Int>()
+        for (kind in Audio.KINDS.keys) {
             val l = r.byKind[kind].orEmpty()
-            tv.text = if (l.isEmpty()) "None" else "${fmt(l.size)} files  •  ${mb(l.sumOf { it.size })}  •  ${Audio.duration(l.sumOf { it.durationMs })}"
-            p.putString("audio_$kind", tv.text.toString())
+            counts[kind] = l.size
+            p.putInt("audio_n_$kind", l.size)
+            p.putString("audio_$kind", if (l.isEmpty()) "None" else "${fmt(l.size)} files  •  ${mb(l.sumOf { it.size })}  •  ${Audio.duration(l.sumOf { it.durationMs })}")
         }
         p.apply()
+        renderAudioRows(counts)
     }
 
     /** Last audio scan numbers, so the section is filled without scanning on every start. */
     private fun showSavedAudio() {
         val p = getSharedPreferences("clean", Context.MODE_PRIVATE)
         p.getString("audio_summary", null)?.let { audioText.text = it } ?: run { audioText.text = "Audio not scanned yet" }
-        for ((kind, tv) in audioCounts) p.getString("audio_$kind", null)?.let { tv.text = it }
+        if (p.contains("audio_n_call_recording")) renderAudioRows(Audio.KINDS.keys.associateWith { p.getInt("audio_n_$it", 0) })
+    }
+
+    /** One row per audio kind, the kind with the most files on top (ties keep the usual order). */
+    private fun renderAudioRows(counts: Map<String, Int>) {
+        val p = getSharedPreferences("clean", Context.MODE_PRIVATE)
+        audioList.removeAllViews()
+        audioCounts.clear()
+        for (kind in Audio.KINDS.keys.sortedByDescending { counts[it] ?: 0 }) {
+            val count = text(p.getString("audio_$kind", null) ?: "Tap Scan audio", 12f, Ui.MUTED)
+            val open = text("›", 22f, Ui.MUTED).apply { setPadding(dp(8), 0, dp(4), 0) }
+            listRow(audioList, Audio.KINDS[kind] ?: kind, count, open) { openAudio(kind) }
+            audioCounts[kind] = count
+        }
     }
 
     private fun openAudio(kind: String?, scanFirst: Boolean = true) {

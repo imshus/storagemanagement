@@ -159,7 +159,9 @@ class AudioActivity : Activity() {
             runOnUiThread {
                 all = r.clips
                 selected.retainAll(all.map { it.path }.toSet())
+                // Most files first, like the Audio section on Home.
                 val present = Audio.KINDS.keys.filter { r.byKind[it]?.isNotEmpty() == true }
+                    .sortedByDescending { r.byKind[it]?.size ?: 0 }
                 kinds = listOf<String?>(null) + present
                 val labels = listOf("All audio (${all.size})") + present.map { "${Audio.KINDS[it]} (${r.byKind[it]?.size})" }
                 kindSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
