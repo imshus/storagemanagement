@@ -48,32 +48,59 @@ export function createClassifier({ db, provider, config }) {
     return p;
   }
 
-  /** items: [{hash, bucket, rel_path, ...}], thumbs: Map(hash -> {buf, mime}) */
+  /**
+   * items: [{hash, bucket, rel_path, ...}], thumbs: Map(hash -> {buf, mime}).
+   * Returns within config.replyWithinMs: images still with the AI then come back as
+   * {pending: true, retryable: true} errors and keep going here; their labels are saved
+   * when ready, so a later /v1/lookup (or classify) gets them without a new model call.
+   */
   async function classifyBatch(items, thumbs, deviceId) {
     const results = [];
     const errors = [];
+    const done = new Set();
     let next = 0;
     let fatal = null;
+    let replied = false;
 
     async function worker() {
       while (next < items.length) {
         const item = items[next++];
         if (fatal) {
-          errors.push({ hash: item.hash, error: `skipped: ${fatal}`, retryable: false, fatal: true });
+          if (!replied) errors.push({ hash: item.hash, error: `skipped: ${fatal}`, retryable: false, fatal: true });
+          done.add(item.hash);
           continue;
         }
         try {
-          results.push(await classifyOne(item, thumbs.get(item.hash), deviceId));
+          const label = await classifyOne(item, thumbs.get(item.hash), deviceId);
+          if (!replied) results.push(label);
         } catch (err) {
-          errors.push({ hash: item.hash, error: err.message, retryable: !err.fatal, fatal: Boolean(err.fatal) });
+          if (!replied) errors.push({ hash: item.hash, error: err.message, retryable: !err.fatal, fatal: Boolean(err.fatal) });
           if (err.fatal) fatal = err.message;
         }
+        done.add(item.hash);
       }
     }
 
     const n = Math.min(config.concurrency, items.length);
-    await Promise.all(Array.from({ length: n }, worker));
-    return { results, errors };
+    const all = Promise.all(Array.from({ length: n }, worker));
+    let timer;
+    const budget = config.replyWithinMs ?? 45_000;
+    const late = await Promise.race([
+      all.then(() => false),
+      new Promise((resolve) => { timer = setTimeout(() => resolve(true), budget); }),
+    ]);
+    clearTimeout(timer);
+    replied = true;
+    if (late) {
+      // Keep the rest running; a failure in the background is already logged per call.
+      all.catch(() => {});
+      for (const it of items) {
+        if (!done.has(it.hash)) {
+          errors.push({ hash: it.hash, error: 'still with the AI; its label will be ready in a minute', retryable: true, fatal: false, pending: true });
+        }
+      }
+    }
+    return { results: [...results], errors: [...errors] };
   }
 
   return { classifyBatch };

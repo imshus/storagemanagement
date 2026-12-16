@@ -57,6 +57,10 @@ export function loadConfig() {
     },
     concurrency: Math.max(1, num('CLASSIFY_CONCURRENCY', 4)),
     maxBatch: 50,
+    // Answer a classify call within this time, even if some images are still with the AI.
+    // Proxies such as nginx cut requests at 60 s; unfinished images are finished in the
+    // background and the phone picks their labels up with /v1/lookup.
+    replyWithinMs: Math.max(5_000, num('CLASSIFY_REPLY_WITHIN_MS', 45_000)),
     maxThumbBytes: num('MAX_THUMB_BYTES', 1_500_000),
   };
 }

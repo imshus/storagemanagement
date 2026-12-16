@@ -21,6 +21,8 @@ object Sync {
         var failed = 0
         var fatal: String? = null
         var error: String? = null
+        /** Hashes worth another try: still with the AI on the server, or the upload timed out. */
+        val retry = ArrayList<String>()
     }
 
     /** Works on any network (Wi-Fi or mobile data); connects to the backend by itself. */
@@ -105,6 +107,7 @@ object Sync {
         val items = ArrayList<Pair<String, Gallery.Img>>()
         val thumbs = HashMap<String, ByteArray>()
         var bytes = 0
+        val retry = LinkedHashSet<String>()
 
         fun flush(): String? {
             if (items.isEmpty()) return null
@@ -114,6 +117,7 @@ object Sync {
             bytes = 0
             classified += o.classified
             failed += o.failed
+            retry.addAll(o.retry)
             batches++
             val fatal = o.fatal
             if (fatal != null) return "server problem: $fatal"
@@ -149,6 +153,55 @@ object Sync {
         }
         if (stop == null) stop = flush()
 
+        // 4. Images the server was still working on, or whose upload timed out: the server
+        //    usually finished them, so first just ask for their labels (no upload, no tokens),
+        //    then upload whatever is still missing one more time.
+        if (stop == null && retry.isNotEmpty()) {
+            progress("sync: collecting ${retry.size} labels the server finished after replying")
+            var recovered = 0
+            for (round in 1..3) {
+                if (retry.isEmpty() || System.currentTimeMillis() > deadline) break
+                try { Thread.sleep(if (round == 1) 20_000L else 30_000L) } catch (_: InterruptedException) { break }
+                try {
+                    for (chunk in retry.toList().chunked(1000)) {
+                        val known = Backend.lookup(ctx, chunk).getJSONObject("known")
+                        for (h in known.keys()) {
+                            store.putLabel(h, known.getJSONObject(h))
+                            retry.remove(h)
+                            recovered++
+                        }
+                    }
+                } catch (e: Exception) {
+                    progress("sync: could not collect labels yet: ${e.message?.take(150)}")
+                }
+            }
+            classified += recovered
+            failed = (failed - recovered).coerceAtLeast(0)
+            if (retry.isNotEmpty() && System.currentTimeMillis() <= deadline) {
+                progress("sync: uploading ${retry.size} again")
+                val again = retry.toList()
+                retry.clear()
+                // Their first failure is uncounted; the re-upload counts each one again.
+                failed = (failed - again.size).coerceAtLeast(0)
+                val before = classified
+                for (h in again) {
+                    val im = byHash[h]
+                    val t = if (im == null) null else try { Gallery.thumbJpeg(ctx, im) } catch (_: Exception) { null }
+                    if (im == null || t == null) { failed++; continue }
+                    if (items.isNotEmpty() && (items.size >= MAX_ITEMS || bytes + t.size > MAX_BYTES)) {
+                        stop = flush()
+                        if (stop != null) break
+                    }
+                    items.add(h to im)
+                    thumbs[h] = t
+                    bytes += t.size
+                }
+                if (stop == null) stop = flush()
+                recovered += classified - before
+            }
+            progress("sync: recovered $recovered labels; ${retry.size} still waiting (the next scan picks them up)")
+        }
+
         val left = unknown.size - classified
         ServerSync.report(ctx, "scan", classified, failed = failed)
         return "SYNC: gallery=${imgs.size} unique=${byHash.size} newlyHashed=$hashed hashFailed=$hashFailed " +
@@ -181,8 +234,17 @@ object Sync {
             val errors = res.optJSONArray("errors")
             if (errors != null && errors.length() > 0) {
                 o.failed += errors.length()
+                for (i in 0 until errors.length()) {
+                    val e = errors.getJSONObject(i)
+                    if (e.optBoolean("retryable", false)) o.retry.add(e.optString("hash"))
+                }
+                val pending = (0 until errors.length()).count { errors.getJSONObject(it).optBoolean("pending", false) }
                 val first = errors.getJSONObject(0).optString("error").take(200)
-                progress("sync: ${errors.length()} failed in this upload, e.g. $first")
+                if (pending == errors.length()) {
+                    progress("sync: $pending still with the AI on the server, collected at the end")
+                } else {
+                    progress("sync: ${errors.length()} failed in this upload, e.g. $first")
+                }
                 // Bad API key or unknown model on the server: every later upload would fail too.
                 if ((0 until errors.length()).any { errors.getJSONObject(it).optBoolean("fatal", false) }) {
                     o.fatal = first
@@ -195,6 +257,7 @@ object Sync {
                     val p = upload(ctx, part, thumbs, store, progress)
                     o.classified += p.classified
                     o.failed += p.failed
+                    o.retry.addAll(p.retry)
                     if (p.error != null) o.error = p.error
                     if (p.fatal != null) {
                         o.fatal = p.fatal
@@ -205,11 +268,14 @@ object Sync {
                 o.failed += items.size
                 o.error = e.message
                 if (e.code == 401) o.fatal = "device token refused; the app registers again on the next scan"
+                // Proxy timeouts and server hiccups (502/503/504): the server may still finish these.
+                if (e.code == 408 || e.code == 429 || e.code >= 500) o.retry.addAll(items.map { it.first })
             }
         } catch (e: Exception) {
             // Timeouts and dropped connections: report and let the next upload try.
             o.failed += items.size
             o.error = e.message ?: e.javaClass.simpleName
+            o.retry.addAll(items.map { it.first })
         }
         return o
     }
