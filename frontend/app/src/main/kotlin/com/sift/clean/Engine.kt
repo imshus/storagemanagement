@@ -216,7 +216,10 @@ object Engine {
     }
 
     /** Display name of any AI kind. */
-    fun kindName(cat: String): String = Rules.TRASHABLE[cat] ?: Rules.PROTECTED_NAMES[cat] ?: cat
+    fun kindName(cat: String): String = Rules.TRASHABLE[cat] ?: Rules.PROTECTED_NAMES[cat] ?: Audio.KINDS[cat] ?: cat
+
+    /** Moves audio files to today's trash folder (same restore list as photos). */
+    fun moveAudio(ctx: Context, files: List<Pair<File, String>>): Pair<Int, Int> = moveFiles(ctx, files)
 
     /** Moves the chosen images to SiftTrash/<day> (kept TRASH_DAYS days, restorable). */
     fun moveToTrash(ctx: Context, picks: List<Pick>): String {

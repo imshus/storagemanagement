@@ -143,7 +143,8 @@ object ServerSync {
             .put("count", count)
             .put("bytes", bytes)
             .put("failed", failed)
-            .put("kinds", JSONObject(kinds.filterValues { it > 0 }))
+            // The server knows photo kinds only; audio kinds stay on the phone.
+            .put("kinds", JSONObject(kinds.filter { it.value > 0 && (it.key in Rules.TRASHABLE || it.key in Rules.PROTECTED) }))
             .put("test_mode", testMode)
         if (hashes.isNotEmpty()) e.put("hashes", JSONArray(hashes.take(5000)))
         synchronized(this) {
@@ -171,6 +172,10 @@ object ServerSync {
                     Backend.events(ctx, part)
                 }
                 prefs(ctx).edit().putString(PENDING, "[]").apply()
+            } catch (e: Backend.ApiException) {
+                // The server refused them (for example an older server): resending will not help.
+                if (e.code == 400) prefs(ctx).edit().putString(PENDING, "[]").apply()
+                CleanLog.add("history not sent: ${e.message}")
             } catch (e: Exception) {
                 CleanLog.add("history not sent yet (${q.length()} waiting): ${e.message}")
             }

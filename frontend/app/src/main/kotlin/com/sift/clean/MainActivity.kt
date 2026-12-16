@@ -65,6 +65,8 @@ class MainActivity : Activity() {
     private lateinit var customDays: EditText
     private val customAt: Calendar = Calendar.getInstance()
     private lateinit var scanText: TextView
+    private lateinit var audioText: TextView
+    private val audioCounts = LinkedHashMap<String, TextView>()
 
     // Trash
     private lateinit var trashGrid: LinearLayout
@@ -155,6 +157,11 @@ class MainActivity : Activity() {
         refreshPerms()
         showSchedule()
         loadHome()
+        showSavedAudio()
+        // Back from the audio list after removing files: recount quietly.
+        if (getSharedPreferences("clean", Context.MODE_PRIVATE).getString("audio_summary", null) != null &&
+            (audioOk() || allFiles())
+        ) scanAudio(open = false)
         if (tab == Tab.TRASH) loadTrash()
     }
 
@@ -275,16 +282,31 @@ class MainActivity : Activity() {
         often.addView(customBox)
         showCustomValues()
 
-        // AI scan (needed before anything can be cleaned)
-        body.addView(h2("AI scan"))
+        // Scan: photos with the AI, audio on the phone (no AI)
+        body.addView(h2("Scan"))
         val scan = card(body)
-        scanText = text("", 13f, Ui.MUTED).apply { setPadding(0, 0, 0, dp(10)) }
+        scanText = text("", 13f, Ui.MUTED).apply { setPadding(0, 0, 0, dp(4)) }
         scan.addView(scanText)
-        scan.addView(button("Scan new photos") { syncNow() })
+        audioText = text("", 13f, Ui.MUTED).apply { setPadding(0, 0, 0, dp(10)) }
+        scan.addView(audioText)
+        val scans = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        scans.addView(button("Scan photos", primary = true) { syncNow() }, LinearLayout.LayoutParams(0, WRAP, 1f).apply { rightMargin = dp(4) })
+        scans.addView(button("Scan audio", primary = true) { scanAudio(open = false) }, LinearLayout.LayoutParams(0, WRAP, 1f).apply { leftMargin = dp(4) })
+        scan.addView(scans)
         val two = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(8), 0, 0) }
         two.addView(button("All photos") { openPhotos() }, LinearLayout.LayoutParams(0, WRAP, 1f).apply { rightMargin = dp(4) })
         two.addView(button("Save as CSV") { runInBackground { Engine.exportCsv(this) } }, LinearLayout.LayoutParams(0, WRAP, 1f).apply { leftMargin = dp(4) })
         scan.addView(two)
+
+        // Audio: one row per kind; Call recordings first
+        body.addView(h2("Audio"))
+        val audio = listCard(body)
+        for ((kind, name) in Audio.KINDS) {
+            val count = text("Tap Scan audio", 12f, Ui.MUTED)
+            val open = text("›", 22f, Ui.MUTED).apply { setPadding(dp(8), 0, dp(4), 0) }
+            listRow(audio, name, count, open) { openAudio(kind) }
+            audioCounts[kind] = count
+        }
 
         showRules()
         return body.parent as View
@@ -481,6 +503,64 @@ class MainActivity : Activity() {
         }
     }
 
+    // ------------------------------------------------------------------- audio
+
+    @Volatile private var audioScanning = false
+
+    /** Scans audio on the phone (no AI) and fills the Audio section; open=true then shows the list. */
+    private fun scanAudio(open: Boolean, kind: String? = null) {
+        if (!audioOk() && !allFiles()) {
+            toast("Allow 'Audio' in Settings first")
+            show(Tab.SETTINGS)
+            return
+        }
+        if (audioScanning) return
+        audioScanning = true
+        audioText.text = "Scanning audio…"
+        Thread {
+            val r = try { Audio.scan(this) } catch (e: Exception) { CleanLog.add("AUDIO scan failed: ${e.message}"); null }
+            audioScanning = false
+            runOnUiThread {
+                if (r != null) showAudio(r)
+                if (open) openAudio(kind, scanFirst = false)
+            }
+            if (r != null) {
+                val calls = r.byKind["call_recording"]?.size ?: 0
+                CleanLog.add("AUDIO scan: ${r.clips.size} files, ${mb(r.totalBytes)}, call recordings=$calls")
+            }
+        }.start()
+    }
+
+    private fun showAudio(r: Audio.Result) {
+        val p = getSharedPreferences("clean", Context.MODE_PRIVATE).edit()
+        audioText.text = "${fmt(r.clips.size)} audio files, ${mb(r.totalBytes)} (found on the phone, no AI)"
+        p.putString("audio_summary", audioText.text.toString())
+        for ((kind, tv) in audioCounts) {
+            val l = r.byKind[kind].orEmpty()
+            tv.text = if (l.isEmpty()) "None" else "${fmt(l.size)} files  •  ${mb(l.sumOf { it.size })}  •  ${Audio.duration(l.sumOf { it.durationMs })}"
+            p.putString("audio_$kind", tv.text.toString())
+        }
+        p.apply()
+    }
+
+    /** Last audio scan numbers, so the section is filled without scanning on every start. */
+    private fun showSavedAudio() {
+        val p = getSharedPreferences("clean", Context.MODE_PRIVATE)
+        p.getString("audio_summary", null)?.let { audioText.text = it } ?: run { audioText.text = "Audio not scanned yet" }
+        for ((kind, tv) in audioCounts) p.getString("audio_$kind", null)?.let { tv.text = it }
+    }
+
+    private fun openAudio(kind: String?, scanFirst: Boolean = true) {
+        if (scanFirst && getSharedPreferences("clean", Context.MODE_PRIVATE).getString("audio_summary", null) == null) {
+            scanAudio(open = true, kind = kind)
+            return
+        }
+        startActivity(Intent(this, AudioActivity::class.java).putExtra(AudioActivity.EXTRA_KIND, kind))
+    }
+
+    private fun audioOk() =
+        granted(if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE)
+
     private fun openPhotos(group: String? = null, minPct: Int = 0, rules: Boolean = false) {
         startActivity(
             Intent(this, PhotosActivity::class.java)
@@ -551,6 +631,9 @@ class MainActivity : Activity() {
         }
         val img = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         sq.addView(img, FrameLayout.LayoutParams(MATCH, MATCH))
+        if (Audio.isAudio(t.file)) {
+            sq.addView(text("♪", 30f, Ui.MUTED).apply { gravity = Gravity.CENTER }, FrameLayout.LayoutParams(MATCH, MATCH))
+        }
         val label = text(shortKind(t.kind), 11f, Color.parseColor("#334155")).apply {
             background = Ui.shape(this@MainActivity, Color.parseColor("#E6FFFFFF"), 6)
             setPadding(dp(5), dp(1), dp(5), dp(1))
@@ -578,6 +661,9 @@ class MainActivity : Activity() {
         "festival" -> "Festival"
         "meme_forward" -> "Meme"
         "screenshot" -> "Screenshot"
+        "call_recording" -> "Call"
+        "voice_recording" -> "Voice"
+        "whatsapp_voice", "whatsapp_audio" -> "WhatsApp"
         else -> Engine.kindName(kind)
     }
 
@@ -654,7 +740,7 @@ class MainActivity : Activity() {
         permRow(list, "Battery unrestricted", { batteryOk() }) {
             startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
         }
-        permRow(list, "Notifications and gallery", { notifOk() && galleryOk() }) { requestRuntimePerms() }
+        permRow(list, "Notifications, photos and audio", { notifOk() && galleryOk() && audioOk() }) { requestRuntimePerms() }
         permRow(list, "Exact alarms", { Scheduler.canExact(this) }) {
             if (Build.VERSION.SDK_INT >= 31) {
                 startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
@@ -788,7 +874,7 @@ class MainActivity : Activity() {
 
     private fun requestRuntimePerms() {
         val p = if (Build.VERSION.SDK_INT >= 33) {
-            arrayOf(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.READ_MEDIA_IMAGES)
+            arrayOf(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_AUDIO)
         } else {
             arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
         }
