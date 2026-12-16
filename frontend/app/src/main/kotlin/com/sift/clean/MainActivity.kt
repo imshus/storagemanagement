@@ -133,10 +133,17 @@ class MainActivity : Activity() {
         show(Tab.HOME)
 
         // Connect to the backend from frontend/.env on its own; no setup screen.
+        // Phones registered before settings sync existed send theirs once.
         Thread {
             try {
                 Backend.ensureConnected(this)
-                runOnUiThread { showRules() }
+                val p = getSharedPreferences("clean", Context.MODE_PRIVATE)
+                if (!p.getBoolean("settings_synced", false)) {
+                    ServerSync.pullOrPushSettings(this)
+                    p.edit().putBoolean("settings_synced", true).apply()
+                }
+                ServerSync.flush(this)
+                runOnUiThread { showRules(); showSchedule() }
             } catch (e: Exception) {
                 CleanLog.add("server not reachable yet (${e.javaClass.simpleName}: ${e.message}); will retry on scan")
             }
@@ -356,9 +363,7 @@ class MainActivity : Activity() {
         Rules.save(this, rules)
         CleanLog.add("rules saved: ${rules.joinToString { it.category }.ifEmpty { "(none)" }} min=$pct%")
         showCounts()
-        if (Backend.isConnected(this)) {
-            Thread { try { Backend.putRules(this, Rules.toJson(rules)) } catch (_: Exception) {} }.start()
-        }
+        ServerSync.pushSettings(this)
     }
 
     // ---------------------------------------------------------------- schedule
@@ -395,6 +400,7 @@ class MainActivity : Activity() {
         }
         CleanLog.add("schedule: ${f.name}")
         showSchedule()
+        ServerSync.pushSettings(this)
     }
 
     private fun saveCustom() {
@@ -410,6 +416,7 @@ class MainActivity : Activity() {
         }
         CleanLog.add("schedule: custom first=${whenText(customAt.timeInMillis)} repeat=$days days")
         showSchedule()
+        ServerSync.pushSettings(this)
         customBox.visibility = View.VISIBLE
         (views[Tab.HOME] as ScrollView).smoothScrollTo(0, 0)
     }
@@ -595,7 +602,7 @@ class MainActivity : Activity() {
             .setTitle(t.file.name)
             .setMessage("${shortKind(t.kind)}  •  ${mb(t.file.length())}\nRemoved on $day from\n${java.io.File(t.orig).parent}")
             .setPositiveButton("Restore") { _, _ -> trashAction { Engine.restore(this, listOf(t)) } }
-            .setNeutralButton("Delete forever") { _, _ -> trashAction { Engine.deleteFromTrash(listOf(t)) } }
+            .setNeutralButton("Delete forever") { _, _ -> trashAction { Engine.deleteFromTrash(this, listOf(t)) } }
             .setNegativeButton("Cancel", null)
             .show()
     }
@@ -617,7 +624,7 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("Delete ${fmt(items.size)} photos forever?")
             .setMessage("${mb(items.sumOf { it.file.length() })} will be deleted from the phone. This cannot be undone.")
-            .setPositiveButton("Delete forever") { _, _ -> trashAction { Engine.deleteFromTrash(items) } }
+            .setPositiveButton("Delete forever") { _, _ -> trashAction { Engine.deleteFromTrash(this, items) } }
             .setNegativeButton("Cancel", null)
             .show()
     }
@@ -664,6 +671,7 @@ class MainActivity : Activity() {
                 Rules.setDryRun(this@MainActivity, on)
                 CleanLog.add("test mode ${if (on) "on" else "off"}")
                 showCounts()
+                ServerSync.pushSettings(this@MainActivity)
             }
         }
         listRow(clean, "Test mode", text("The scheduled clean only logs what it would remove", 12f, Ui.MUTED), testToggle, null)

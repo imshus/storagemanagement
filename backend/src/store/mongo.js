@@ -1,5 +1,7 @@
 // MongoDB store (used when MONGO_DB_URL is set). Same methods as store/sqlite.js.
-// Collections: devices, labels, rules, llm_calls. No images are stored.
+// Collections: devices, labels, rules, llm_calls, settings, device_media (which photo
+// hashes are on each phone), device_kept (restored photos), events (clean history).
+// No images are stored.
 import dns from 'node:dns';
 import { MongoClient } from 'mongodb';
 import { TAXONOMY_V } from '../taxonomy.js';
@@ -47,9 +49,18 @@ export async function openMongoStore(cfg, { log = console.log } = {}) {
   const labels = db.collection('labels');
   const rules = db.collection('rules');
   const calls = db.collection('llm_calls');
+  const settings = db.collection('settings');
+  const media = db.collection('device_media');
+  const kept = db.collection('device_kept');
+  const events = db.collection('events');
 
   await Promise.all([
     devices.createIndex({ token_hash: 1 }, { unique: true }),
+    devices.createIndex({ install_id: 1 }, { unique: true, partialFilterExpression: { install_id: { $type: 'string' } } }),
+    media.createIndex({ device_id: 1, hash: 1 }, { unique: true }),
+    media.createIndex({ device_id: 1, sync_id: 1 }),
+    kept.createIndex({ device_id: 1, hash: 1 }, { unique: true }),
+    events.createIndex({ device_id: 1, at: -1 }),
     labels.createIndex({ hash: 1, taxonomy_v: 1 }, { unique: true }),
     labels.createIndex({ taxonomy_v: 1, updated_at: 1, hash: 1 }),
     calls.createIndex({ ts: 1 }),
@@ -59,8 +70,65 @@ export async function openMongoStore(cfg, { log = console.log } = {}) {
     kind: 'mongo',
     databaseName: db.databaseName,
 
-    async addDevice({ id, name, tokenHash }) {
-      await devices.insertOne({ _id: id, name, token_hash: tokenHash, created_at: Date.now() });
+    async addDevice({ id, name, tokenHash, installId }) {
+      const doc = { _id: id, name, token_hash: tokenHash, created_at: Date.now() };
+      if (installId) doc.install_id = installId;
+      await devices.insertOne(doc);
+    },
+    async deviceByInstallId(installId) {
+      const d = await devices.findOne({ install_id: installId });
+      return d ? { id: d._id, name: d.name } : null;
+    },
+    async rotateToken(id, tokenHash, name) {
+      await devices.updateOne({ _id: id }, { $set: { token_hash: tokenHash, name } });
+    },
+
+    async getSettings(deviceId) {
+      const d = await settings.findOne({ _id: deviceId });
+      if (!d) return null;
+      const { _id, ...s } = d;
+      return s;
+    },
+    async putSettings(deviceId, s) {
+      await settings.replaceOne({ _id: deviceId }, { ...s }, { upsert: true });
+    },
+
+    async inventoryAdd(deviceId, syncId, hashes) {
+      if (!hashes.length) return;
+      const now = Date.now();
+      await media.bulkWrite(
+        hashes.map((h) => ({
+          updateOne: { filter: { device_id: deviceId, hash: h }, update: { $set: { sync_id: syncId, seen_at: now } }, upsert: true },
+        })),
+        { ordered: false },
+      );
+    },
+    async inventoryFinish(deviceId, syncId) {
+      return (await media.deleteMany({ device_id: deviceId, sync_id: { $ne: syncId } })).deletedCount;
+    },
+    async inventoryHashes(deviceId) {
+      return (await media.find({ device_id: deviceId }, { projection: { hash: 1, _id: 0 } }).toArray()).map((d) => d.hash);
+    },
+
+    async addKept(deviceId, hashes) {
+      if (!hashes.length) return;
+      const now = Date.now();
+      await kept.bulkWrite(
+        hashes.map((h) => ({ updateOne: { filter: { device_id: deviceId, hash: h }, update: { $setOnInsert: { at: now } }, upsert: true } })),
+        { ordered: false },
+      );
+    },
+    async keptHashes(deviceId) {
+      return (await kept.find({ device_id: deviceId }, { projection: { hash: 1, _id: 0 } }).toArray()).map((d) => d.hash);
+    },
+
+    async addEvent(deviceId, e) {
+      const { hashes, ...rest } = e;
+      await events.insertOne({ device_id: deviceId, ...rest });
+    },
+    async events(deviceId, since, limit) {
+      const docs = await events.find({ device_id: deviceId, at: { $gte: since } }).sort({ at: -1 }).limit(limit).toArray();
+      return docs.map(({ _id, device_id, ...e }) => e);
     },
     async deviceByTokenHash(tokenHash) {
       const d = await devices.findOne({ token_hash: tokenHash });

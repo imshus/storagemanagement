@@ -67,12 +67,25 @@ All `/v1` calls except register need `Authorization: Bearer <token>`.
 | Call | What it does |
 |---|---|
 | `GET /health` | Provider, model, taxonomy version, category list |
-| `POST /v1/devices/register` `{name}` | Returns `{device_id, token}`. Open: no code needed |
-| `POST /v1/lookup` `{hashes:[...]}` | `{known:{hash:{labels,top,caption,model,taxonomy_v}}, unknown:[...]}`, up to 5000 hashes |
+| `POST /v1/devices/register` `{name, install_id?}` | Returns `{device_id, token, restored}`. Open: no code needed. With the same `install_id` (the app sends a hash of the Android ID) a reinstalled app gets its old device back, with its settings and history, and a new token; the old token stops working |
+| `POST /v1/lookup` `{hashes:[...]}` | `{known:{hash:{labels,top,caption,text,model,taxonomy_v}}, unknown:[...]}`, up to 5000 hashes |
 | `POST /v1/classify` multipart | Field `items` = JSON `[{hash,bucket,rel_path,size,width,height}]`, plus one JPEG/PNG/WEBP per item in a field named by its hash. Max 50. Returns `{results:[...], errors:[{hash,error,retryable,fatal}]}`. Never calls the LLM twice for the same hash |
-| `GET /v1/rules`, `PUT /v1/rules` | `[{category, action:"trash", min_conf, schedule?}]`, stored per device |
 | `GET /v1/labels?since=<ms>` | Labels changed after a timestamp, 2000 per page (`next_since`, `more`) |
 | `GET /v1/stats` | Calls, tokens and dollars spent, per model |
+
+### Calls behind the app screens
+
+| Call | Screen | What it does |
+|---|---|---|
+| `GET /v1/settings`, `PUT /v1/settings` | Home: What to clean, How often. Settings: Cleaning | `{kinds:[...], min_conf, test_mode, schedule:{freq, time, first_at, repeat_days}, updated_at}`. `freq` is `off`, `daily`, `every_3_days`, `weekly` or `custom` (custom needs `first_at`). PUT may send only the fields that changed. Also updates `/v1/rules` |
+| `POST /v1/inventory` `{sync_id, hashes:[...], done}` | after each scan | Which photos are on the phone, in parts of up to 5000 hashes with the same `sync_id`. The part with `done:true` replaces the old list (`{stored, removed, total}`) |
+| `GET /v1/summary` | Home: hero and counts | `{gallery, labeled, not_labeled, with_text, ready_to_clean, ready_by_kind, by_kind:{kind:{photos, with_text, would_clean}}, kept, settings}`. Same rules as the phone: ID cards, documents and personal photos (score >= 0.5) and restored photos are never ready to clean |
+| `GET /v1/photos?kind=&q=&ready=1&limit=&offset=&format=csv` | Photo list, CSV | This phone's labeled photos `{hash, kind, conf, protected, caption, text}`. `q` searches the caption and the text in the photo. `format=csv` downloads all matches |
+| `POST /v1/events` `{events:[...]}` | Trash, clean runs | History: `{type, at, count, bytes, failed, kinds:{kind:n}, test_mode, hashes?}`, type `trash`, `delete_forever`, `restore`, `trash_deleted`, `clean_run` or `scan`. Hashes sent with `restore` are kept out of "ready to clean" |
+| `GET /v1/history?days=7` | Trash | `{totals:{trashed, restored, deleted_forever, bytes_freed, clean_runs}, events:[...]}` |
+| `GET /v1/rules`, `PUT /v1/rules` | (older app versions) | `[{category, action:"trash", min_conf, schedule?}]`, stored per device |
+
+Settings, the photo list and history are per device. Labels stay shared: a photo labeled once is never sent to the AI again, whichever phone has it.
 
 Labels are a confidence from 0 to 1 for every category, so a new rule never needs a re-run: `wishes_greeting, god_religious, festival, document, id_card, screenshot, person_photo, food, nature, meme_forward, other`.
 
@@ -83,6 +96,7 @@ Labels are a confidence from 0 to 1 for every category, so a new rule never need
 - `src/providers/openai.js`: Responses API, image input, Structured Outputs (strict JSON schema). The OpenAI SDK retries rate limits and server errors with backoff. A bad key or unknown model stops the batch at once (`fatal`).
 - `src/providers/mock.js`: offline stand-in. Add another LLM by writing a module with the same `classify()` shape and adding it to `src/providers/index.js`.
 - `src/taxonomy.js`: categories, prompt and JSON schema. Bump `TAXONOMY_V` to re-classify everything.
+- `src/library.js`: the app screens' rules on the server: which kind a photo is, what is ready to clean, summary counts, settings and history checks. Keep it in step with `Rules.kt` / `Engine.kt` in the app.
 - `src/store/`: storage. `mongo.js` (MongoDB driver) when `MONGO_DB_URL` is set, else `sqlite.js` (Node's built-in `node:sqlite`). Both have the same methods. `mongo.js` retries the `mongodb+srv` DNS lookup on public DNS when Windows' Node resolver refuses it.
 
 ## Cost

@@ -2,6 +2,7 @@ package com.sift.clean
 
 import android.content.Context
 import android.os.Build
+import android.provider.Settings
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -32,8 +33,18 @@ object Backend {
         val want = DEFAULT_URL.trim().trimEnd('/')
         if (isConnected(ctx) && serverUrl(ctx) == want) return
         register(ctx, want)
-        val serverRules = Rules.fromJson(getRules(ctx))
-        if (serverRules.isNotEmpty()) Rules.save(ctx, serverRules) else putRules(ctx, Rules.toJson(Rules.load(ctx)))
+        // Settings saved on the server (from before a reinstall) win; otherwise send ours.
+        ServerSync.pullOrPushSettings(ctx)
+    }
+
+    /**
+     * An id for this app install that survives a reinstall (Android ID, which is per device
+     * and signing key), hashed so the raw id never leaves the phone.
+     */
+    private fun installId(ctx: Context): String {
+        @Suppress("HardwareIds")
+        val raw = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ANDROID_ID) ?: return ""
+        return Gallery.sha256(("sift-install:$raw").byteInputStream()).take(40)
     }
 
     /** Registers this phone with the server and stores the device token it returns. */
@@ -44,6 +55,8 @@ object Backend {
         }
         val body = JSONObject()
             .put("name","${Build.MANUFACTURER} ${Build.MODEL}")
+        val install = installId(ctx)
+        if (install.isNotEmpty()) body.put("install_id", install)
         val res = JSONObject(call(base, "POST", "/v1/devices/register", null, json(body.toString())))
         prefs(ctx).edit()
             .putString("server_url", base)
@@ -100,6 +113,22 @@ object Backend {
 
     fun putRules(ctx: Context, rules: JSONArray) {
         authed(ctx, "PUT", "/v1/rules", json(rules.toString()))
+    }
+
+    /** Device settings: {kinds, min_conf, test_mode, schedule:{freq,time,first_at,repeat_days}, updated_at}. */
+    fun getSettings(ctx: Context): JSONObject = JSONObject(authed(ctx, "GET", "/v1/settings", null))
+
+    fun putSettings(ctx: Context, s: JSONObject): JSONObject = JSONObject(authed(ctx, "PUT", "/v1/settings", json(s.toString())))
+
+    /** One part of the phone's photo list; the last part has done=true and replaces the old list. */
+    fun inventory(ctx: Context, syncId: String, hashes: List<String>, done: Boolean): JSONObject {
+        val body = JSONObject().put("sync_id", syncId).put("hashes", JSONArray(hashes)).put("done", done)
+        return JSONObject(authed(ctx, "POST", "/v1/inventory", json(body.toString())))
+    }
+
+    /** Clean history: trash, delete_forever, restore, trash_deleted, clean_run, scan. */
+    fun events(ctx: Context, events: JSONArray) {
+        authed(ctx, "POST", "/v1/events", json(JSONObject().put("events", events).toString()))
     }
 
     /** Tokens and dollars spent on the LLM so far. */

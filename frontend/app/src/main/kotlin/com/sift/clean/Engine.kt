@@ -221,6 +221,10 @@ object Engine {
     /** Moves the chosen images to SiftTrash/<day> (kept TRASH_DAYS days, restorable). */
     fun moveToTrash(ctx: Context, picks: List<Pick>): String {
         val r = moveFiles(ctx, picks.map { File(it.path) to it.group })
+        ServerSync.report(
+            ctx, "trash", r.first, picks.sumOf { it.size }, r.second,
+            picks.groupingBy { it.group }.eachCount(),
+        )
         return "DELETE: moved ${r.first} images to SiftTrash (restorable for $TRASH_DAYS days), failed=${r.second}"
     }
 
@@ -230,6 +234,7 @@ object Engine {
         var failed = 0
         var bytes = 0L
         val gone = ArrayList<String>()
+        val kinds = HashMap<String, Int>()
         for (p in picks) {
             val f = File(p.path)
             val len = f.length()
@@ -237,11 +242,13 @@ object Engine {
                 deleted++
                 bytes += len
                 gone.add(p.path)
+                kinds[p.group] = (kinds[p.group] ?: 0) + 1
             } else {
                 failed++
             }
         }
         if (gone.isNotEmpty()) MediaScannerConnection.scanFile(ctx, gone.toTypedArray(), null, null)
+        ServerSync.report(ctx, "delete_forever", deleted, bytes, failed, kinds)
         return "DELETED FOR GOOD: $deleted images (${bytes / 1_048_576} MB freed), failed=$failed"
     }
 
@@ -284,6 +291,7 @@ object Engine {
         var deleted = 0
         trashRoot.listFiles()?.filter { it.isDirectory }?.forEach { d -> deleted += d.walkBottomUp().count { it.delete() } }
         prefs(ctx).edit().remove("last_trash_day").apply()
+        ServerSync.report(ctx, "trash_deleted", n, bytes)
         return "TRASH EMPTIED: $n images (${bytes / (1024 * 1024)} MB) deleted for good ($deleted files and folders)"
     }
 
@@ -316,38 +324,44 @@ object Engine {
         var failed = 0
         val back = ArrayList<String>()
         val done = HashSet<String>()
+        val keptHashes = ArrayList<String>()
         for (t in items) {
             val orig = File(t.orig)
             if (!t.file.isFile || orig.exists()) { failed++; continue }
-            try { store.keep(t.file.inputStream().use { Gallery.sha256(it) }) } catch (_: Exception) {}
+            val h = try { t.file.inputStream().use { Gallery.sha256(it) } } catch (_: Exception) { null }
             orig.parentFile?.mkdirs()
             if (t.file.renameTo(orig)) {
                 restored++
                 back.add(orig.path)
                 done.add(t.file.path)
+                if (h != null) { store.keep(h); keptHashes.add(h) }
             } else {
                 failed++
             }
         }
         dropFromManifests(items.map { it.day }.toSet(), done)
         if (back.isNotEmpty()) MediaScannerConnection.scanFile(ctx, back.toTypedArray(), null, null)
+        ServerSync.report(ctx, "restore", restored, failed = failed, hashes = keptHashes)
         return "RESTORE: $restored photos back in the gallery, failed=$failed (restored photos are never moved again)"
     }
 
     /** Deletes photos in SiftTrash for good. */
-    fun deleteFromTrash(items: List<TrashItem>): String {
+    fun deleteFromTrash(ctx: Context, items: List<TrashItem>): String {
         var deleted = 0
         var bytes = 0L
         val done = HashSet<String>()
+        val kinds = HashMap<String, Int>()
         for (t in items) {
             val len = t.file.length()
             if (t.file.delete()) {
                 deleted++
                 bytes += len
                 done.add(t.file.path)
+                if (t.kind.isNotEmpty()) kinds[t.kind] = (kinds[t.kind] ?: 0) + 1
             }
         }
         dropFromManifests(items.map { it.day }.toSet(), done)
+        ServerSync.report(ctx, "trash_deleted", deleted, bytes, items.size - deleted, kinds)
         return "TRASH: $deleted photos deleted for good (${bytes / 1_048_576} MB freed)"
     }
 
@@ -423,6 +437,9 @@ object Engine {
         }
         val (moved, failed) = if (toMove.isEmpty()) 0 to 0 else moveFiles(ctx, toMove)
         val purged = purgeTrash()
+        if (rules.isNotEmpty()) {
+            ServerSync.report(ctx, "clean_run", if (dry) matched else moved, failed = failed, kinds = byRule, testMode = dry)
+        }
 
         val head = when {
             rules.isEmpty() -> "AI CLEAN: no rules ticked, nothing moved"

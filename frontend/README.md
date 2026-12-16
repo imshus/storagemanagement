@@ -37,6 +37,8 @@ Safety rails on the phone: if the AI gives an image 50% or more for ID card, doc
 - `Backend.kt`: HTTP client for the backend (pairing, lookup, thumbnail upload, rules).
 - `Sync.kt`: hash, lookup, classify loop (any network, resumable).
 - `PhotosActivity.kt`: the photo list (thumbnails, OCR text, search, select, trash or delete forever).
+- `Ui.kt`: design colours, the switch, chips layout and trash tiles (design: `../sift-clean/preview/index.html`).
+- `ServerSync.kt`: sends settings (What to clean, How often, confidence, test mode), the photo list after a scan, and the clean history to the backend; restores settings after a reinstall. History waits on the phone when offline.
 - `LabelStore.kt`: on-phone SQLite cache of hashes, labels and restored images.
 - `Rules.kt`: clean rules and the safety limits.
 - `Engine.kt`: AI clean, restore, trash purge (7 days), and the old test mode.

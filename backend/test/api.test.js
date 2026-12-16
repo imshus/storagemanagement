@@ -173,6 +173,124 @@ for (const store of stores) describe(`API with mock provider, ${store.name} stor
   });
 });
 
+// The endpoints behind the app's Home, Trash and Settings screens.
+for (const store of stores) describe(`App screens API, ${store.name} store`, () => {
+  let ctx;
+  let token;
+  const installId = `test-install-${Date.now().toString(36)}`;
+  const scores = (over) => ({ ...Object.fromEntries(CATEGORIES.map((c) => [c, 0.02])), ...over });
+  const h = { wish: hashOf('s-wish'), family: hashOf('s-family'), shot: hashOf('s-shot'), none: hashOf('s-none') };
+
+  before(async () => {
+    ctx = await boot(store.config());
+    const save = (hash, labels, text = '') => ctx.db.saveLabel({
+      hash, labels, top: 'other', caption: `caption ${hash.slice(0, 4)}`, text, model: 'test', provider: 'test', deviceId: null, bucket: null,
+    });
+    await save(h.wish, scores({ wishes_greeting: 0.95 }));
+    await save(h.family, scores({ wishes_greeting: 0.95, person_photo: 0.6 }));
+    await save(h.shot, scores({ screenshot: 0.92 }), 'Hello Payment Done');
+  });
+  after(async () => {
+    if (ctx.db.kind === 'mongo') await ctx.db.dropDatabase();
+    await new Promise((r) => ctx.server.close(r));
+  });
+
+  test('install_id gives a reinstalled app its device back with a new token', async () => {
+    const first = await ctx.api('POST', '/v1/devices/register', { json: { name: 'p', install_id: installId } });
+    assert.equal(first.status, 200);
+    assert.equal(first.body.restored, false);
+    const again = await ctx.api('POST', '/v1/devices/register', { json: { name: 'p', install_id: installId } });
+    assert.equal(again.body.device_id, first.body.device_id);
+    assert.equal(again.body.restored, true);
+    assert.equal((await ctx.api('GET', '/v1/settings', { token: first.body.token })).status, 401, 'old token stops working');
+    token = again.body.token;
+    assert.equal((await ctx.api('GET', '/v1/settings', { token })).status, 200);
+    assert.equal((await ctx.api('POST', '/v1/devices/register', { json: { install_id: 'bad id!' } })).status, 400);
+  });
+
+  test('settings: defaults, validation, stored per device, rules follow', async () => {
+    const d = await ctx.api('GET', '/v1/settings', { token });
+    assert.deepEqual(d.body.kinds, ['wishes_greeting', 'god_religious']);
+    assert.equal(d.body.test_mode, true);
+    assert.equal(d.body.updated_at, 0);
+    assert.equal((await ctx.api('PUT', '/v1/settings', { token, json: { kinds: ['cats'] } })).status, 400);
+    assert.equal((await ctx.api('PUT', '/v1/settings', { token, json: { min_conf: 0.5 } })).status, 400);
+    assert.equal((await ctx.api('PUT', '/v1/settings', { token, json: { schedule: { freq: 'custom' } } })).status, 400);
+    const put = await ctx.api('PUT', '/v1/settings', {
+      token, json: { kinds: ['screenshot', 'wishes_greeting'], min_conf: 0.9, schedule: { freq: 'every_3_days', time: '02:00' } },
+    });
+    assert.equal(put.status, 200, JSON.stringify(put.body));
+    assert.deepEqual(put.body.kinds, ['wishes_greeting', 'screenshot'], 'kinds come back in screen order');
+    assert.equal(put.body.schedule.repeat_days, 3);
+    assert.equal(put.body.test_mode, true, 'fields not sent are kept');
+    assert.ok(put.body.updated_at > 0);
+    assert.deepEqual((await ctx.api('GET', '/v1/settings', { token })).body, put.body);
+    const rules = (await ctx.api('GET', '/v1/rules', { token })).body;
+    assert.deepEqual(rules.map((r) => r.category), ['wishes_greeting', 'screenshot']);
+    // Back to wishes only for the next tests.
+    await ctx.api('PUT', '/v1/settings', { token, json: { kinds: ['wishes_greeting'] } });
+  });
+
+  test('inventory in parts, then summary counts like the Home screen', async () => {
+    let r = await ctx.api('POST', '/v1/inventory', { token, json: { sync_id: 'scan01', hashes: [h.wish, h.family] } });
+    assert.equal(r.status, 200);
+    r = await ctx.api('POST', '/v1/inventory', { token, json: { sync_id: 'scan01', hashes: [h.shot, h.none], done: true } });
+    assert.equal(r.body.total, 4);
+    const s = (await ctx.api('GET', '/v1/summary', { token })).body;
+    assert.equal(s.gallery, 4);
+    assert.equal(s.labeled, 3);
+    assert.equal(s.not_labeled, 1);
+    assert.equal(s.with_text, 1);
+    assert.equal(s.ready_to_clean, 1, 'only the wish card: the family photo is protected');
+    assert.deepEqual(s.ready_by_kind, { wishes_greeting: 1 });
+    assert.equal(s.by_kind.person_photo.photos, 1);
+    assert.equal(s.by_kind.screenshot.would_clean, 1, 'switching screenshots on would clean 1');
+    assert.equal(s.by_kind.wishes_greeting.would_clean, 1);
+
+    // A new scan replaces the list: photos gone from the phone drop out.
+    r = await ctx.api('POST', '/v1/inventory', { token, json: { sync_id: 'scan02', hashes: [h.wish, h.shot], done: true } });
+    assert.equal(r.body.removed, 2);
+    assert.equal((await ctx.api('GET', '/v1/summary', { token })).body.gallery, 2);
+    assert.equal((await ctx.api('POST', '/v1/inventory', { token, json: { sync_id: 'x', hashes: [] } })).status, 400);
+  });
+
+  test('photo list: filter by kind, search the text in the photo, CSV', async () => {
+    let r = await ctx.api('GET', '/v1/photos?q=payment', { token });
+    assert.equal(r.body.total, 1);
+    assert.equal(r.body.photos[0].hash, h.shot);
+    assert.equal(r.body.photos[0].kind, 'screenshot');
+    r = await ctx.api('GET', '/v1/photos?ready=1', { token });
+    assert.deepEqual(r.body.photos.map((p) => p.hash), [h.wish]);
+    assert.equal((await ctx.api('GET', '/v1/photos?kind=cats', { token })).status, 400);
+    const csv = await fetch(`http://127.0.0.1:${ctx.server.address().port}/v1/photos?format=csv`, { headers: { authorization: `Bearer ${token}` } });
+    assert.match(csv.headers.get('content-type'), /text\/csv/);
+    const text = await csv.text();
+    assert.match(text, /hash,kind,confidence,protected,caption,text_in_image/);
+    assert.match(text, /Hello Payment Done/);
+  });
+
+  test('history: events are stored, restored photos stop counting as ready', async () => {
+    assert.equal((await ctx.api('POST', '/v1/events', { token, json: { type: 'nuke' } })).status, 400);
+    let r = await ctx.api('POST', '/v1/events', {
+      token,
+      json: {
+        events: [
+          { type: 'trash', count: 3, bytes: 3_000_000, kinds: { wishes_greeting: 3 } },
+          { type: 'restore', count: 1, hashes: [h.wish] },
+          { type: 'trash_deleted', count: 2, bytes: 2_000_000 },
+        ],
+      },
+    });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const hist = (await ctx.api('GET', '/v1/history?days=7', { token })).body;
+    assert.equal(hist.events.length, 3);
+    assert.deepEqual(hist.totals, { trashed: 3, restored: 1, deleted_forever: 2, bytes_freed: 2_000_000, clean_runs: 0 });
+    const s = (await ctx.api('GET', '/v1/summary', { token })).body;
+    assert.equal(s.ready_to_clean, 0, 'the restored wish card is kept');
+    assert.equal(s.kept, 1);
+  });
+});
+
 describe('OpenAI provider against a fake OpenAI server', () => {
   let ctx;
   let fake;

@@ -9,6 +9,10 @@ import { checkConfig, loadConfig } from './config.js';
 import { openStore } from './store/index.js';
 import { createProvider } from './providers/index.js';
 import { CATEGORIES, TAXONOMY_V } from './taxonomy.js';
+import {
+  DEFAULT_SETTINGS, ValidationError, cleanKind, historyTotals, photoRow, rulesFor, summarize, toCsv,
+  validateEvent, validateSettings,
+} from './library.js';
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -116,8 +120,37 @@ function validateRules(body) {
   });
 }
 
+const INSTALL_RE = /^[A-Za-z0-9_-]{8,128}$/;
+const SYNC_RE = /^[A-Za-z0-9_-]{6,64}$/;
+
+/** Runs a library validator and turns its message into a 400. */
+function checked(fn) {
+  try {
+    return fn();
+  } catch (err) {
+    if (err instanceof ValidationError) throw new HttpError(400, err.message);
+    throw err;
+  }
+}
+
 export function createApp({ config, db, provider, log = console.log }) {
   const classifier = createClassifier({ db, provider, config });
+
+  async function settingsOf(deviceId) {
+    return (await db.getSettings(deviceId)) ?? structuredClone(DEFAULT_SETTINGS);
+  }
+
+  /** The device's labeled photos (from its last inventory) with their labels, plus the gallery size. */
+  async function deviceRows(deviceId) {
+    const hashes = await db.inventoryHashes(deviceId);
+    const rows = [];
+    for (let i = 0; i < hashes.length; i += 1000) {
+      for (const l of await db.getLabels(hashes.slice(i, i + 1000))) {
+        rows.push({ hash: l.hash, labels: l.labels, caption: l.caption, text: l.text ?? '' });
+      }
+    }
+    return { galleryCount: hashes.length, rows };
+  }
 
   function authed(handler) {
     return async (req, res, url) => {
@@ -134,13 +167,123 @@ export function createApp({ config, db, provider, log = console.log }) {
 
     'POST /v1/devices/register': async (req, res) => {
       // Open registration: any app that reaches the server gets its own device token.
+      // With install_id, a reinstalled app gets its old device back (settings, history),
+      // with a new token; the old token stops working.
       const body = (await readJson(req, 10_000)) ?? {};
-      const id = randomUUID();
+      const name = String(body.name ?? 'phone').slice(0, 100);
+      const installId = body.install_id == null ? null : String(body.install_id);
+      if (installId !== null && !INSTALL_RE.test(installId)) throw new HttpError(400, 'install_id must be 8-128 letters, digits, _ or -');
       const token = randomBytes(32).toString('base64url');
-      await db.addDevice({ id, name: String(body.name ?? 'phone').slice(0, 100), tokenHash: sha256(token).toString('hex') });
-      log(`registered device ${id} (${body.name ?? 'phone'})`);
-      send(res, 200, { device_id: id, token });
+      const tokenHash = sha256(token).toString('hex');
+      const known = installId ? await db.deviceByInstallId(installId) : null;
+      if (known) {
+        await db.rotateToken(known.id, tokenHash, name);
+        log(`device ${known.id} came back (${name})`);
+        return send(res, 200, { device_id: known.id, token, restored: true });
+      }
+      const id = randomUUID();
+      await db.addDevice({ id, name, tokenHash, installId });
+      log(`registered device ${id} (${name})`);
+      send(res, 200, { device_id: id, token, restored: false });
     },
+
+    // ---- Home > What to clean, How often; Settings > Cleaning
+    'GET /v1/settings': authed(async (req, res, url, device) => send(res, 200, await settingsOf(device.id))),
+
+    'PUT /v1/settings': authed(async (req, res, url, device) => {
+      const body = await readJson(req, 20_000);
+      const current = await settingsOf(device.id);
+      const next = checked(() => validateSettings(body, current));
+      next.updated_at = Date.now();
+      await db.putSettings(device.id, next);
+      await db.putRules(device.id, rulesFor(next));
+      send(res, 200, next);
+    }),
+
+    // ---- Which photos are on the phone (sent after each scan, in parts)
+    'POST /v1/inventory': authed(async (req, res, url, device) => {
+      const body = await readJson(req, 600_000);
+      const syncId = String(body?.sync_id ?? '');
+      const hashes = body?.hashes ?? [];
+      if (!SYNC_RE.test(syncId)) throw new HttpError(400, 'sync_id must be 6-64 letters, digits, _ or -');
+      if (!Array.isArray(hashes) || hashes.length > 5000) throw new HttpError(400, '"hashes" must be an array of at most 5000');
+      if (!hashes.every((h) => HASH_RE.test(h))) throw new HttpError(400, 'every hash must be a lowercase sha256 hex string');
+      await db.inventoryAdd(device.id, syncId, [...new Set(hashes)]);
+      const out = { stored: new Set(hashes).size };
+      if (body.done === true) {
+        out.removed = await db.inventoryFinish(device.id, syncId);
+        out.total = (await db.inventoryHashes(device.id)).length;
+      }
+      send(res, 200, out);
+    }),
+
+    // ---- Home: "Ready to clean", counts per kind, AI scan progress
+    'GET /v1/summary': authed(async (req, res, url, device) => {
+      const settings = await settingsOf(device.id);
+      const { galleryCount, rows } = await deviceRows(device.id);
+      const kept = new Set(await db.keptHashes(device.id));
+      send(res, 200, { ...summarize({ galleryCount, rows, kept, settings }), settings });
+    }),
+
+    // ---- Photo list: filter by kind, search caption / text in photo, only "ready"; JSON or CSV
+    'GET /v1/photos': authed(async (req, res, url, device) => {
+      const p = url.searchParams;
+      const kind = p.get('kind');
+      if (kind && !CATEGORIES.includes(kind)) throw new HttpError(400, '"kind" is not a known kind');
+      const q = (p.get('q') ?? '').trim().toLowerCase().slice(0, 100);
+      const readyOnly = p.get('ready') === '1';
+      const limit = Math.min(Math.max(Number(p.get('limit') ?? 200) || 200, 1), 2000);
+      const offset = Math.max(Number(p.get('offset') ?? 0) || 0, 0);
+      const settings = await settingsOf(device.id);
+      const kept = new Set(await db.keptHashes(device.id));
+      const { rows } = await deviceRows(device.id);
+      let list = rows
+        .filter((r) => !readyOnly || (!kept.has(r.hash) && cleanKind(r.labels, settings)))
+        .map(photoRow)
+        .filter((x) => !kind || x.kind === kind)
+        .filter((x) => !q || x.caption.toLowerCase().includes(q) || x.text.toLowerCase().includes(q));
+      if (kind || readyOnly) list.sort((a, b) => b.conf - a.conf);
+      if (p.get('format') === 'csv') {
+        const csv = toCsv(list);
+        res.writeHead(200, {
+          'content-type': 'text/csv; charset=utf-8',
+          'content-disposition': 'attachment; filename="sift-photos.csv"',
+          'content-length': Buffer.byteLength(csv),
+        });
+        return res.end(csv);
+      }
+      const total = list.length;
+      list = list.slice(offset, offset + limit);
+      send(res, 200, { total, offset, photos: list });
+    }),
+
+    // ---- Trash and clean history
+    'POST /v1/events': authed(async (req, res, url, device) => {
+      const body = await readJson(req, 600_000);
+      const raw = Array.isArray(body?.events) ? body.events : [body];
+      if (raw.length > 100) throw new HttpError(400, 'at most 100 events per call');
+      const list = raw.map((e, i) => checked(() => {
+        try {
+          return validateEvent(e);
+        } catch (err) {
+          err.message = `events[${i}]: ${err.message}`;
+          throw err;
+        }
+      }));
+      for (const e of list) {
+        await db.addEvent(device.id, e);
+        // Restored photos are never counted as "ready to clean" again.
+        if (e.type === 'restore' && e.hashes.length) await db.addKept(device.id, e.hashes);
+      }
+      send(res, 200, { stored: list.length });
+    }),
+
+    'GET /v1/history': authed(async (req, res, url, device) => {
+      const days = Math.min(Math.max(Number(url.searchParams.get('days') ?? 7) || 7, 1), 365);
+      const since = Date.now() - days * 24 * 3600 * 1000;
+      const events = await db.events(device.id, since, 500);
+      send(res, 200, { days, totals: historyTotals(events), events });
+    }),
 
     'POST /v1/lookup': authed(async (req, res) => {
       const body = await readJson(req);

@@ -14,7 +14,8 @@ CREATE TABLE IF NOT EXISTS devices (
   id          TEXT PRIMARY KEY,
   name        TEXT NOT NULL,
   token_hash  TEXT NOT NULL UNIQUE,
-  created_at  INTEGER NOT NULL
+  created_at  INTEGER NOT NULL,
+  install_id  TEXT
 );
 
 CREATE TABLE IF NOT EXISTS labels (
@@ -39,6 +40,42 @@ CREATE TABLE IF NOT EXISTS rules (
   rules       TEXT NOT NULL,
   updated_at  INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS settings (
+  device_id   TEXT PRIMARY KEY,
+  settings    TEXT NOT NULL,
+  updated_at  INTEGER NOT NULL
+);
+
+-- Which photo hashes are on each phone now (replaced on every scan).
+CREATE TABLE IF NOT EXISTS device_media (
+  device_id   TEXT NOT NULL,
+  hash        TEXT NOT NULL,
+  sync_id     TEXT NOT NULL,
+  seen_at     INTEGER NOT NULL,
+  PRIMARY KEY (device_id, hash)
+);
+
+-- Photos the user restored from trash: never counted as "ready to clean" again.
+CREATE TABLE IF NOT EXISTS device_kept (
+  device_id   TEXT NOT NULL,
+  hash        TEXT NOT NULL,
+  at          INTEGER NOT NULL,
+  PRIMARY KEY (device_id, hash)
+);
+
+CREATE TABLE IF NOT EXISTS events (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  device_id   TEXT NOT NULL,
+  type        TEXT NOT NULL,
+  at          INTEGER NOT NULL,
+  count       INTEGER NOT NULL,
+  bytes       INTEGER NOT NULL,
+  failed      INTEGER NOT NULL,
+  kinds       TEXT NOT NULL,
+  test_mode   INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS events_device_at ON events (device_id, at);
 
 CREATE TABLE IF NOT EXISTS llm_calls (
   id               INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -78,10 +115,29 @@ export function openSqliteStore(file) {
   // Databases made before OCR was added lack the column.
   const cols = db.prepare('PRAGMA table_info(labels)').all().map((c) => c.name);
   if (!cols.includes('ocr')) db.exec("ALTER TABLE labels ADD COLUMN ocr TEXT NOT NULL DEFAULT ''");
+  // Install id lets a reinstalled app get its own device (and settings) back.
+  const devCols = db.prepare('PRAGMA table_info(devices)').all().map((c) => c.name);
+  if (!devCols.includes('install_id')) db.exec('ALTER TABLE devices ADD COLUMN install_id TEXT');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS devices_install ON devices (install_id) WHERE install_id IS NOT NULL');
 
   const q = {
-    insertDevice: db.prepare('INSERT INTO devices (id, name, token_hash, created_at) VALUES (?, ?, ?, ?)'),
+    insertDevice: db.prepare('INSERT INTO devices (id, name, token_hash, created_at, install_id) VALUES (?, ?, ?, ?, ?)'),
     deviceByToken: db.prepare('SELECT id, name FROM devices WHERE token_hash = ?'),
+    deviceByInstall: db.prepare('SELECT id, name FROM devices WHERE install_id = ?'),
+    rotateToken: db.prepare('UPDATE devices SET token_hash = ?, name = ? WHERE id = ?'),
+    getSettings: db.prepare('SELECT settings FROM settings WHERE device_id = ?'),
+    putSettings: db.prepare(`
+      INSERT INTO settings (device_id, settings, updated_at) VALUES (?, ?, ?)
+      ON CONFLICT (device_id) DO UPDATE SET settings = excluded.settings, updated_at = excluded.updated_at`),
+    addMedia: db.prepare(`
+      INSERT INTO device_media (device_id, hash, sync_id, seen_at) VALUES (?, ?, ?, ?)
+      ON CONFLICT (device_id, hash) DO UPDATE SET sync_id = excluded.sync_id, seen_at = excluded.seen_at`),
+    dropOldMedia: db.prepare('DELETE FROM device_media WHERE device_id = ? AND sync_id <> ?'),
+    mediaHashes: db.prepare('SELECT hash FROM device_media WHERE device_id = ?'),
+    addKept: db.prepare('INSERT OR IGNORE INTO device_kept (device_id, hash, at) VALUES (?, ?, ?)'),
+    kept: db.prepare('SELECT hash FROM device_kept WHERE device_id = ?'),
+    addEvent: db.prepare('INSERT INTO events (device_id, type, at, count, bytes, failed, kinds, test_mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'),
+    eventsSince: db.prepare('SELECT * FROM events WHERE device_id = ? AND at >= ? ORDER BY at DESC LIMIT ?'),
     labelByHash: db.prepare('SELECT * FROM labels WHERE hash = ? AND taxonomy_v = ?'),
     labelsIn: db.prepare(
       'SELECT * FROM labels WHERE taxonomy_v = ? AND hash IN (SELECT value FROM json_each(?))',
@@ -115,8 +171,58 @@ export function openSqliteStore(file) {
   return {
     kind: 'sqlite',
 
-    addDevice({ id, name, tokenHash }) {
-      q.insertDevice.run(id, name, tokenHash, Date.now());
+    addDevice({ id, name, tokenHash, installId }) {
+      q.insertDevice.run(id, name, tokenHash, Date.now(), installId ?? null);
+    },
+    deviceByInstallId(installId) {
+      return q.deviceByInstall.get(installId) ?? null;
+    },
+    rotateToken(id, tokenHash, name) {
+      q.rotateToken.run(tokenHash, name, id);
+    },
+
+    getSettings(deviceId) {
+      const r = q.getSettings.get(deviceId);
+      return r ? JSON.parse(r.settings) : null;
+    },
+    putSettings(deviceId, settings) {
+      q.putSettings.run(deviceId, JSON.stringify(settings), settings.updated_at);
+    },
+
+    inventoryAdd(deviceId, syncId, hashes) {
+      const now = Date.now();
+      db.exec('BEGIN');
+      try {
+        for (const h of hashes) q.addMedia.run(deviceId, h, syncId, now);
+        db.exec('COMMIT');
+      } catch (err) {
+        db.exec('ROLLBACK');
+        throw err;
+      }
+    },
+    inventoryFinish(deviceId, syncId) {
+      return Number(q.dropOldMedia.run(deviceId, syncId).changes);
+    },
+    inventoryHashes(deviceId) {
+      return q.mediaHashes.all(deviceId).map((r) => r.hash);
+    },
+
+    addKept(deviceId, hashes) {
+      const now = Date.now();
+      for (const h of hashes) q.addKept.run(deviceId, h, now);
+    },
+    keptHashes(deviceId) {
+      return q.kept.all(deviceId).map((r) => r.hash);
+    },
+
+    addEvent(deviceId, e) {
+      q.addEvent.run(deviceId, e.type, e.at, e.count, e.bytes, e.failed, JSON.stringify(e.kinds), e.test_mode ? 1 : 0);
+    },
+    events(deviceId, since, limit) {
+      return q.eventsSince.all(deviceId, since, limit).map((r) => ({
+        type: r.type, at: r.at, count: r.count, bytes: r.bytes, failed: r.failed,
+        kinds: JSON.parse(r.kinds), test_mode: r.test_mode === 1,
+      }));
     },
     deviceByTokenHash(tokenHash) {
       return q.deviceByToken.get(tokenHash) ?? null;

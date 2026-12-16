@@ -66,6 +66,16 @@ object Sync {
             if (!byHash.containsKey(h)) byHash[h] = im
         }
 
+        // Tell the server which photos are on this phone (for its summary and photo list).
+        // Only hashes are sent. A failure here does not stop the scan.
+        if (System.currentTimeMillis() <= deadline) {
+            try {
+                progress("sync: ${ServerSync.sendInventory(ctx, byHash.keys)}")
+            } catch (e: Exception) {
+                progress("sync: photo list not sent to the server: ${e.message?.take(150)}")
+            }
+        }
+
         // 2. Labels the server already has (earlier run, or the same image elsewhere).
         val missing = byHash.keys.filter { !store.hasLabel(it) }
         val unknown = ArrayList<String>()
@@ -140,6 +150,7 @@ object Sync {
         if (stop == null) stop = flush()
 
         val left = unknown.size - classified
+        ServerSync.report(ctx, "scan", classified, failed = failed)
         return "SYNC: gallery=${imgs.size} unique=${byHash.size} newlyHashed=$hashed hashFailed=$hashFailed " +
             "fromServer=$fromServer classified=$classified failed=$failed left=$left" +
             (if (stop != null) " stopped=($stop)" else "") +
