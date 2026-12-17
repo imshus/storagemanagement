@@ -28,6 +28,18 @@ object Ui {
 
     fun dp(ctx: Context, v: Int) = (v * ctx.resources.displayMetrics.density).toInt()
 
+    /** "1 photo", "2 photos", "1,284 photos". */
+    fun count(n: Int, one: String, many: String = one + "s") =
+        String.format(java.util.Locale.US, "%,d %s", n, if (n == 1) one else many)
+
+    /** Readable size: 820 B, 45 KB, 3.4 MB, 1.25 GB. */
+    fun size(bytes: Long): String = when {
+        bytes < 1024 -> "$bytes B"
+        bytes < 1024L * 1024 -> String.format(java.util.Locale.US, "%.0f KB", bytes / 1024.0)
+        bytes < 1024L * 1024 * 1024 -> String.format(java.util.Locale.US, "%.1f MB", bytes / 1_048_576.0)
+        else -> String.format(java.util.Locale.US, "%.2f GB", bytes / 1_073_741_824.0)
+    }
+
     fun shape(ctx: Context, fill: Int, radiusDp: Int, stroke: Int? = null): GradientDrawable = GradientDrawable().apply {
         setColor(fill)
         cornerRadius = dp(ctx, radiusDp).toFloat()

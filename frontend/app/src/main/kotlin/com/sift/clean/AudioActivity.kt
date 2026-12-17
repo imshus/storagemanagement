@@ -216,7 +216,7 @@ class AudioActivity : Activity() {
     private fun selectionChanged() {
         val sel = selectedClips()
         val dur = shown.sumOf { it.durationMs }
-        status.text = "${shown.size} files  •  ${mb(shown.sumOf { it.size })}  •  ${Audio.duration(dur)} total" +
+        status.text = "${Ui.count(shown.size, "file")}  •  ${mb(shown.sumOf { it.size })}  •  ${Audio.duration(dur)} total" +
             "  •  selected ${sel.size} (${mb(sel.sumOf { it.size })})"
         trashBtn.text = "Move to trash (${sel.size})"
         foreverBtn.text = "Delete forever (${sel.size})"
@@ -306,7 +306,7 @@ class AudioActivity : Activity() {
         if (sel.isEmpty()) return
         val calls = sel.count { it.kind == "call_recording" }
         AlertDialog.Builder(this)
-            .setTitle("Move ${sel.size} files to trash?")
+            .setTitle("Move ${Ui.count(sel.size, "file")} to trash?")
             .setMessage("${mb(sel.sumOf { it.size })} goes to /SiftTrash. The Trash tab brings it back for 7 days." +
                 if (calls > 0) "\n\n$calls of them are call recordings." else "")
             .setPositiveButton("Move to trash") { _, _ -> runRemove(sel, forever = false) }
@@ -319,7 +319,7 @@ class AudioActivity : Activity() {
         if (sel.isEmpty()) return
         val calls = sel.count { it.kind == "call_recording" }
         AlertDialog.Builder(this)
-            .setTitle("Delete ${sel.size} files forever?")
+            .setTitle("Delete ${Ui.count(sel.size, "file")} forever?")
             .setMessage("${mb(sel.sumOf { it.size })} will be deleted from the phone. This cannot be undone." +
                 if (calls > 0) "\n\n$calls of them are call recordings." else "")
             .setPositiveButton("Delete forever") { _, _ -> runRemove(sel, forever = true) }
@@ -329,7 +329,7 @@ class AudioActivity : Activity() {
 
     private fun runRemove(sel: List<Audio.Clip>, forever: Boolean) {
         stop()
-        status.text = "Removing ${sel.size} files…"
+        status.text = "Removing ${Ui.count(sel.size, "file")}…"
         trashBtn.isEnabled = false
         foreverBtn.isEnabled = false
         Thread {
@@ -415,7 +415,7 @@ class AudioActivity : Activity() {
     private val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
 
     private fun whenText(ms: Long) = SimpleDateFormat("d MMM yyyy, h:mm a", Locale.US).format(Date(ms))
-    private fun mb(bytes: Long) = String.format(Locale.US, "%.1f MB", bytes / 1_048_576.0)
+    private fun mb(bytes: Long) = Ui.size(bytes)
     private fun dp(v: Int) = Ui.dp(this, v)
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
     private fun weight() = LinearLayout.LayoutParams(0, WRAP, 1f).apply { setMargins(dp(3), dp(4), dp(3), 0) }

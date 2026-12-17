@@ -222,7 +222,7 @@ class PhotosActivity : Activity() {
     private fun selectionChanged() {
         val sel = selectedPicks()
         val total = status.tag as? String ?: "?"
-        status.text = (if (rulesMode) "${all.size} photos the clean would remove" else "${all.size} of $total photos labeled by the AI") + "  •  showing ${shown.size}  •  selected ${sel.size} (${mb(sel.sumOf { it.size })})"
+        status.text = (if (rulesMode) "${Ui.count(all.size, "photo")} the clean would remove" else "${String.format(Locale.US, "%,d", all.size)} of ${Ui.count(total.toIntOrNull() ?: 0, "photo")} labeled by the AI") + "  •  showing ${shown.size}  •  selected ${sel.size} (${mb(sel.sumOf { it.size })})"
         trashBtn.text = "Move to trash (${sel.size})"
         foreverBtn.text = "Delete forever (${sel.size})"
         val on = sel.isNotEmpty()
@@ -244,7 +244,7 @@ class PhotosActivity : Activity() {
         val sel = selectedPicks()
         if (sel.isEmpty()) return
         AlertDialog.Builder(this)
-            .setTitle("Move ${sel.size} photos to trash?")
+            .setTitle("Move ${Ui.count(sel.size, "photo")} to trash?")
             .setMessage("${mb(sel.sumOf { it.size })} leaves the gallery and goes to /SiftTrash. 'Restore last clean' on the main screen brings it back for 7 days.${warning(sel)}")
             .setPositiveButton("Move to trash") { _, _ -> runDelete(sel, forever = false) }
             .setNegativeButton("Cancel", null)
@@ -255,7 +255,7 @@ class PhotosActivity : Activity() {
         val sel = selectedPicks()
         if (sel.isEmpty()) return
         AlertDialog.Builder(this)
-            .setTitle("Delete ${sel.size} photos forever?")
+            .setTitle("Delete ${Ui.count(sel.size, "photo")} forever?")
             .setMessage("${mb(sel.sumOf { it.size })} will be deleted from the phone permanently. This cannot be undone.${warning(sel)}")
             .setPositiveButton("Delete forever") { _, _ -> runDelete(sel, forever = true) }
             .setNegativeButton("Cancel", null)
@@ -263,7 +263,7 @@ class PhotosActivity : Activity() {
     }
 
     private fun runDelete(sel: List<Engine.Pick>, forever: Boolean) {
-        status.text = "Deleting ${sel.size} photos…"
+        status.text = "Deleting ${Ui.count(sel.size, "photo")}…"
         trashBtn.isEnabled = false
         foreverBtn.isEnabled = false
         Thread {
@@ -389,7 +389,7 @@ class PhotosActivity : Activity() {
 
     // -------------------------------------------------------------- UI bits
 
-    private fun mb(bytes: Long) = String.format(Locale.US, "%.1f MB", bytes / 1_048_576.0)
+    private fun mb(bytes: Long) = Ui.size(bytes)
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 

@@ -327,17 +327,17 @@ class MainActivity : Activity() {
         } else {
             val ready = catalog.filter { it.matches(rules) != null }
             heroSmall.text = if (Rules.dryRun(this)) "Ready to clean (test mode: nothing is moved)" else "Ready to clean"
-            heroBig.text = "${fmt(ready.size)} photos"
+            heroBig.text = Ui.count(ready.size, "photo")
             heroBtn.text = "Review before cleaning"
         }
         val min = confPct() / 100.0
         for ((cat, tv) in kindCounts) {
             val n = catalog.count { it.wouldClean(cat, min) }
-            tv.text = "${fmt(n)} photos"
+            tv.text = Ui.count(n, "photo")
         }
         val prog = scanProgress
         // Labeled photos that are still in the gallery (deleted photos keep their label on the phone).
-        scanText.text = "${fmt(catalog.size)} of ${fmt(galleryTotal)} photos scanned by the AI" +
+        scanText.text = "${fmt(catalog.size)} of ${Ui.count(galleryTotal, "photo")} scanned by the AI" +
             (if (prog != null) "\n$prog" else "")
     }
 
@@ -565,14 +565,14 @@ class MainActivity : Activity() {
 
     private fun showAudio(r: Audio.Result) {
         val p = getSharedPreferences("clean", Context.MODE_PRIVATE).edit()
-        audioText.text = "${fmt(r.clips.size)} audio files, ${mb(r.totalBytes)} (found on the phone, no AI)"
+        audioText.text = "${Ui.count(r.clips.size, "audio file")}, ${mb(r.totalBytes)} (found on the phone, no AI)"
         p.putString("audio_summary", audioText.text.toString())
         val counts = HashMap<String, Int>()
         for (kind in Audio.KINDS.keys) {
             val l = r.byKind[kind].orEmpty()
             counts[kind] = l.size
             p.putInt("audio_n_$kind", l.size)
-            p.putString("audio_$kind", if (l.isEmpty()) "None" else "${fmt(l.size)} files  •  ${mb(l.sumOf { it.size })}  •  ${Audio.duration(l.sumOf { it.durationMs })}")
+            p.putString("audio_$kind", if (l.isEmpty()) "None" else "${Ui.count(l.size, "file")}  •  ${mb(l.sumOf { it.size })}  •  ${Audio.duration(l.sumOf { it.durationMs })}")
         }
         p.apply()
         renderAudioRows(counts)
@@ -647,7 +647,7 @@ class MainActivity : Activity() {
         trashItems = items
         trashGrid.removeAllViews()
         val bytes = items.sumOf { it.file.length() }
-        trashTitle.text = if (items.isEmpty()) "Removed in the last 7 days" else "Removed in the last 7 days  •  ${fmt(items.size)} photos, ${mb(bytes)}"
+        trashTitle.text = if (items.isEmpty()) "Removed in the last 7 days" else "Removed in the last 7 days  •  ${Ui.count(items.size, "file")}, ${mb(bytes)}"
         if (items.isEmpty()) {
             trashGrid.addView(text("Nothing here. Photos you remove stay here for 7 days, then are deleted for good.", 13f, Ui.MUTED).apply {
                 setPadding(dp(4), dp(4), dp(4), dp(8))
@@ -745,7 +745,7 @@ class MainActivity : Activity() {
         if (trashItems.isEmpty()) { toast("Trash is empty"); return }
         val items = trashItems
         AlertDialog.Builder(this)
-            .setTitle("Restore ${fmt(items.size)} photos?")
+            .setTitle("Restore ${Ui.count(items.size, "file")}?")
             .setMessage("They go back to where they were in the gallery and are never removed again by the clean.")
             .setPositiveButton("Restore all") { _, _ -> trashAction { Engine.restore(this, items) } }
             .setNegativeButton("Cancel", null)
@@ -756,7 +756,7 @@ class MainActivity : Activity() {
         if (trashItems.isEmpty()) { toast("Trash is empty"); return }
         val items = trashItems
         AlertDialog.Builder(this)
-            .setTitle("Delete ${fmt(items.size)} photos forever?")
+            .setTitle("Delete ${Ui.count(items.size, "file")} forever?")
             .setMessage("${mb(items.sumOf { it.file.length() })} will be deleted from the phone. This cannot be undone.")
             .setPositiveButton("Delete forever") { _, _ -> trashAction { Engine.deleteFromTrash(this, items) } }
             .setNegativeButton("Cancel", null)
@@ -957,7 +957,7 @@ class MainActivity : Activity() {
 
     private fun dp(v: Int) = Ui.dp(this, v)
     private fun fmt(n: Int) = String.format(Locale.US, "%,d", n)
-    private fun mb(bytes: Long) = String.format(Locale.US, "%.1f MB", bytes / 1_048_576.0)
+    private fun mb(bytes: Long) = Ui.size(bytes)
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
 
     private fun text(t: String, size: Float, color: Int, bold: Boolean = false) = TextView(this).apply {

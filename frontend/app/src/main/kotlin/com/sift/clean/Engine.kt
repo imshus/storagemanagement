@@ -161,9 +161,9 @@ object Engine {
         fun matches(rules: List<Rules.Rule>): String? =
             if (isProtected || kept) null else Rules.match(LabelStore.Label(group, caption, scores), rules)
 
-        /** True when this photo would be cleaned if [kind] were switched on at [minConf]. */
+        /** True when this photo would be cleaned if [kind] were switched on at [minConf] (its main kind only). */
         fun wouldClean(kind: String, minConf: Double): Boolean =
-            !isProtected && !kept && (scores[kind] ?: 0.0) >= maxOf(minConf, Rules.MIN_CONF_FLOOR)
+            !isProtected && !kept && group == kind && (scores[kind] ?: 0.0) >= maxOf(minConf, Rules.MIN_CONF_FLOOR)
     }
 
     class Review(

@@ -68,9 +68,19 @@ object Rules {
         return out
     }
 
-    /** The rule category that sends this image to trash, or null to keep it. */
+    /** The photo's main cleanable kind: the trashable kind the AI scored highest. */
+    fun mainKind(scores: Map<String, Double>): String =
+        TRASHABLE.keys.maxByOrNull { scores[it] ?: 0.0 } ?: "other"
+
+    /**
+     * The rule category that sends this image to trash, or null to keep it.
+     * Each photo has one main kind, so it is counted (and cleaned) under one switch only:
+     * the counts on Home add up to "Ready to clean".
+     */
     fun match(label: LabelStore.Label, rules: List<Rule>): String? {
         if (PROTECTED.any { (label.scores[it] ?: 0.0) >= PROTECT_AT }) return null
-        return rules.firstOrNull { (label.scores[it.category] ?: 0.0) >= maxOf(it.minConf, MIN_CONF_FLOOR) }?.category
+        val kind = mainKind(label.scores)
+        val rule = rules.firstOrNull { it.category == kind } ?: return null
+        return if ((label.scores[kind] ?: 0.0) >= maxOf(rule.minConf, MIN_CONF_FLOOR)) kind else null
     }
 }

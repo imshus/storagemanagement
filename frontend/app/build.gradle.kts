@@ -28,8 +28,8 @@ android {
         applicationId = "com.sift.clean"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "1.1-audio"
+        versionCode = 12
+        versionName = "1.2-counts"
         buildConfigField("String", "BACKEND_URL", "\"$backendUrl\"")
     }
 

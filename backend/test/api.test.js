@@ -189,6 +189,8 @@ for (const store of stores) describe(`App screens API, ${store.name} store`, () 
     await save(h.wish, scores({ wishes_greeting: 0.95 }));
     await save(h.family, scores({ wishes_greeting: 0.95, person_photo: 0.6 }));
     await save(h.shot, scores({ screenshot: 0.92 }), 'Hello Payment Done');
+    // High on two kinds: counted once, under its main kind (meme 0.97 beats wishes 0.93).
+    await save(h.none, scores({ wishes_greeting: 0.93, meme_forward: 0.97 }));
   });
   after(async () => {
     if (ctx.db.kind === 'mongo') await ctx.db.dropDatabase();
@@ -238,14 +240,17 @@ for (const store of stores) describe(`App screens API, ${store.name} store`, () 
     assert.equal(r.body.total, 4);
     const s = (await ctx.api('GET', '/v1/summary', { token })).body;
     assert.equal(s.gallery, 4);
-    assert.equal(s.labeled, 3);
-    assert.equal(s.not_labeled, 1);
+    assert.equal(s.labeled, 4);
+    assert.equal(s.not_labeled, 0);
     assert.equal(s.with_text, 1);
-    assert.equal(s.ready_to_clean, 1, 'only the wish card: the family photo is protected');
+    assert.equal(s.ready_to_clean, 1, 'only the wish card: the family photo is protected, the meme is a meme');
     assert.deepEqual(s.ready_by_kind, { wishes_greeting: 1 });
     assert.equal(s.by_kind.person_photo.photos, 1);
     assert.equal(s.by_kind.screenshot.would_clean, 1, 'switching screenshots on would clean 1');
-    assert.equal(s.by_kind.wishes_greeting.would_clean, 1);
+    assert.equal(s.by_kind.wishes_greeting.would_clean, 1, 'the meme is not counted under wishes too');
+    assert.equal(s.by_kind.meme_forward.would_clean, 1);
+    const onSum = Object.entries(s.by_kind).filter(([k]) => ['wishes_greeting'].includes(k)).reduce((a, [, v]) => a + v.would_clean, 0);
+    assert.equal(onSum, s.ready_to_clean, 'counts of switched-on kinds add up to ready to clean');
 
     // A new scan replaces the list: photos gone from the phone drop out.
     r = await ctx.api('POST', '/v1/inventory', { token, json: { sync_id: 'scan02', hashes: [h.wish, h.shot], done: true } });

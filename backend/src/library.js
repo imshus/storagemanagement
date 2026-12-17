@@ -30,16 +30,27 @@ export function kindOf(scores) {
   let prot = null;
   for (const k of PROTECTED) if ((scores[k] ?? 0) >= PROTECT_AT && (prot === null || scores[k] > scores[prot])) prot = k;
   if (prot) return { kind: prot, conf: scores[prot], protected: true };
-  let best = 'other';
-  for (const k of TRASHABLE) if ((scores[k] ?? 0) > (scores[best] ?? 0)) best = k;
+  const best = mainKind(scores);
   return { kind: best, conf: scores[best] ?? 0, protected: false };
 }
 
-/** The switched-on kind that would clean this photo, or null to keep it (same order as Rules.match on the phone). */
+/** The photo's main cleanable kind: the trashable kind the AI scored highest (ties: screen order). */
+export function mainKind(scores) {
+  let best = TRASHABLE[0];
+  for (const k of TRASHABLE) if ((scores[k] ?? 0) > (scores[best] ?? 0)) best = k;
+  return best;
+}
+
+/**
+ * The switched-on kind that would clean this photo, or null to keep it (same as Rules.match
+ * on the phone). A photo counts under its main kind only, so the per-kind counts on Home
+ * add up to "ready to clean".
+ */
 export function cleanKind(scores, settings) {
   if (PROTECTED.some((k) => (scores[k] ?? 0) >= PROTECT_AT)) return null;
+  const kind = mainKind(scores);
   const floor = Math.max(settings.min_conf, MIN_CONF_FLOOR);
-  return settings.kinds.find((k) => (scores[k] ?? 0) >= floor) ?? null;
+  return settings.kinds.includes(kind) && (scores[kind] ?? 0) >= floor ? kind : null;
 }
 
 /**
@@ -59,8 +70,11 @@ export function summarize({ galleryCount, rows, kept, settings }) {
     if (r.text) { k.with_text++; withText++; }
     if (kept.has(r.hash)) continue;
     const isProtected = PROTECTED.some((p) => (r.labels[p] ?? 0) >= PROTECT_AT);
-    // "What to clean" count: photos this switch would clean if it were on.
-    if (!isProtected) for (const t of TRASHABLE) if ((r.labels[t] ?? 0) >= floor) byKind[t].would_clean++;
+    // "What to clean" count: photos this switch would clean if it were on (main kind only).
+    if (!isProtected) {
+      const m = mainKind(r.labels);
+      if ((r.labels[m] ?? 0) >= floor) byKind[m].would_clean++;
+    }
     const c = cleanKind(r.labels, settings);
     if (c) { ready++; readyByKind[c] = (readyByKind[c] ?? 0) + 1; }
   }
