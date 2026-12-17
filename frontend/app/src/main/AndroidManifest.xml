@@ -41,6 +41,10 @@
             android:name=".AudioActivity"
             android:exported="false" />
 
+        <activity
+            android:name=".DocumentsActivity"
+            android:exported="false" />
+
         <receiver
             android:name=".AlarmReceiver"
             android:exported="false" />

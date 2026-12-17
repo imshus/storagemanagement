@@ -18,6 +18,7 @@ This app asks for All files access, so Google Play Protect may block the install
 - Gallery scan (MediaStore, folder-wise counts) and a speed test (thumbnail + SHA-256 per image).
 - **AI cleaning** with the backend: the phone hashes every image, the LLM labels each new image once from a 512px thumbnail, and the clean rules move matching images to `/SiftTrash/<date>` (kept 7 days, restorable).
 - A schedule: an exact alarm starts a foreground service. With the backend connected it labels new photos, then applies the rules; without it, it moves files from `/SiftTest/in` (test mode). Works with the screen locked; re-armed after a reboot.
+- **Documents**: Scan documents (AI) on Home reads each document's words on the phone and the AI sorts it into a kind (bank, bills, ID, tax, medical, certificates, study, forwards...) with a title and summary; a list per kind, most files on top. Needs All files access.
 - Everything is logged to `clean.log` and can be shared from the Log card.
 
 ## Using the AI clean
@@ -39,6 +40,9 @@ Safety rails on the phone: if the AI gives an image 50% or more for ID card, doc
 - `PhotosActivity.kt`: the photo list (thumbnails, OCR text, search, select, trash or delete forever).
 - `Audio.kt`: audio scan on the phone, no AI: finds audio files (MediaStore plus the usual call-recording folders), sorts them into Call recordings, Voice recordings, WhatsApp voice notes, WhatsApp audio, Music, Ringtones and Other, and reads call details (number, name, call time) from call-recording file names.
 - `AudioActivity.kt`: the audio list: details, play, search, trash or delete forever.
+- `Docs.kt`: documents: finds PDF, Word, Excel, PowerPoint and text files, reads their words on the phone (zip and XML readers for Office files, PdfRenderer for page count and the page-1 picture of scans), masks long numbers, and has the backend's AI sort them (bank, bills, ID, tax, medical, study, forwards...). Labels are cached on the phone (`LabelStore`).
+- `PdfText.kt`: reads the words out of a PDF with only Java's zip inflater (Tj/TJ text and the fonts' ToUnicode maps, so Hindi works). Android 15+ uses the system's own PDF text reader first.
+- `DocumentsActivity.kt`: the document list: Sort with AI (and Stop), search title, summary or file name, kind dropdown, details (what the AI says), open, trash or delete forever, with a warning for important or private papers.
 - `Ui.kt`: design colours, the switch, chips layout and trash tiles (design: `../sift-clean/preview/index.html`).
 - `ServerSync.kt`: sends settings (What to clean, How often, confidence, test mode), the photo list after a scan, and the clean history to the backend; restores settings after a reinstall. History waits on the phone when offline.
 - `LabelStore.kt`: on-phone SQLite cache of hashes, labels and restored images.

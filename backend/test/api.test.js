@@ -296,6 +296,70 @@ for (const store of stores) describe(`App screens API, ${store.name} store`, () 
   });
 });
 
+for (const store of stores) describe(`Documents API, ${store.name} store`, () => {
+  let ctx;
+  before(async () => { ctx = await boot(store.config()); });
+  after(async () => {
+    if (ctx.db.kind === 'mongo') await ctx.db.dropDatabase();
+    await new Promise((r) => ctx.server.close(r));
+  });
+
+  test('lookup -> classify from the words -> lookup; the second time comes from the cache', async () => {
+    const bank = hashOf('doc-bank');
+    const flyer = hashOf('doc-flyer');
+    const first = await ctx.api('POST', '/v1/documents/lookup', { token: ctx.token, json: { hashes: [bank, flyer, bank] } });
+    assert.equal(first.status, 200);
+    assert.deepEqual(first.body.known, {});
+    assert.deepEqual(first.body.unknown, [bank, flyer]);
+
+    const docs = [
+      { hash: bank, name: 'SBI statement.pdf', ext: 'pdf', size: 120_000, pages: 3, folder: 'Download', text: 'State Bank of India account statement XXXXXXXX1234' },
+      { hash: flyer, name: 'mega sale offer.pdf', ext: 'pdf', size: 40_000, pages: 1, folder: 'WhatsApp Documents', text: 'Mega SALE 50% off' },
+    ];
+    const r = await ctx.api('POST', '/v1/documents/classify', { token: ctx.token, json: { docs } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.errors.length, 0);
+    const by = Object.fromEntries(r.body.results.map((x) => [x.hash, x]));
+    assert.equal(by[bank].kind, 'bank_finance');
+    assert.equal(by[bank].important, true);
+    assert.ok(by[bank].junk <= 0.2, 'records are never junk');
+    assert.equal(by[bank].source, 'text');
+    assert.equal(by[bank].cached, false);
+    assert.equal(by[flyer].kind, 'forward_junk');
+    assert.equal(by[flyer].important, false);
+    assert.equal(by[flyer].junk, 0.8);
+
+    const again = await ctx.api('POST', '/v1/documents/classify', { token: ctx.token, json: { docs: [docs[0]] } });
+    assert.equal(again.body.results[0].cached, true);
+    const looked = await ctx.api('POST', '/v1/documents/lookup', { token: ctx.token, json: { hashes: [bank, flyer] } });
+    assert.deepEqual(looked.body.unknown, []);
+    assert.equal(looked.body.known[bank].title, 'mock: SBI statement.pdf');
+    assert.equal(looked.body.known[bank].text, undefined, 'the document text is never stored or sent back');
+    const stats = await ctx.api('GET', '/v1/stats', { token: ctx.token });
+    assert.equal(stats.body.documents_stored, 2);
+  });
+
+  test('a scanned page comes as a JPEG picture; bad bodies are refused', async () => {
+    const scan = hashOf('doc-scan');
+    const ok = await ctx.api('POST', '/v1/documents/classify', {
+      token: ctx.token,
+      json: { docs: [{ hash: scan, name: 'Scan_0012.pdf', ext: 'pdf', pages: 1, text: '', image: JPEG.toString('base64') }] },
+    });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.equal(ok.body.results[0].source, 'image');
+
+    const bad = async (docs) => (await ctx.api('POST', '/v1/documents/classify', { token: ctx.token, json: { docs } })).status;
+    assert.equal(await bad([]), 400, 'empty list');
+    assert.equal(await bad([{ hash: 'nothex', name: 'a.pdf' }]), 400, 'bad hash');
+    assert.equal(await bad([{ hash: scan }, { hash: scan }]), 400, 'repeated hash');
+    assert.equal(await bad([{ hash: hashOf('png'), image: Buffer.from('\x89PNG....').toString('base64') }]), 400, 'not a JPEG');
+    assert.equal(await bad([{ hash: hashOf('b64'), image: '***' }]), 400, 'not base64');
+    assert.equal(await bad(Array.from({ length: 11 }, (_, i) => ({ hash: hashOf(`many${i}`) }))), 400, 'too many');
+    const noToken = await ctx.api('POST', '/v1/documents/lookup', { json: { hashes: [] } });
+    assert.equal(noToken.status, 401);
+  });
+});
+
 describe('OpenAI provider against a fake OpenAI server', () => {
   let ctx;
   let fake;
@@ -313,9 +377,12 @@ describe('OpenAI provider against a fake OpenAI server', () => {
       const labels = Object.fromEntries(CATEGORIES.map((c) => [c, 0.02]));
       labels.wishes_greeting = 0.97;
       labels.god_religious = 1.4; // out of range on purpose: must be clamped to 1
+      const answer = body.text?.format?.name === 'document_label'
+        ? { kind: 'tax', confidence: 1.7, title: '  Form 16,   FY 2025-26 ', summary: 'TDS certificate from the employer.', language: 'English', important: true, sensitive: true, junk: 0.9 }
+        : { caption: 'Good morning card with Ganesha', text: 'शुभ प्रभात\n  Good   Morning', labels, top: 'wishes_greeting' };
       const content = mode === 'refusal'
         ? [{ type: 'refusal', refusal: 'I cannot help with that.' }]
-        : [{ type: 'output_text', annotations: [], text: JSON.stringify({ caption: 'Good morning card with Ganesha', text: 'शुभ प्रभात\n  Good   Morning', labels, top: 'wishes_greeting' }) }];
+        : [{ type: 'output_text', annotations: [], text: JSON.stringify(answer) }];
       reply(200, {
         id: 'resp_1', object: 'response', created_at: 0, status: 'completed', model: 'gpt-6-luna',
         output: [
@@ -373,6 +440,39 @@ describe('OpenAI provider against a fake OpenAI server', () => {
     const stats = (await ctx.api('GET', '/v1/stats', { token: ctx.token })).body;
     // (800 fresh * 0.10 + 200 cached * 0.01 + 100 out * 0.50) / 1e6
     assert.equal(stats.total_cost_usd, 0.000132);
+  });
+
+  test('documents: sends the words (and a page picture only when there are none) with the document schema', async () => {
+    mode = 'ok';
+    const h = hashOf('form16');
+    const r = await ctx.api('POST', '/v1/documents/classify', {
+      token: ctx.token,
+      json: { docs: [{ hash: h, name: 'Form16.pdf', ext: 'PDF', size: 51_200, pages: 2, folder: 'Download', text: 'FORM NO. 16 Certificate under section 203', truncated: true }] },
+    });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const res = r.body.results[0];
+    assert.equal(res.kind, 'tax');
+    assert.equal(res.confidence, 1, 'clamped');
+    assert.equal(res.title, 'Form 16, FY 2025-26');
+    assert.equal(res.junk, 0.2, 'important papers are never offered as junk');
+    const sent = seen.at(-1).body;
+    assert.equal(sent.text.format.name, 'document_label');
+    assert.equal(sent.text.format.strict, true);
+    assert.match(sent.instructions, /forward_junk/);
+    assert.equal(sent.input[0].content.length, 1, 'no picture when there is text');
+    const words = sent.input[0].content[0].text;
+    assert.match(words, /File name: Form16\.pdf/);
+    assert.match(words, /pdf, 2 pages, 50 KB/);
+    assert.match(words, /\(cut short\)/);
+    assert.match(words, /FORM NO\. 16/);
+
+    await ctx.api('POST', '/v1/documents/classify', {
+      token: ctx.token,
+      json: { docs: [{ hash: hashOf('scanned'), name: 'scan.pdf', ext: 'pdf', image: JPEG.toString('base64') }] },
+    });
+    const pic = seen.at(-1).body.input[0].content[1];
+    assert.equal(pic.type, 'input_image');
+    assert.equal(pic.detail, 'high', 'page pictures are sent sharp enough to read');
   });
 
   test('a refusal is reported as a retryable error, not a label', async () => {

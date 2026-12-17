@@ -85,6 +85,17 @@ All `/v1` calls except register need `Authorization: Bearer <token>`.
 | `GET /v1/history?days=7` | Trash | `{totals:{trashed, restored, deleted_forever, bytes_freed, clean_runs}, events:[...]}` |
 | `GET /v1/rules`, `PUT /v1/rules` | (older app versions) | `[{category, action:"trash", min_conf, schedule?}]`, stored per device |
 
+### Documents
+
+The phone reads the words in each document itself (PDF, Word, Excel, PowerPoint, OpenDocument, RTF, HTML, EPUB, text) with Android's built-in tools, masks long numbers (Aadhaar, account, card, phone: only the last 4 digits stay; PAN keeps its pattern), and sends at most 6000 characters. A scanned PDF with no words comes as a JPEG of page 1 instead. The server stores only the answer, never the text.
+
+| Call | What it does |
+|---|---|
+| `POST /v1/documents/lookup` `{hashes:[...]}` | `{known:{hash:{kind, confidence, title, summary, language, important, sensitive, junk, source, model}}, unknown:[...]}`, up to 5000 hashes |
+| `POST /v1/documents/classify` `{docs:[{hash, name, ext, size, pages, folder, text, truncated, locked, image?}]}` | Up to 10 documents; `text` up to 8000 characters, or `image` (base64 JPEG under 400 KB) for a scan. Same reply budget as `/v1/classify`: unfinished ones come back as `{pending:true}` errors, pick them up with lookup. `source` says what the AI read: `text`, `image` or `name` |
+
+Document kinds: `id_proof, bank_finance, bill_receipt, tax, insurance, medical, certificate, study, work, legal_property, travel, government, personal, book, forward_junk, other_doc`. `junk` (0 to 1) is how safe it is to delete; a document marked `important` never gets more than 0.2. Bump `DOC_V` in `src/documents.js` to re-sort every document.
+
 Settings, the photo list and history are per device. Labels stay shared: a photo labeled once is never sent to the AI again, whichever phone has it.
 
 Labels are a confidence from 0 to 1 for every category, so a new rule never needs a re-run: `wishes_greeting, god_religious, festival, document, id_card, screenshot, person_photo, food, nature, meme_forward, other`.
@@ -96,6 +107,7 @@ Labels are a confidence from 0 to 1 for every category, so a new rule never need
 - `src/providers/openai.js`: Responses API, image input, Structured Outputs (strict JSON schema). The OpenAI SDK retries rate limits and server errors with backoff. A bad key or unknown model stops the batch at once (`fatal`).
 - `src/providers/mock.js`: offline stand-in. Add another LLM by writing a module with the same `classify()` shape and adding it to `src/providers/index.js`.
 - `src/taxonomy.js`: categories, prompt and JSON schema. Bump `TAXONOMY_V` to re-classify everything.
+- `src/documents.js`: document kinds, prompt, JSON schema and the checks on what the phone sends.
 - `src/library.js`: the app screens' rules on the server: which kind a photo is, what is ready to clean, summary counts, settings and history checks. Keep it in step with `Rules.kt` / `Engine.kt` in the app.
 - `src/store/`: storage. `mongo.js` (MongoDB driver) when `MONGO_DB_URL` is set, else `sqlite.js` (Node's built-in `node:sqlite`). Both have the same methods. `mongo.js` retries the `mongodb+srv` DNS lookup on public DNS when Windows' Node resolver refuses it.
 

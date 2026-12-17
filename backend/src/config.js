@@ -45,6 +45,8 @@ export function loadConfig() {
       model: str('OPENAI_MODEL', 'gpt-6-luna'),
       reasoningEffort: str('OPENAI_REASONING_EFFORT', 'low'),
       imageDetail: str('OPENAI_IMAGE_DETAIL', 'low'),
+      // A page picture (scanned PDF with no text) must be sharp enough to read.
+      docImageDetail: str('OPENAI_DOC_IMAGE_DETAIL', 'high'),
       timeoutMs: num('OPENAI_TIMEOUT_MS', 60_000),
       maxRetries: num('OPENAI_MAX_RETRIES', 4),
       maxOutputTokens: num('OPENAI_MAX_OUTPUT_TOKENS', 2_000),

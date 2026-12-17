@@ -69,6 +69,9 @@ class MainActivity : Activity() {
     private lateinit var scanPhotosBtn: Button
     private val audioCounts = LinkedHashMap<String, TextView>()
     private lateinit var audioList: LinearLayout
+    private lateinit var docText: TextView
+    private lateinit var scanDocsBtn: Button
+    private lateinit var docList: LinearLayout
 
     // Trash
     private lateinit var trashGrid: LinearLayout
@@ -164,6 +167,15 @@ class MainActivity : Activity() {
         if (getSharedPreferences("clean", Context.MODE_PRIVATE).getString("audio_summary", null) != null &&
             (audioOk() || allFiles())
         ) scanAudio(open = false)
+        showSavedDocs()
+        docBusy(Docs.isRunning())
+        // Back from the document list: recount quietly.
+        if (getSharedPreferences("clean", Context.MODE_PRIVATE).getString("doc_summary", null) != null && allFiles() && !Docs.isRunning()) {
+            Thread {
+                val items = try { Docs.items(this, Docs.scan(this)) } catch (_: Exception) { null }
+                if (items != null) runOnUiThread { showDocs(items) }
+            }.start()
+        }
         if (tab == Tab.TRASH) loadTrash()
     }
 
@@ -289,14 +301,19 @@ class MainActivity : Activity() {
         val scan = card(body)
         scanText = text("", 13f, Ui.MUTED).apply { setPadding(0, 0, 0, dp(4)) }
         scan.addView(scanText)
-        audioText = text("", 13f, Ui.MUTED).apply { setPadding(0, 0, 0, dp(10)) }
+        audioText = text("", 13f, Ui.MUTED).apply { setPadding(0, 0, 0, dp(4)) }
         scan.addView(audioText)
+        docText = text("", 13f, Ui.MUTED).apply { setPadding(0, 0, 0, dp(10)) }
+        scan.addView(docText)
         val scans = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         scanPhotosBtn = button(if (Sync.isRunning()) "Stop scan" else "Scan photos", primary = true) { syncNow() }
         if (Sync.isRunning()) scanPhotosBtn.background = Ui.shape(this, Ui.BAD, 12)
         scans.addView(scanPhotosBtn, LinearLayout.LayoutParams(0, WRAP, 1f).apply { rightMargin = dp(4) })
         scans.addView(button("Scan audio", primary = true) { scanAudio(open = false) }, LinearLayout.LayoutParams(0, WRAP, 1f).apply { leftMargin = dp(4) })
         scan.addView(scans)
+        scanDocsBtn = button("Scan documents (AI)", primary = true) { scanDocs() }
+        scan.addView(scanDocsBtn, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(8) })
+        docBusy(Docs.isRunning())
         val two = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(8), 0, 0) }
         two.addView(button("All photos") { openPhotos() }, LinearLayout.LayoutParams(0, WRAP, 1f).apply { rightMargin = dp(4) })
         two.addView(button("Save as CSV") { runInBackground { Engine.exportCsv(this) } }, LinearLayout.LayoutParams(0, WRAP, 1f).apply { leftMargin = dp(4) })
@@ -306,6 +323,11 @@ class MainActivity : Activity() {
         body.addView(h2("Audio"))
         audioList = listCard(body)
         renderAudioRows(emptyMap())
+
+        // Documents: sorted by the AI from the words inside, one row per kind, most files on top
+        body.addView(h2("Documents"))
+        docList = listCard(body)
+        renderDocRows(emptyMap())
 
         showRules()
         return body.parent as View
@@ -606,6 +628,102 @@ class MainActivity : Activity() {
         startActivity(Intent(this, AudioActivity::class.java).putExtra(AudioActivity.EXTRA_KIND, kind))
     }
 
+    // --------------------------------------------------------------- documents
+
+    /** Finds documents, reads their words on the phone and has the AI sort them; tap again to stop. */
+    private fun scanDocs() {
+        if (Docs.isRunning()) {
+            Docs.cancel()
+            docText.text = "Stopping after the upload in progress…"
+            return
+        }
+        if (!allFiles()) {
+            toast("Allow 'All files access' in Settings first")
+            show(Tab.SETTINGS)
+            return
+        }
+        docText.text = "Starting document scan…"
+        Thread {
+            val r = try {
+                Docs.sortAll(this) { msg -> runOnUiThread { docText.text = msg } }
+            } catch (e: Exception) {
+                Docs.SortResult(0, 0, 0, 0, false, "${e.javaClass.simpleName}: ${e.message}")
+            }
+            val items = try { Docs.items(this, Docs.scan(this)) } catch (_: Exception) { null }
+            runOnUiThread {
+                docBusy(false)
+                if (items != null) showDocs(items)
+                toast(
+                    when {
+                        r.error != null -> "Documents: could not sort (${r.error})"
+                        r.stopped -> "Document scan stopped; ${r.sorted} sorted this time"
+                        else -> "Documents: ${r.sorted} sorted now, ${r.fromCache} already known" + if (r.failed > 0) ", ${r.failed} failed" else ""
+                    },
+                )
+            }
+        }.start()
+        docBusy(true)
+    }
+
+    private fun docBusy(on: Boolean) {
+        if (!::scanDocsBtn.isInitialized) return
+        scanDocsBtn.text = if (on) "Stop document scan" else "Scan documents (AI)"
+        scanDocsBtn.background = Ui.shape(this, if (on) Ui.BAD else Ui.ACCENT, 12)
+    }
+
+    private fun showDocs(items: List<Docs.Item>) {
+        val p = getSharedPreferences("clean", Context.MODE_PRIVATE).edit()
+        val sorted = items.count { it.label != null }
+        docText.text = "${Ui.count(items.size, "document")}, ${mb(items.sumOf { it.doc.size })}  •  AI sorted ${fmt(sorted)} of ${fmt(items.size)}"
+        p.putString("doc_summary", docText.text.toString())
+        val counts = HashMap<String, Int>()
+        for (kind in Docs.KINDS.keys + Docs.UNSORTED) {
+            val l = items.filter { it.kind == kind }
+            counts[kind] = l.size
+            p.putInt("doc_n_$kind", l.size)
+            p.putString("doc_$kind", "${Ui.count(l.size, "file")}  •  ${mb(l.sumOf { it.doc.size })}")
+        }
+        p.apply()
+        renderDocRows(counts)
+    }
+
+    /** Last document scan numbers, so the section is filled without scanning on every start. */
+    private fun showSavedDocs() {
+        val p = getSharedPreferences("clean", Context.MODE_PRIVATE)
+        if (Docs.isRunning()) return
+        p.getString("doc_summary", null)?.let { docText.text = it } ?: run { docText.text = "Documents not scanned yet" }
+        if (p.contains("doc_n_${Docs.UNSORTED}")) renderDocRows((Docs.KINDS.keys + Docs.UNSORTED).associateWith { p.getInt("doc_n_$it", 0) })
+    }
+
+    /** One row per document kind that has files, most files on top; "Not sorted yet" last. */
+    private fun renderDocRows(counts: Map<String, Int>) {
+        val p = getSharedPreferences("clean", Context.MODE_PRIVATE)
+        docList.removeAllViews()
+        val kinds = Docs.KINDS.keys.filter { (counts[it] ?: 0) > 0 }.sortedByDescending { counts[it] ?: 0 }
+        for (kind in kinds) {
+            val count = text(p.getString("doc_$kind", null) ?: "", 12f, Ui.MUTED)
+            val open = text("›", 22f, Ui.MUTED).apply { setPadding(dp(8), 0, dp(4), 0) }
+            listRow(docList, Docs.KINDS[kind] ?: kind, count, open) { openDocs(kind) }
+        }
+        val unsorted = counts[Docs.UNSORTED] ?: 0
+        if (unsorted > 0 || kinds.isEmpty()) {
+            val sub = text(if (counts.isEmpty()) "Tap Scan documents (AI)" else Ui.count(unsorted, "file") + " the AI has not read yet", 12f, Ui.MUTED)
+            val open = text("›", 22f, Ui.MUTED).apply { setPadding(dp(8), 0, dp(4), 0) }
+            listRow(docList, if (counts.isEmpty()) "All documents" else "Not sorted yet", sub, open) {
+                openDocs(if (counts.isEmpty()) null else Docs.UNSORTED)
+            }
+        }
+    }
+
+    private fun openDocs(kind: String?) {
+        if (!allFiles()) {
+            toast("Allow 'All files access' in Settings first")
+            show(Tab.SETTINGS)
+            return
+        }
+        startActivity(Intent(this, DocumentsActivity::class.java).putExtra(DocumentsActivity.EXTRA_KIND, kind))
+    }
+
     private fun audioOk() =
         granted(if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE)
 
@@ -681,6 +799,11 @@ class MainActivity : Activity() {
         sq.addView(img, FrameLayout.LayoutParams(MATCH, MATCH))
         if (Audio.isAudio(t.file)) {
             sq.addView(text("♪", 30f, Ui.MUTED).apply { gravity = Gravity.CENTER }, FrameLayout.LayoutParams(MATCH, MATCH))
+        } else if (Docs.isDoc(t.file)) {
+            sq.addView(
+                text(t.file.extension.uppercase(Locale.ROOT).take(4), 18f, Ui.MUTED, bold = true).apply { gravity = Gravity.CENTER },
+                FrameLayout.LayoutParams(MATCH, MATCH),
+            )
         }
         val label = text(shortKind(t.kind), 11f, Color.parseColor("#334155")).apply {
             background = Ui.shape(this@MainActivity, Color.parseColor("#E6FFFFFF"), 6)
@@ -712,7 +835,7 @@ class MainActivity : Activity() {
         "call_recording" -> "Call"
         "voice_recording" -> "Voice"
         "whatsapp_voice", "whatsapp_audio" -> "WhatsApp"
-        else -> Engine.kindName(kind)
+        else -> Docs.SHORT[kind] ?: Engine.kindName(kind)
     }
 
     private fun decodeThumb(f: java.io.File): Bitmap? = try {

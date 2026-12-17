@@ -9,6 +9,7 @@ import { checkConfig, loadConfig } from './config.js';
 import { openStore } from './store/index.js';
 import { createProvider } from './providers/index.js';
 import { CATEGORIES, TAXONOMY_V } from './taxonomy.js';
+import { DOC_KINDS, DOC_V, DocError, MAX_DOC_BATCH, docOut, validateDocs } from './documents.js';
 import {
   DEFAULT_SETTINGS, ValidationError, cleanKind, historyTotals, photoRow, rulesFor, summarize, toCsv,
   validateEvent, validateSettings,
@@ -163,7 +164,10 @@ export function createApp({ config, db, provider, log = console.log }) {
 
   const routes = {
     'GET /health': async (req, res) =>
-      send(res, 200, { ok: true, provider: provider.name, model: provider.model, store: db.kind, taxonomy_v: TAXONOMY_V, categories: CATEGORIES }),
+      send(res, 200, {
+        ok: true, provider: provider.name, model: provider.model, store: db.kind, taxonomy_v: TAXONOMY_V, categories: CATEGORIES,
+        doc_v: DOC_V, doc_kinds: DOC_KINDS,
+      }),
 
     'POST /v1/devices/register': async (req, res) => {
       // Open registration: any app that reaches the server gets its own device token.
@@ -326,6 +330,35 @@ export function createApp({ config, db, provider, log = console.log }) {
       const fresh = results.filter((r) => !r.cached).length;
       log(`classify device=${device.id.slice(0, 8)} items=${items.length} new=${fresh} cached=${results.length - fresh} errors=${errors.length + out.errors.length}`);
       send(res, 200, { results, errors: [...errors, ...out.errors] });
+    }),
+
+    // ---- Documents: the phone sends the words it read from each file; the AI sorts them
+    'POST /v1/documents/lookup': authed(async (req, res) => {
+      const body = await readJson(req);
+      const hashes = body?.hashes;
+      if (!Array.isArray(hashes) || hashes.length > 5000) throw new HttpError(400, '"hashes" must be an array of at most 5000');
+      if (!hashes.every((h) => HASH_RE.test(h))) throw new HttpError(400, 'every hash must be a lowercase sha256 hex string');
+      const unique = [...new Set(hashes)];
+      const known = {};
+      for (const l of await db.getDocLabels(unique)) known[l.hash] = docOut(l);
+      send(res, 200, { known, unknown: unique.filter((h) => !known[h]) });
+    }),
+
+    'POST /v1/documents/classify': authed(async (req, res, url, device) => {
+      // At most MAX_DOC_BATCH documents: text up to 8000 characters or one page picture each.
+      const body = await readJson(req, 6_000_000);
+      let docs;
+      try {
+        docs = validateDocs(body);
+      } catch (err) {
+        if (err instanceof DocError) throw new HttpError(400, err.message);
+        throw err;
+      }
+      const out = await classifier.classifyDocs(docs, device.id);
+      const results = out.results.map((l) => ({ ...docOut(l), cached: l.cached }));
+      const fresh = results.filter((r) => !r.cached).length;
+      log(`documents device=${device.id.slice(0, 8)} docs=${docs.length} new=${fresh} cached=${results.length - fresh} errors=${out.errors.length}`);
+      send(res, 200, { results, errors: out.errors, max_batch: MAX_DOC_BATCH });
     }),
 
     'GET /v1/rules': authed(async (req, res, url, device) => send(res, 200, await db.getRules(device.id))),

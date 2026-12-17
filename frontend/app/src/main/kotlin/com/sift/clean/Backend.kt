@@ -109,6 +109,21 @@ object Backend {
         return JSONObject(authed(ctx, "POST", "/v1/classify", body, readTimeoutMs = 5 * 60_000))
     }
 
+    /** Document labels the server already has. -> {known:{hash:{kind,title,summary,...}}, unknown:[hash]} */
+    fun docLookup(ctx: Context, hashes: List<String>): JSONObject {
+        val body = JSONObject().put("hashes", JSONArray(hashes))
+        return JSONObject(authed(ctx, "POST", "/v1/documents/lookup", json(body.toString())))
+    }
+
+    /**
+     * Sends the words read from up to 10 documents (or a first-page picture for scans) for the AI to sort.
+     * -> {results:[{hash,kind,confidence,title,summary,...}], errors:[{hash,error,pending,fatal}]}
+     */
+    fun docClassify(ctx: Context, docs: JSONArray): JSONObject {
+        val body = JSONObject().put("docs", docs)
+        return JSONObject(authed(ctx, "POST", "/v1/documents/classify", json(body.toString()), readTimeoutMs = 5 * 60_000))
+    }
+
     fun getRules(ctx: Context): JSONArray = JSONArray(authed(ctx, "GET", "/v1/rules", null))
 
     fun putRules(ctx: Context, rules: JSONArray) {

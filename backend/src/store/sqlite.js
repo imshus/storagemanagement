@@ -4,6 +4,7 @@
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { DOC_V } from '../documents.js';
 import { TAXONOMY_V } from '../taxonomy.js';
 
 const SCHEMA = `
@@ -77,6 +78,27 @@ CREATE TABLE IF NOT EXISTS events (
 );
 CREATE INDEX IF NOT EXISTS events_device_at ON events (device_id, at);
 
+-- Document labels (kind, title, summary). The document text itself is never stored.
+CREATE TABLE IF NOT EXISTS doc_labels (
+  hash        TEXT NOT NULL,
+  doc_v       INTEGER NOT NULL,
+  kind        TEXT NOT NULL,
+  confidence  REAL NOT NULL,
+  title       TEXT NOT NULL,
+  summary     TEXT NOT NULL,
+  language    TEXT NOT NULL,
+  important   INTEGER NOT NULL,
+  sensitive   INTEGER NOT NULL,
+  junk        REAL NOT NULL,
+  source      TEXT NOT NULL,
+  model       TEXT NOT NULL,
+  provider    TEXT NOT NULL,
+  device_id   TEXT,
+  first_seen  INTEGER NOT NULL,
+  updated_at  INTEGER NOT NULL,
+  PRIMARY KEY (hash, doc_v)
+);
+
 CREATE TABLE IF NOT EXISTS llm_calls (
   id               INTEGER PRIMARY KEY AUTOINCREMENT,
   ts               INTEGER NOT NULL,
@@ -105,6 +127,14 @@ function rowToLabel(r) {
     model: r.model,
     taxonomy_v: r.taxonomy_v,
     updated_at: r.updated_at,
+  };
+}
+
+function rowToDoc(r) {
+  return {
+    hash: r.hash, kind: r.kind, confidence: r.confidence, title: r.title, summary: r.summary,
+    language: r.language, important: r.important === 1, sensitive: r.sensitive === 1, junk: r.junk,
+    source: r.source, model: r.model, doc_v: r.doc_v, updated_at: r.updated_at,
   };
 }
 
@@ -166,6 +196,17 @@ export function openSqliteStore(file) {
              ROUND(SUM(cost_usd), 6) AS cost_usd
       FROM llm_calls GROUP BY provider, model ORDER BY calls DESC`),
     labelCount: db.prepare('SELECT COUNT(*) AS n FROM labels WHERE taxonomy_v = ?'),
+    docByHash: db.prepare('SELECT * FROM doc_labels WHERE hash = ? AND doc_v = ?'),
+    docsIn: db.prepare('SELECT * FROM doc_labels WHERE doc_v = ? AND hash IN (SELECT value FROM json_each(?))'),
+    upsertDoc: db.prepare(`
+      INSERT INTO doc_labels (hash, doc_v, kind, confidence, title, summary, language, important, sensitive, junk,
+        source, model, provider, device_id, first_seen, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (hash, doc_v) DO UPDATE SET
+        kind = excluded.kind, confidence = excluded.confidence, title = excluded.title, summary = excluded.summary,
+        language = excluded.language, important = excluded.important, sensitive = excluded.sensitive, junk = excluded.junk,
+        source = excluded.source, model = excluded.model, provider = excluded.provider, updated_at = excluded.updated_at`),
+    docCount: db.prepare('SELECT COUNT(*) AS n FROM doc_labels WHERE doc_v = ?'),
   };
 
   return {
@@ -247,6 +288,22 @@ export function openSqliteStore(file) {
       return this.getLabel(hash);
     },
 
+    getDocLabel(hash) {
+      const r = q.docByHash.get(hash, DOC_V);
+      return r ? rowToDoc(r) : null;
+    },
+    getDocLabels(hashes) {
+      return q.docsIn.all(DOC_V, JSON.stringify(hashes)).map(rowToDoc);
+    },
+    saveDocLabel(d) {
+      const now = Date.now();
+      q.upsertDoc.run(
+        d.hash, DOC_V, d.kind, d.confidence, d.title, d.summary, d.language, d.important ? 1 : 0, d.sensitive ? 1 : 0,
+        d.junk, d.source, d.model, d.provider, d.deviceId ?? null, now, now,
+      );
+      return this.getDocLabel(d.hash);
+    },
+
     getRules(deviceId) {
       const r = q.getRules.get(deviceId);
       return r ? JSON.parse(r.rules) : [];
@@ -267,6 +324,7 @@ export function openSqliteStore(file) {
       const total = byModel.reduce((s, r) => s + (r.cost_usd ?? 0), 0);
       return {
         labels_stored: q.labelCount.get(TAXONOMY_V).n,
+        documents_stored: q.docCount.get(DOC_V).n,
         total_cost_usd: Math.round(total * 1e6) / 1e6,
         by_model: byModel,
       };
