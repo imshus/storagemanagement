@@ -66,6 +66,7 @@ class MainActivity : Activity() {
     private val customAt: Calendar = Calendar.getInstance()
     private lateinit var scanText: TextView
     private lateinit var audioText: TextView
+    private lateinit var scanPhotosBtn: Button
     private val audioCounts = LinkedHashMap<String, TextView>()
     private lateinit var audioList: LinearLayout
 
@@ -291,7 +292,9 @@ class MainActivity : Activity() {
         audioText = text("", 13f, Ui.MUTED).apply { setPadding(0, 0, 0, dp(10)) }
         scan.addView(audioText)
         val scans = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        scans.addView(button("Scan photos", primary = true) { syncNow() }, LinearLayout.LayoutParams(0, WRAP, 1f).apply { rightMargin = dp(4) })
+        scanPhotosBtn = button(if (Sync.isRunning()) "Stop scan" else "Scan photos", primary = true) { syncNow() }
+        if (Sync.isRunning()) scanPhotosBtn.background = Ui.shape(this, Ui.BAD, 12)
+        scans.addView(scanPhotosBtn, LinearLayout.LayoutParams(0, WRAP, 1f).apply { rightMargin = dp(4) })
         scans.addView(button("Scan audio", primary = true) { scanAudio(open = false) }, LinearLayout.LayoutParams(0, WRAP, 1f).apply { leftMargin = dp(4) })
         scan.addView(scans)
         val two = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(8), 0, 0) }
@@ -333,7 +336,8 @@ class MainActivity : Activity() {
             tv.text = "${fmt(n)} photos"
         }
         val prog = scanProgress
-        scanText.text = "${fmt(LabelStore.get(this).labelCount())} of ${fmt(galleryTotal)} photos scanned by the AI" +
+        // Labeled photos that are still in the gallery (deleted photos keep their label on the phone).
+        scanText.text = "${fmt(catalog.size)} of ${fmt(galleryTotal)} photos scanned by the AI" +
             (if (prog != null) "\n$prog" else "")
     }
 
@@ -480,12 +484,21 @@ class MainActivity : Activity() {
     // -------------------------------------------------------------------- scan
 
     private fun syncNow() {
+        // While a scan runs, the same button stops it.
+        if (Sync.isRunning()) {
+            Sync.cancel()
+            scanProgress = "Stopping after the upload in progress…"
+            showCounts()
+            return
+        }
         if (!galleryOk()) {
-            toast("Allow 'Notifications and gallery' in Settings first")
+            toast("Allow 'Notifications, photos and audio' in Settings first")
             show(Tab.SETTINGS)
             return
         }
         scanProgress = "Scan started…"
+        scanPhotosBtn.text = "Stop scan"
+        scanPhotosBtn.background = Ui.shape(this, Ui.BAD, 12)
         showCounts()
         runInBackground {
             val result = Sync.run(this) { msg ->
@@ -493,10 +506,33 @@ class MainActivity : Activity() {
                 scanProgress = msg.removePrefix("sync: ")
                 runOnUiThread { showCounts() }
             }
-            scanProgress = result.lineSequence().first().take(160)
-            runOnUiThread { loadHome() }
+            scanProgress = result.lineSequence().last().take(160)
+            runOnUiThread {
+                scanPhotosBtn.text = "Scan photos"
+                scanPhotosBtn.background = Ui.shape(this, Ui.ACCENT, 12)
+                loadHome()
+            }
             result
         }
+    }
+
+    /** Stops scans, the background clean and playback, then closes the app process. */
+    private fun confirmForceStop() {
+        AlertDialog.Builder(this)
+            .setTitle("Force stop Sift?")
+            .setMessage(
+                "Stops a running scan or clean and closes the app now. Labels and settings already saved are kept. " +
+                    "A scheduled clean (How often) stays on; set it to Off on Home to stop that too.",
+            )
+            .setPositiveButton("Force stop") { _, _ ->
+                Sync.cancel()
+                CleanLog.add("FORCE STOP by the user")
+                try { stopService(Intent(this, CleanService::class.java)) } catch (_: Exception) {}
+                finishAffinity()
+                android.os.Process.killProcess(android.os.Process.myPid())
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     // ------------------------------------------------------------------- audio
@@ -776,6 +812,10 @@ class MainActivity : Activity() {
 
         body.addView(h2("Advanced"))
         body.addView(button("Developer tools") { show(Tab.DEV) })
+        body.addView(
+            button("Force stop app") { confirmForceStop() }.apply { setTextColor(Ui.BAD) },
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(8) },
+        )
         showRules()
         return body.parent as View
     }

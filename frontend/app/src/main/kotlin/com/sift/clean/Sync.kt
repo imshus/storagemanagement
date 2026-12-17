@@ -15,6 +15,16 @@ object Sync {
     private const val MAX_BYTES = 700_000
     private const val MAX_FAILS_IN_A_ROW = 3
     private val running = AtomicBoolean(false)
+    private val cancelled = AtomicBoolean(false)
+
+    fun isRunning() = running.get()
+
+    /** Asks a running scan to stop after the upload in progress. Labels saved so far are kept. */
+    fun cancel() {
+        if (running.get()) cancelled.set(true)
+    }
+
+    private fun stopAsked() = cancelled.get()
 
     private class Outcome {
         var classified = 0
@@ -32,6 +42,7 @@ object Sync {
         progress: (String) -> Unit = {},
     ): String {
         if (!running.compareAndSet(false, true)) return "SYNC: already running"
+        cancelled.set(false)
         try {
             return doRun(ctx, deadline, progress)
         } finally {
@@ -51,6 +62,7 @@ object Sync {
         var hashFailed = 0
         for (im in imgs) {
             if (System.currentTimeMillis() > deadline) break
+            if (stopAsked()) return "SYNC: stopped by you while reading photos ($hashed new read; nothing is lost, the next scan carries on)"
             val cached = store.cachedHash(im.id, im.size, im.modified)
             val h: String = if (cached != null) {
                 cached
@@ -136,6 +148,7 @@ object Sync {
 
         for (h in unknown) {
             if (System.currentTimeMillis() > deadline) { stop = "time limit"; break }
+            if (stopAsked()) { stop = "stopped by you"; break }
             val im = byHash[h] ?: continue
             val t = try {
                 Gallery.thumbJpeg(ctx, im)
@@ -160,8 +173,13 @@ object Sync {
             progress("sync: collecting ${retry.size} labels the server finished after replying")
             var recovered = 0
             for (round in 1..3) {
-                if (retry.isEmpty() || System.currentTimeMillis() > deadline) break
-                try { Thread.sleep(if (round == 1) 20_000L else 30_000L) } catch (_: InterruptedException) { break }
+                if (retry.isEmpty() || System.currentTimeMillis() > deadline || stopAsked()) break
+                // Wait in short steps so Stop scan answers quickly.
+                val until = System.currentTimeMillis() + (if (round == 1) 20_000L else 30_000L)
+                while (System.currentTimeMillis() < until && !stopAsked()) {
+                    try { Thread.sleep(500) } catch (_: InterruptedException) { break }
+                }
+                if (stopAsked()) break
                 try {
                     for (chunk in retry.toList().chunked(1000)) {
                         val known = Backend.lookup(ctx, chunk).getJSONObject("known")
@@ -177,7 +195,7 @@ object Sync {
             }
             classified += recovered
             failed = (failed - recovered).coerceAtLeast(0)
-            if (retry.isNotEmpty() && System.currentTimeMillis() <= deadline) {
+            if (retry.isNotEmpty() && System.currentTimeMillis() <= deadline && !stopAsked()) {
                 progress("sync: uploading ${retry.size} again")
                 val again = retry.toList()
                 retry.clear()
@@ -207,7 +225,8 @@ object Sync {
         return "SYNC: gallery=${imgs.size} unique=${byHash.size} newlyHashed=$hashed hashFailed=$hashFailed " +
             "fromServer=$fromServer classified=$classified failed=$failed left=$left" +
             (if (stop != null) " stopped=($stop)" else "") +
-            "\nScan done. See 'AI list' and 'Review & delete' to choose what to remove."
+            (if (stopAsked()) "\nScan stopped by you. Labels so far are saved; Scan photos carries on from here."
+            else "\nScan done. See Home and the photo list to choose what to remove.")
     }
 
     /**

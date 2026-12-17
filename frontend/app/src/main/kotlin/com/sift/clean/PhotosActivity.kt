@@ -170,12 +170,14 @@ class PhotosActivity : Activity() {
             runOnUiThread {
                 all = items
                 selected.retainAll(items.map { it.id }.toSet())
-                val counts = items.groupingBy { it.group }.eachCount()
-                val kinds = (Rules.TRASHABLE.keys + Rules.PROTECTED).filter { (counts[it] ?: 0) > 0 }
+                // Every kind stays listed (even with 0 photos) so the kind tapped on Home is the
+                // one selected; counts match what the list shows for that kind.
+                val kinds = (Rules.TRASHABLE.keys + Rules.PROTECTED).toList()
                 groups = listOf<String?>(null) + kinds
-                val names = listOf("All kinds (${items.size})") + kinds.map { "${Engine.kindName(it)} (${counts[it]})" }
+                val names = listOf("All kinds (${items.size})") + kinds.map { k -> "${Engine.kindName(k)} (${items.count { inKind(it, k) }})" }
+                kindSpinner.onItemSelectedListener = null
                 kindSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, names)
-                kindSpinner.setSelection(groups.indexOf(wantGroup).coerceAtLeast(0))
+                kindSpinner.setSelection(groups.indexOf(wantGroup).coerceAtLeast(0), false)
                 kindSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                     override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
                         wantGroup = groups[pos]
@@ -189,15 +191,23 @@ class PhotosActivity : Activity() {
         }.start()
     }
 
+    private fun floor() = (if (minPct > 0) minPct else 90) / 100.0
+
+    /**
+     * Is this photo in kind [k]? With "Only photos the AI is sure about" on, a cleanable kind
+     * means "this switch would clean it" (the count shown on Home); otherwise its main kind.
+     */
+    private fun inKind(p: Engine.Pick, k: String): Boolean =
+        if (sureOnly.isChecked && k in Rules.TRASHABLE) p.wouldClean(k, floor()) else p.group == k
+
     private fun applyFilter() {
         val q = search.text.toString().trim().lowercase(Locale.ROOT)
-        val floor = (if (minPct > 0) minPct else 90) / 100.0
+        val kind = wantGroup
         shown = all.filter { p ->
-            (wantGroup == null || p.group == wantGroup) &&
-                (!sureOnly.isChecked || p.conf >= floor) &&
+            (if (kind == null) (!sureOnly.isChecked || p.conf >= floor()) else inKind(p, kind)) &&
                 (q.isEmpty() || p.name.lowercase(Locale.ROOT).contains(q) ||
                     p.caption.lowercase(Locale.ROOT).contains(q) || p.ocr.lowercase(Locale.ROOT).contains(q))
-        }.let { l -> if (wantGroup != null) l.sortedByDescending { it.conf } else l }
+        }.let { l -> if (kind != null) l.sortedByDescending { it.scores[kind] ?: it.conf } else l }
         adapter.notifyDataSetChanged()
         selectionChanged()
     }

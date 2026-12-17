@@ -50,6 +50,7 @@ class AudioActivity : Activity() {
     private lateinit var search: EditText
     private lateinit var kindSpinner: Spinner
     private lateinit var list: ListView
+    private lateinit var emptyText: TextView
     private lateinit var trashBtn: Button
     private lateinit var foreverBtn: Button
     private lateinit var playerBar: LinearLayout
@@ -106,6 +107,12 @@ class AudioActivity : Activity() {
         head.addView(selBar)
         root.addView(head)
 
+        emptyText = text("", 14f, Ui.MUTED).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(24), dp(32), dp(24), dp(32))
+            visibility = View.GONE
+        }
+        root.addView(emptyText, LinearLayout.LayoutParams(MATCH, WRAP))
         list = ListView(this).apply {
             adapter = this@AudioActivity.adapter
             divider = null
@@ -159,13 +166,14 @@ class AudioActivity : Activity() {
             runOnUiThread {
                 all = r.clips
                 selected.retainAll(all.map { it.path }.toSet())
-                // Most files first, like the Audio section on Home.
-                val present = Audio.KINDS.keys.filter { r.byKind[it]?.isNotEmpty() == true }
-                    .sortedByDescending { r.byKind[it]?.size ?: 0 }
-                kinds = listOf<String?>(null) + present
-                val labels = listOf("All audio (${all.size})") + present.map { "${Audio.KINDS[it]} (${r.byKind[it]?.size})" }
+                // Every kind, most files first like the Audio section on Home; kinds with
+                // 0 files stay listed so the one tapped on Home is always the one selected.
+                val ordered = Audio.KINDS.keys.sortedByDescending { r.byKind[it]?.size ?: 0 }
+                kinds = listOf<String?>(null) + ordered
+                val labels = listOf("All audio (${all.size})") + ordered.map { "${Audio.KINDS[it]} (${r.byKind[it]?.size ?: 0})" }
+                kindSpinner.onItemSelectedListener = null
                 kindSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
-                kindSpinner.setSelection(kinds.indexOf(wantKind).coerceAtLeast(0))
+                kindSpinner.setSelection(kinds.indexOf(wantKind).coerceAtLeast(0), false)
                 kindSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                     override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
                         wantKind = kinds[pos]
@@ -184,6 +192,15 @@ class AudioActivity : Activity() {
             (wantKind == null || c.kind == wantKind) &&
                 (q.isEmpty() || c.name.lowercase(Locale.ROOT).contains(q) ||
                     (c.contact?.lowercase(Locale.ROOT)?.contains(q) ?: false) || (c.number?.contains(q) ?: false))
+        }
+        emptyText.visibility = if (shown.isEmpty()) View.VISIBLE else View.GONE
+        emptyText.text = when {
+            q.isNotEmpty() -> "Nothing matches \"$q\"."
+            wantKind == "call_recording" ->
+                "No call recordings on this phone.\n\nTurn on call recording in the Phone app; recordings saved in " +
+                    "Music/Recordings/Call Recordings (or the phone's own call recording folder) show up here after Scan audio."
+            wantKind != null -> "No ${Audio.KINDS[wantKind]?.lowercase(Locale.ROOT)} on this phone."
+            else -> "No audio found. Allow audio access in Settings, then Scan audio."
         }
         adapter.notifyDataSetChanged()
         selectionChanged()
