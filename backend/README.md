@@ -96,6 +96,8 @@ The phone reads the words in each document itself (PDF, Word, Excel, PowerPoint,
 
 Document kinds: `id_proof, bank_finance, bill_receipt, tax, insurance, medical, certificate, study, work, legal_property, travel, government, personal, book, forward_junk, other_doc`. `junk` (0 to 1) is how safe it is to delete; a document marked `important` never gets more than 0.2. Bump `DOC_V` in `src/documents.js` to re-sort every document.
 
+When the AI runs: only when the user taps Scan documents (AI) or Sort with AI, and only for documents whose hash is in neither the phone's cache nor `/v1/documents/lookup`. Each document goes to the AI once, whichever phone has it; an edited file has a new hash and is read again. The scheduled clean never sends documents. Step-by-step table: `../frontend/README.md`, "Documents: when the AI is used".
+
 Settings, the photo list and history are per device. Labels stay shared: a photo labeled once is never sent to the AI again, whichever phone has it.
 
 Labels are a confidence from 0 to 1 for every category, so a new rule never needs a re-run: `wishes_greeting, god_religious, festival, document, id_card, screenshot, person_photo, food, nature, meme_forward, other`.
@@ -113,4 +115,4 @@ Labels are a confidence from 0 to 1 for every category, so a new rule never need
 
 ## Cost
 
-`gpt-6-luna` lists at $0.10 per 1M input tokens and $0.50 per 1M output tokens. Check `/v1/stats` (or "AI spend so far" in the app) after the first few hundred images and multiply out before running the whole gallery. Prices for the cost log are in `.env`.
+`gpt-6-luna` lists at $0.10 per 1M input tokens and $0.50 per 1M output tokens. Check `/v1/stats` (or "AI spend so far" in the app) after the first few hundred images and multiply out before running the whole gallery. Real figure so far: 7,847 photos cost $1.76 (about $0.0002 each). A document sends more text (up to 6000 characters), so expect about $0.0004 per new document. Prices for the cost log are in `.env`.

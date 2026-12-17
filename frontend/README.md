@@ -31,6 +31,36 @@ This app asks for All files access, so Google Play Protect may block the install
 
 Safety rails on the phone: if the AI gives an image 50% or more for ID card, document or personal photo, it is never moved, whatever the rules say. Images with no AI label are never moved.
 
+## Documents: when the AI is used
+
+The AI is used only when you tap a button, and only for documents it has never read before.
+
+**1. When it starts.** Only on **Scan documents (AI)** (Home) or **Sort with AI** (Documents list). Nothing else starts it: the night-time scheduled clean does not touch documents, and opening the app does not either. **Stop** ends it at any time.
+
+**2. What happens to each document**
+
+| Step | Where | AI? |
+|---|---|---|
+| Find PDF, Word, Excel, PowerPoint and text files | Phone | No |
+| Make the file's fingerprint (hash: size plus first and last 64 KB) | Phone | No |
+| Already sorted before: label from the phone's cache | Phone | No |
+| Known to the server (before a reinstall, or from another phone): label from the server | Server | No |
+| Still new: the phone reads its words and masks long numbers | Phone | No |
+| The words go to the AI, which returns kind, title and summary | Server, AI | **Yes, only here** |
+| Scanned PDF with no words: a picture of page 1 goes instead | Server, AI | **Yes** |
+
+**3. Example**
+- First scan, 500 documents on the phone: all 500 are new, so all 500 go to the AI once.
+- A week later, 20 new PDFs from WhatsApp: only those 20 go to the AI; the other 500 come from the cache, with no AI and no cost.
+- App reinstalled: the phone's cache is gone, but the server still has the labels, so the AI is not called again.
+- A document is edited: it counts as a new file and is read again.
+
+**4. No AI at all** for opening the Documents list, search, the kind dropdown, details, Open, Trash or Delete forever.
+
+**5. What goes to the AI.** At most 6000 characters of the document's words. Aadhaar, account, card and phone numbers are masked first (only the last 4 digits are sent; PAN keeps only its pattern). The server keeps only the answer (kind, title, summary, important, private details, safe to delete), never the document text.
+
+**6. Cost.** About $0.0004 per new document (an estimate from the photo scan's real cost and the extra text a document sends), so roughly $0.40 for 1,000 documents, paid once. Check the real figure in `/v1/stats` after the first scan.
+
 ## Code map (`app/src/main/kotlin/com/sift/clean`)
 - `MainActivity.kt`: the whole UI.
 - `Scheduler.kt`, `AlarmReceiver.kt`, `BootReceiver.kt`: alarm scheduling.
