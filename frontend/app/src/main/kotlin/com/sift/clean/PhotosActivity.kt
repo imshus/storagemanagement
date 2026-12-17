@@ -62,7 +62,11 @@ class PhotosActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var search: EditText
     private lateinit var kindSpinner: Spinner
-    private lateinit var sureOnly: CheckBox
+    /**
+     * Opened from a What to clean row on Home: a kind then lists exactly the photos counted
+     * on that row (main kind, AI at least the set confidence). From All photos: every photo.
+     */
+    private val sureMode: Boolean get() = minPct > 0 && !rulesMode
     private lateinit var list: ListView
     private lateinit var trashBtn: Button
     private lateinit var foreverBtn: Button
@@ -111,15 +115,6 @@ class PhotosActivity : Activity() {
         kindSpinner = Spinner(this)
         head.addView(kindSpinner, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
 
-        sureOnly = CheckBox(this).apply {
-            text = "Only photos the AI is at least ${if (minPct > 0) minPct else 90}% sure about"
-            textSize = 13f
-            setTextColor(ink)
-            isChecked = minPct > 0 && !rulesMode
-            visibility = if (rulesMode) View.GONE else View.VISIBLE
-            setOnCheckedChangeListener { _, _ -> applyFilter() }
-        }
-        head.addView(sureOnly)
 
         val selBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         selBar.addView(button("Select all shown", false) { shown.forEach { selected.add(it.id) }; selectionChanged() }, weight())
@@ -194,17 +189,17 @@ class PhotosActivity : Activity() {
     private fun floor() = (if (minPct > 0) minPct else 90) / 100.0
 
     /**
-     * Is this photo in kind [k]? With "Only photos the AI is sure about" on, a cleanable kind
+     * Is this photo in kind [k]? Opened from a What to clean row, a cleanable kind
      * means "this switch would clean it" (the count shown on Home); otherwise its main kind.
      */
     private fun inKind(p: Engine.Pick, k: String): Boolean =
-        if (sureOnly.isChecked && k in Rules.TRASHABLE) p.wouldClean(k, floor()) else p.group == k
+        if (sureMode && k in Rules.TRASHABLE) p.wouldClean(k, floor()) else p.group == k
 
     private fun applyFilter() {
         val q = search.text.toString().trim().lowercase(Locale.ROOT)
         val kind = wantGroup
         shown = all.filter { p ->
-            (if (kind == null) (!sureOnly.isChecked || p.conf >= floor()) else inKind(p, kind)) &&
+            (kind == null || inKind(p, kind)) &&
                 (q.isEmpty() || p.name.lowercase(Locale.ROOT).contains(q) ||
                     p.caption.lowercase(Locale.ROOT).contains(q) || p.ocr.lowercase(Locale.ROOT).contains(q))
         }.let { l -> if (kind != null) l.sortedByDescending { it.scores[kind] ?: it.conf } else l }
