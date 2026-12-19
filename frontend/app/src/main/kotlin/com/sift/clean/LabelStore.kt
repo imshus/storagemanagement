@@ -10,8 +10,9 @@ import org.json.JSONObject
  * On-phone cache: MediaStore id -> content hash, hash -> AI label (with the text the AI
  * read in the image), and hashes the user restored from trash (never moved again).
  * Documents: file path -> quick hash, and hash -> the AI's document label (kind, title, summary).
+ * WhatsApp: media notifications (chat, sender, kind; never message text) and the file each was linked to.
  */
-class LabelStore private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "sift.db", null, 3) {
+class LabelStore private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "sift.db", null, 4) {
 
     class Label(val top: String, val caption: String, val scores: Map<String, Double>, val ocr: String = "")
 
@@ -20,6 +21,18 @@ class LabelStore private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "sift
         db.execSQL("CREATE TABLE labels (hash TEXT PRIMARY KEY, top TEXT NOT NULL, caption TEXT NOT NULL, scores TEXT NOT NULL, model TEXT NOT NULL, updated INTEGER NOT NULL, ocr TEXT NOT NULL DEFAULT '')")
         db.execSQL("CREATE TABLE kept (hash TEXT PRIMARY KEY, at INTEGER NOT NULL)")
         createDocTables(db)
+        createWaTables(db)
+    }
+
+    private fun createWaTables(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS wa_events (at INTEGER NOT NULL, chat TEXT NOT NULL, is_group INTEGER NOT NULL, " +
+                "sender TEXT NOT NULL, kind TEXT NOT NULL, doc TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY (at, chat, sender, kind, doc))",
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS wa_files (path TEXT PRIMARY KEY, kind TEXT NOT NULL, modified INTEGER NOT NULL, " +
+                "chat TEXT NOT NULL, is_group INTEGER NOT NULL, sender TEXT NOT NULL)",
+        )
     }
 
     private fun createDocTables(db: SQLiteDatabase) {
@@ -30,6 +43,7 @@ class LabelStore private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "sift
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) db.execSQL("ALTER TABLE labels ADD COLUMN ocr TEXT NOT NULL DEFAULT ''")
         if (oldVersion < 3) createDocTables(db)
+        if (oldVersion < 4) createWaTables(db)
     }
 
     fun cachedHash(id: Long, size: Long, modified: Long): String? =
@@ -163,6 +177,51 @@ class LabelStore private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "sift
         val out = HashMap<String, JSONObject>()
         readableDatabase.rawQuery("SELECT hash, label FROM doc_labels", null).use { c ->
             while (c.moveToNext()) out[c.getString(0)] = JSONObject(c.getString(1))
+        }
+        return out
+    }
+
+    // ------------------------------------------------------------- WhatsApp
+
+    fun addWaEvent(e: WhatsApp.Event) {
+        val v = ContentValues().apply {
+            put("at", e.at); put("chat", e.chat); put("is_group", if (e.isGroup) 1 else 0); put("sender", e.sender)
+            put("kind", e.kind); put("doc", e.doc); put("count", e.count)
+        }
+        // WhatsApp re-posts a chat's notification with every new message: keep each message once.
+        writableDatabase.insertWithOnConflict("wa_events", null, v, SQLiteDatabase.CONFLICT_IGNORE)
+    }
+
+    fun waEvents(since: Long): List<WhatsApp.Event> {
+        val out = ArrayList<WhatsApp.Event>()
+        readableDatabase.rawQuery("SELECT at, chat, is_group, sender, kind, doc, count FROM wa_events WHERE at >= ? ORDER BY at", arrayOf(since.toString())).use { c ->
+            while (c.moveToNext()) out.add(WhatsApp.Event(c.getLong(0), c.getString(1), c.getInt(2) == 1, c.getString(3), c.getString(4), c.getString(5), c.getInt(6)))
+        }
+        return out
+    }
+
+    fun waEventCount(): Int =
+        readableDatabase.rawQuery("SELECT COUNT(*) FROM wa_events", null).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+
+    fun pruneWaEvents(before: Long) {
+        writableDatabase.delete("wa_events", "at < ?", arrayOf(before.toString()))
+    }
+
+    fun putWaFile(path: String, kind: String, modified: Long, chat: String, isGroup: Boolean, sender: String) {
+        val v = ContentValues().apply {
+            put("path", path); put("kind", kind); put("modified", modified); put("chat", chat)
+            put("is_group", if (isGroup) 1 else 0); put("sender", sender)
+        }
+        writableDatabase.insertWithOnConflict("wa_files", null, v, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    /** path -> linked file (chat, group or not, sender). */
+    fun waFiles(): Map<String, WhatsApp.WaFile> {
+        val out = HashMap<String, WhatsApp.WaFile>()
+        readableDatabase.rawQuery("SELECT path, kind, modified, chat, is_group, sender FROM wa_files", null).use { c ->
+            while (c.moveToNext()) {
+                out[c.getString(0)] = WhatsApp.WaFile(c.getString(0), 0, c.getLong(2), c.getString(1), false, c.getString(3), c.getInt(4) == 1, c.getString(5))
+            }
         }
         return out
     }

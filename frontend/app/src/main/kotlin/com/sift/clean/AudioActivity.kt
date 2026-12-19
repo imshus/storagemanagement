@@ -5,8 +5,10 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
+import android.content.Context
 import android.media.MediaPlayer
 import android.os.Bundle
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
@@ -33,6 +35,8 @@ import java.util.Locale
 /**
  * Audio files found by the audio scan (no AI): call recordings with number, name, call time
  * and length, voice notes, music and the rest. Play them here, see details, tick and remove.
+ * Call recordings open as one folder per contact (most recordings on top); a folder shows that
+ * person's recordings with their details, and can be saved as a CSV file.
  */
 class AudioActivity : Activity() {
 
@@ -45,10 +49,19 @@ class AudioActivity : Activity() {
     private val selected = HashSet<String>()
     private var kinds: List<String?> = listOf(null)
     private var wantKind: String? = null
+    /** The call-recording folder open now (contact name or number), or null for the folder list. */
+    private var folder: String? = null
+    private var folders: List<Folder> = emptyList()
+    private var shownFolders: List<Folder> = emptyList()
+    private var sortMode = 0
+    private var folderSort = 0
 
     private lateinit var status: TextView
     private lateinit var search: EditText
     private lateinit var kindSpinner: Spinner
+    private lateinit var sortSpinner: Spinner
+    private lateinit var folderBar: LinearLayout
+    private lateinit var folderInfo: TextView
     private lateinit var list: ListView
     private lateinit var emptyText: TextView
     private lateinit var trashBtn: Button
@@ -57,6 +70,25 @@ class AudioActivity : Activity() {
     private lateinit var playerTitle: TextView
     private lateinit var playerTime: TextView
     private val adapter = ClipAdapter()
+    private val folderAdapter = FolderAdapter()
+
+    /** All call recordings of one contact (or one number when the name is not known). */
+    class Folder(val key: String, val clips: List<Audio.Clip>) {
+        val name: String = clips.firstNotNullOfOrNull { it.contact } ?: clips.firstNotNullOfOrNull { it.number } ?: key
+        val numbers: List<String> = clips.mapNotNull { it.number }.distinct()
+        val totalMs: Long = clips.sumOf { it.durationMs }
+        val bytes: Long = clips.sumOf { it.size }
+        val last: Long = clips.maxOf { it.at }
+        val first: Long = clips.minOf { it.at }
+        val incoming: Int = clips.count { it.direction == "Incoming" }
+        val outgoing: Int = clips.count { it.direction == "Outgoing" }
+    }
+
+    private val clipSorts = listOf(
+        "Newest first", "Oldest first", "Biggest first", "Smallest first", "Longest first", "Shortest first", "Name A to Z", "Name Z to A",
+    )
+    private val folderSorts = listOf("Most recordings first", "Fewest recordings first", "Longest total first", "Latest call first", "Name A to Z")
+    private val inFolderList: Boolean get() = wantKind == "call_recording" && folder == null
 
     private var player: MediaPlayer? = null
     private var playing: String? = null
@@ -101,8 +133,28 @@ class AudioActivity : Activity() {
         head.addView(search, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(8) })
         kindSpinner = Spinner(this)
         head.addView(kindSpinner, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(4) })
+        val prefs = getSharedPreferences("clean", Context.MODE_PRIVATE)
+        sortMode = prefs.getInt("audio_sort", 0).coerceIn(0, clipSorts.size - 1)
+        folderSort = prefs.getInt("call_folder_sort", 0).coerceIn(0, folderSorts.size - 1)
+        sortSpinner = Spinner(this)
+        head.addView(sortSpinner, LinearLayout.LayoutParams(MATCH, WRAP))
+        folderBar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Ui.shape(this@AudioActivity, Ui.SOFT, 12)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            visibility = View.GONE
+        }
+        folderInfo = text("", 13f, Ui.INK).also { folderBar.addView(it) }
+        val folderBtns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        folderBtns.addView(button("‹ All contacts", false) { closeFolder() }, weight())
+        folderBtns.addView(button("Save details (CSV)", false) { saveCsv() }, weight())
+        folderBar.addView(folderBtns)
+        head.addView(folderBar, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(6) })
         val selBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        selBar.addView(button("Select all shown", false) { shown.forEach { selected.add(it.path) }; selectionChanged() }, weight())
+        selBar.addView(button("Select all shown", false) {
+            if (inFolderList) shownFolders.forEach { f -> f.clips.forEach { selected.add(it.path) } } else shown.forEach { selected.add(it.path) }
+            selectionChanged()
+        }, weight())
         selBar.addView(button("Clear selection", false) { selected.clear(); selectionChanged() }, weight())
         head.addView(selBar)
         root.addView(head)
@@ -116,8 +168,8 @@ class AudioActivity : Activity() {
         list = ListView(this).apply {
             adapter = this@AudioActivity.adapter
             divider = null
-            setOnItemClickListener { _, _, pos, _ -> toggle(shown[pos]) }
-            setOnItemLongClickListener { _, _, pos, _ -> details(shown[pos]); true }
+            setOnItemClickListener { _, _, pos, _ -> if (inFolderList) openFolder(shownFolders[pos]) else toggle(shown[pos]) }
+            setOnItemLongClickListener { _, _, pos, _ -> if (inFolderList) openFolder(shownFolders[pos]) else details(shown[pos]); true }
         }
         root.addView(list, LinearLayout.LayoutParams(MATCH, 0, 1f))
 
@@ -157,6 +209,111 @@ class AudioActivity : Activity() {
         stop()
     }
 
+    @Deprecated("Back closes an open call-recording folder first")
+    override fun onBackPressed() {
+        if (folder != null) closeFolder() else super.onBackPressed()
+    }
+
+    private fun openFolder(f: Folder) {
+        folder = f.key
+        search.setText("")
+        applyFilter()
+    }
+
+    private fun closeFolder() {
+        folder = null
+        applyFilter()
+    }
+
+    /** One folder per contact; a number seen with a name anywhere goes into that name's folder. */
+    private fun buildFolders() {
+        val calls = all.filter { it.kind == "call_recording" }
+        val nameOf = HashMap<String, String>()
+        for (c in calls) if (c.number != null && c.contact != null) nameOf.putIfAbsent(c.number, c.contact)
+        folders = calls.groupBy { c -> c.contact ?: c.number?.let { nameOf[it] ?: it } ?: "Unknown caller" }
+            .map { (k, v) -> Folder(k, v.sortedByDescending { it.at }) }
+    }
+
+    private fun setupSortSpinner() {
+        val folderMode = inFolderList
+        val opts = if (folderMode) folderSorts else clipSorts
+        sortSpinner.onItemSelectedListener = null
+        sortSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, opts.map { "Sort: $it" })
+        sortSpinner.setSelection(if (folderMode) folderSort else sortMode, false)
+        sortSpinner.tag = folderMode
+        sortSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                val e = getSharedPreferences("clean", Context.MODE_PRIVATE).edit()
+                if (inFolderList) { folderSort = pos; e.putInt("call_folder_sort", pos) } else { sortMode = pos; e.putInt("audio_sort", pos) }
+                e.apply()
+                applyFilter()
+            }
+            override fun onNothingSelected(p: AdapterView<*>?) {}
+        }
+    }
+
+    private fun sortClips(l: List<Audio.Clip>): List<Audio.Clip> = when (sortMode) {
+        1 -> l.sortedBy { it.at }
+        2 -> l.sortedByDescending { it.size }
+        3 -> l.sortedBy { it.size }
+        4 -> l.sortedByDescending { it.durationMs }
+        5 -> l.sortedBy { it.durationMs }
+        6 -> l.sortedBy { it.title.lowercase(Locale.ROOT) }
+        7 -> l.sortedByDescending { it.title.lowercase(Locale.ROOT) }
+        else -> l.sortedByDescending { it.at }
+    }
+
+    /** Big to small by default: the contact with the most recordings on top. */
+    private fun sortFolders(l: List<Folder>): List<Folder> = when (folderSort) {
+        1 -> l.sortedWith(compareBy<Folder> { it.clips.size }.thenBy { it.name.lowercase(Locale.ROOT) })
+        2 -> l.sortedByDescending { it.totalMs }
+        3 -> l.sortedByDescending { it.last }
+        4 -> l.sortedBy { it.name.lowercase(Locale.ROOT) }
+        else -> l.sortedWith(compareByDescending<Folder> { it.clips.size }.thenBy { it.name.lowercase(Locale.ROOT) })
+    }
+
+    private fun folderText(f: Folder): String {
+        val sb = StringBuilder()
+        sb.append(f.name).append('\n')
+        if (f.numbers.isNotEmpty() && f.numbers != listOf(f.name)) sb.append("Number: ").append(f.numbers.joinToString(", ")).append('\n')
+        sb.append(Ui.count(f.clips.size, "recording")).append("  •  ").append(Audio.duration(f.totalMs)).append(" total  •  ").append(mb(f.bytes)).append('\n')
+        if (f.incoming + f.outgoing > 0) sb.append("${f.incoming} incoming, ${f.outgoing} outgoing\n")
+        sb.append("First call: ").append(whenText(f.first)).append('\n')
+        sb.append("Last call: ").append(whenText(f.last))
+        return sb.toString()
+    }
+
+    /** Writes the shown call recordings (one folder, or all folders) to Download/SiftClean as CSV. */
+    private fun saveCsv() {
+        val clips = folders.firstOrNull { it.key == folder }?.clips ?: folders.flatMap { it.clips }
+        if (clips.isEmpty()) { toast("No call recordings to save"); return }
+        val name = folders.firstOrNull { it.key == folder }?.name ?: "all"
+        Thread {
+            val msg = try {
+                val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "SiftClean")
+                val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+                val safe = name.replace(Regex("[^A-Za-z0-9\\p{L}_ -]"), "").trim().ifEmpty { "contact" }.take(40)
+                val f = if (dir.isDirectory || dir.mkdirs()) File(dir, "call-recordings-$safe-$stamp.csv")
+                else File(getExternalFilesDir(null), "call-recordings-$safe-$stamp.csv")
+                fun q(v: String) = "\"" + v.replace("\"", "\"\"") + "\""
+                f.bufferedWriter(Charsets.UTF_8).use { w ->
+                    w.write("\uFEFFcontact,number,call,call_time,length,size_kb,file,folder\n")
+                    for (c in clips) {
+                        w.write(listOf(
+                            q(c.contact ?: ""), q(c.number ?: ""), q(c.direction ?: ""), q(if (c.callAt > 0) whenText(c.callAt) else whenText(c.modified)),
+                            q(Audio.duration(c.durationMs)), (c.size / 1024).toString(), q(c.name), q(File(c.path).parent ?: ""),
+                        ).joinToString(",") + "\n")
+                    }
+                }
+                "Saved ${Ui.count(clips.size, "recording")} to ${f.absolutePath}"
+            } catch (e: Exception) {
+                "Could not save: ${e.message}"
+            }
+            CleanLog.add("AUDIO: $msg")
+            runOnUiThread { toast(msg) }
+        }.start()
+    }
+
     // ------------------------------------------------------------- data
 
     private fun load() {
@@ -166,6 +323,8 @@ class AudioActivity : Activity() {
             runOnUiThread {
                 all = r.clips
                 selected.retainAll(all.map { it.path }.toSet())
+                buildFolders()
+                if (folders.none { it.key == folder }) folder = null
                 // Every kind, most files first like the Audio section on Home; kinds with
                 // 0 files stay listed so the one tapped on Home is always the one selected.
                 val ordered = Audio.KINDS.keys.sortedByDescending { r.byKind[it]?.size ?: 0 }
@@ -177,6 +336,7 @@ class AudioActivity : Activity() {
                 kindSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                     override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
                         wantKind = kinds[pos]
+                        folder = null
                         applyFilter()
                     }
                     override fun onNothingSelected(p: AdapterView<*>?) {}
@@ -188,12 +348,22 @@ class AudioActivity : Activity() {
 
     private fun applyFilter() {
         val q = search.text.toString().trim().lowercase(Locale.ROOT)
-        shown = all.filter { c ->
+        if (sortSpinner.tag != inFolderList) setupSortSpinner()
+        val open = folders.firstOrNull { it.key == folder }
+        shownFolders = if (inFolderList) sortFolders(folders.filter { f ->
+            q.isEmpty() || f.name.lowercase(Locale.ROOT).contains(q) || f.numbers.any { it.contains(q) }
+        }) else emptyList()
+        shown = sortClips(all.filter { c ->
             (wantKind == null || c.kind == wantKind) &&
+                (open == null || c in open.clips) &&
                 (q.isEmpty() || c.name.lowercase(Locale.ROOT).contains(q) ||
                     (c.contact?.lowercase(Locale.ROOT)?.contains(q) ?: false) || (c.number?.contains(q) ?: false))
-        }
-        emptyText.visibility = if (shown.isEmpty()) View.VISIBLE else View.GONE
+        })
+        folderBar.visibility = if (open != null) View.VISIBLE else View.GONE
+        if (open != null) folderInfo.text = folderText(open)
+        val want = if (inFolderList) folderAdapter else adapter
+        if (list.adapter !== want) list.adapter = want
+        emptyText.visibility = if ((if (inFolderList) shownFolders.isEmpty() else shown.isEmpty())) View.VISIBLE else View.GONE
         emptyText.text = when {
             q.isNotEmpty() -> "Nothing matches \"$q\"."
             wantKind == "call_recording" ->
@@ -216,7 +386,8 @@ class AudioActivity : Activity() {
     private fun selectionChanged() {
         val sel = selectedClips()
         val dur = shown.sumOf { it.durationMs }
-        status.text = "${Ui.count(shown.size, "file")}  •  ${mb(shown.sumOf { it.size })}  •  ${Audio.duration(dur)} total" +
+        status.text = (if (inFolderList) "${Ui.count(shownFolders.size, "contact")}  •  " else "") +
+            "${Ui.count(shown.size, "file")}  •  ${mb(shown.sumOf { it.size })}  •  ${Audio.duration(dur)} total" +
             "  •  selected ${sel.size} (${mb(sel.sumOf { it.size })})"
         trashBtn.text = "Move to trash (${sel.size})"
         foreverBtn.text = "Delete forever (${sel.size})"
@@ -226,6 +397,7 @@ class AudioActivity : Activity() {
         trashBtn.alpha = if (on) 1f else 0.5f
         foreverBtn.alpha = if (on) 1f else 0.5f
         adapter.notifyDataSetChanged()
+        folderAdapter.notifyDataSetChanged()
     }
 
     // ------------------------------------------------------------ playback
@@ -405,6 +577,54 @@ class AudioActivity : Activity() {
             texts.addView(third)
             r.addView(texts, LinearLayout.LayoutParams(0, WRAP, 1f))
             r.tag = Holder(check, play, title, sub, third)
+            return r
+        }
+    }
+
+    /** Folder rows: contact, how many recordings, total length, last call. */
+    private inner class FolderAdapter : BaseAdapter() {
+        override fun getCount() = shownFolders.size
+        override fun getItem(position: Int) = shownFolders[position]
+        override fun getItemId(position: Int) = position.toLong()
+
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+            val row = convertView ?: makeFolderRow()
+            val h = row.tag as Holder
+            val f = shownFolders[position]
+            val picked = f.clips.count { it.path in selected }
+            h.check.isChecked = picked == f.clips.size
+            h.play.text = f.clips.size.toString()
+            h.title.text = f.name
+            h.sub.text = "${Ui.count(f.clips.size, "recording")}  •  ${Audio.duration(f.totalMs)}  •  ${mb(f.bytes)}"
+            h.third.text = "Last call ${whenText(f.last)}" + (f.numbers.firstOrNull()?.takeIf { it != f.name }?.let { "  •  $it" } ?: "") +
+                (if (picked in 1 until f.clips.size) "  •  $picked selected" else "")
+            return row
+        }
+
+        private fun makeFolderRow(): View {
+            val r = LinearLayout(this@AudioActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(8), dp(8), dp(12), dp(8))
+                setBackgroundColor(Color.WHITE)
+            }
+            val check = CheckBox(this@AudioActivity).apply { isClickable = false; isFocusable = false; visibility = View.GONE }
+            r.addView(check)
+            val count = text("", 15f, Color.WHITE, bold = true).apply {
+                gravity = Gravity.CENTER
+                background = Ui.shape(this@AudioActivity, Ui.ACCENT, 12)
+            }
+            r.addView(count, LinearLayout.LayoutParams(dp(44), dp(44)).apply { leftMargin = dp(4); rightMargin = dp(12) })
+            val texts = LinearLayout(this@AudioActivity).apply { orientation = LinearLayout.VERTICAL }
+            val title = text("", 15f, Ui.INK).apply { typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); setSingleLine(true) }
+            val sub = text("", 12f, Ui.MUTED).apply { setSingleLine(true) }
+            val third = text("", 12f, Ui.ACCENT).apply { setSingleLine(true) }
+            texts.addView(title)
+            texts.addView(sub)
+            texts.addView(third)
+            r.addView(texts, LinearLayout.LayoutParams(0, WRAP, 1f))
+            r.addView(text("›", 22f, Ui.MUTED).apply { setPadding(dp(8), 0, dp(4), 0) })
+            r.tag = Holder(check, count, title, sub, third)
             return r
         }
     }

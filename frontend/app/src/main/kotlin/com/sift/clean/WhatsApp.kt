@@ -1,0 +1,237 @@
+package com.sift.clean
+
+import android.app.Notification
+import android.app.Person
+import android.content.Context
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.provider.Settings
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+import java.io.File
+import java.util.Locale
+
+/**
+ * Who sent each WhatsApp file. WhatsApp keeps no sender inside its media files and its chat
+ * database is encrypted (readable only with root), so Sift reads WhatsApp's notifications
+ * instead ("Rahul: 📷 Photo", "Family: Mom: 📄 bill.pdf") and links each new file in the
+ * WhatsApp folders to the chat (person or group) and sender whose notification came at the
+ * same time for the same kind of file (documents also by file name).
+ *
+ * Only the chat name, sender, kind of media and document name are kept, on the phone; message
+ * text is never stored and nothing here goes to the server. Works for files received after
+ * Notification access is turned on; chats you have open, or have muted without notifications,
+ * post no notification and stay "not known".
+ */
+object WhatsApp {
+
+    val PACKAGES = setOf("com.whatsapp", "com.whatsapp.w4b")
+
+    /** Media kinds, with names. */
+    val KINDS: Map<String, String> = linkedMapOf(
+        "image" to "Photo", "video" to "Video", "voice" to "Voice note", "audio" to "Audio",
+        "document" to "Document", "sticker" to "Sticker",
+    )
+
+    /** How far apart a notification and its file may be. */
+    private const val WINDOW_MS = 5 * 60_000L
+
+    class Event(val at: Long, val chat: String, val isGroup: Boolean, val sender: String, val kind: String, val doc: String, val count: Int)
+
+    class WaFile(val path: String, val size: Long, val modified: Long, val kind: String, val sent: Boolean,
+                 val chat: String?, val isGroup: Boolean, val sender: String?) {
+        val file: File get() = File(path)
+        val name: String get() = file.name
+        val known: Boolean get() = chat != null
+    }
+
+    fun accessOn(ctx: Context): Boolean {
+        val list = Settings.Secure.getString(ctx.contentResolver, "enabled_notification_listeners") ?: return false
+        return list.split(':').any { it.startsWith(ctx.packageName + "/") }
+    }
+
+    // ------------------------------------------------------- notifications
+
+    /** Reads one WhatsApp notification and keeps its media messages. */
+    fun record(ctx: Context, sbn: StatusBarNotification) {
+        val n = sbn.notification ?: return
+        if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
+        val x = n.extras ?: return
+        val title = cleanTitle(x.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: return)
+        val conv = x.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.let { cleanTitle(it) }
+        val isGroupFlag = Build.VERSION.SDK_INT >= 28 && x.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false)
+        val store = LabelStore.get(ctx)
+        @Suppress("DEPRECATION")
+        val messages = x.getParcelableArray(Notification.EXTRA_MESSAGES)
+        if (!messages.isNullOrEmpty()) {
+            val group = isGroupFlag || conv != null
+            val chat = conv ?: title
+            for (m in messages) {
+                val b = m as? Bundle ?: continue
+                val text = b.getCharSequence("text")?.toString() ?: continue
+                val at = b.getLong("time", sbn.postTime)
+                val sender = senderOf(b) ?: if (group) "" else chat
+                save(store, at, chat, group, sender, text)
+            }
+            return
+        }
+        // Older layout: "Group: Sender" in the title, or "Sender: 📷 Photo" in the text.
+        val text = x.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: return
+        var chat = title
+        var sender = title
+        var body = text
+        var group = isGroupFlag
+        if (title.contains(": ")) {
+            chat = title.substringBefore(": ")
+            sender = title.substringAfter(": ")
+            group = true
+        } else if (Regex("^[^:📷🎥🎤🎵📄]{1,40}: ").containsMatchIn(text) && kindOf(text.substringAfter(": ")) != null) {
+            sender = text.substringBefore(": ")
+            body = text.substringAfter(": ")
+            group = true
+        }
+        save(store, sbn.postTime, chat, group, sender, body)
+    }
+
+    private fun senderOf(b: Bundle): String? {
+        if (Build.VERSION.SDK_INT >= 28) {
+            @Suppress("DEPRECATION")
+            (b.getParcelable<Person>("sender_person"))?.name?.toString()?.let { return it }
+        }
+        return b.getCharSequence("sender")?.toString()
+    }
+
+    /** "Family (5 messages)" -> "Family". */
+    private fun cleanTitle(t: String) = t.replace(Regex("""\s*\(\d+ (messages|new messages)\)\s*$"""), "").trim()
+
+    private fun save(store: LabelStore, at: Long, chat: String, group: Boolean, sender: String, text: String) {
+        val kind = kindOf(text) ?: return // not a file: nothing is kept
+        val doc = if (kind == "document") text.removePrefix("📄").trim().substringBefore(" • ").substringBefore(" (").trim() else ""
+        val count = Regex("""(\d+) (photos|videos|files|documents|voice messages)""").find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 1
+        store.addWaEvent(Event(at, chat.take(100), group, sender.take(100), kind, doc.take(200), count.coerceIn(1, 100)))
+    }
+
+    /** The kind of file a message is about, from WhatsApp's emoji (same in every language), else null. */
+    fun kindOf(text: String): String? {
+        val t = text.trimStart()
+        return when {
+            t.startsWith("📷") -> "image"
+            t.startsWith("🎥") || t.startsWith("👾") -> "video"
+            t.startsWith("🎤") -> "voice"
+            t.startsWith("🎵") -> "audio"
+            t.startsWith("📄") -> "document"
+            t.startsWith("Sticker") || t.startsWith("💟") -> "sticker"
+            t.startsWith("GIF") -> "video"
+            else -> null
+        }
+    }
+
+    // ------------------------------------------------------------- files
+
+    private fun mediaRoots(): List<File> {
+        val s = Environment.getExternalStorageDirectory()
+        return listOf(
+            "Android/media/com.whatsapp/WhatsApp/Media", "WhatsApp/Media",
+            "Android/media/com.whatsapp.w4b/WhatsApp Business/Media", "WhatsApp Business/Media",
+        ).map { File(s, it) }.filter { it.isDirectory }
+    }
+
+    private fun kindOfFolder(name: String): String? {
+        val n = name.lowercase(Locale.ROOT)
+        return when {
+            n.endsWith("images") -> "image"
+            n.endsWith("video") || n.endsWith("animated gifs") -> "video"
+            n.endsWith("voice notes") -> "voice"
+            n.endsWith("audio") -> "audio"
+            n.endsWith("documents") -> "document"
+            n.endsWith("stickers") -> "sticker"
+            else -> null
+        }
+    }
+
+    /**
+     * Every WhatsApp file, with the chat and sender for the ones matched to a notification.
+     * Links new files first (outside the main thread).
+     */
+    fun files(ctx: Context): List<WaFile> {
+        val store = LabelStore.get(ctx)
+        val known = store.waFiles()
+        val raw = ArrayList<Triple<File, String, Boolean>>() // file, kind, sent by you
+        for (root in mediaRoots()) {
+            for (dir in root.listFiles() ?: emptyArray()) {
+                val kind = kindOfFolder(dir.name) ?: continue
+                dir.walkTopDown().maxDepth(3).filter { it.isFile && !it.name.startsWith(".") && it.name != "nomedia" }.forEach { f ->
+                    val sent = f.parentFile?.name.equals("Sent", ignoreCase = true) || f.path.contains("/Sent/")
+                    raw.add(Triple(f, kind, sent))
+                }
+            }
+        }
+        match(store, raw.filter { !it.third && it.first.path !in known }, known)
+        val links = store.waFiles()
+        return raw.map { (f, kind, sent) ->
+            val l = links[f.path]
+            WaFile(f.path, f.length(), f.lastModified(), kind, sent, l?.chat, l?.isGroup ?: false, l?.sender)
+        }.sortedByDescending { it.modified }
+    }
+
+    /** Links files to notifications: same kind, closest time within 5 minutes; documents by name first. */
+    private fun match(store: LabelStore, files: List<Triple<File, String, Boolean>>, known: Map<String, WaFile>) {
+        if (files.isEmpty()) return
+        val events = store.waEvents(System.currentTimeMillis() - 30L * 24 * 3600 * 1000)
+        if (events.isEmpty()) return
+        val since = events.minOf { it.at } - WINDOW_MS
+        // How many files each notification can still take (an album notification can stand for several).
+        val left = HashMap<Event, Int>()
+        events.forEach { left[it] = it.count }
+        // Notifications already used by files linked on an earlier run.
+        for (w in known.values) {
+            events.firstOrNull { it.chat == w.chat && it.kind == w.kind && kotlin.math.abs(it.at - w.modified) <= WINDOW_MS && (left[it] ?: 0) > 0 }
+                ?.let { left[it] = (left[it] ?: 1) - 1 }
+        }
+        for ((f, kind, _) in files.sortedBy { it.first.lastModified() }) {
+            val t = f.lastModified()
+            if (t < since) continue
+            val base = f.nameWithoutExtension.replace(Regex("""\s*\(\d+\)$"""), "").lowercase(Locale.ROOT)
+            val near = events.filter { it.kind == kind && (left[it] ?: 0) > 0 && kotlin.math.abs(it.at - t) <= WINDOW_MS }
+            val byName = if (kind == "document") near.firstOrNull { it.doc.isNotEmpty() && it.doc.substringBeforeLast('.').lowercase(Locale.ROOT) == base } else null
+            val e = byName ?: near.minByOrNull { kotlin.math.abs(it.at - t) } ?: continue
+            left[e] = (left[e] ?: 1) - 1
+            store.putWaFile(f.path, kind, t, e.chat, e.isGroup, e.sender)
+        }
+        store.pruneWaEvents(System.currentTimeMillis() - 30L * 24 * 3600 * 1000)
+    }
+
+    // ------------------------------------------------------------ remove
+
+    fun moveToTrash(ctx: Context, files: List<WaFile>): String {
+        val r = Engine.moveOther(ctx, files.map { it.file to "whatsapp_${it.kind}" })
+        ServerSync.report(ctx, "trash", r.first, files.sumOf { it.size }, r.second)
+        return "WHATSAPP: moved ${r.first} files to SiftTrash (restorable for 7 days), failed=${r.second}"
+    }
+
+    fun deleteForever(ctx: Context, files: List<WaFile>): String {
+        var deleted = 0
+        var bytes = 0L
+        val gone = ArrayList<String>()
+        for (w in files) {
+            val len = w.file.length()
+            if (w.file.isFile && w.file.delete()) { deleted++; bytes += len; gone.add(w.path) }
+        }
+        if (gone.isNotEmpty()) android.media.MediaScannerConnection.scanFile(ctx, gone.toTypedArray(), null, null)
+        ServerSync.report(ctx, "delete_forever", deleted, bytes, files.size - deleted)
+        return "WHATSAPP: $deleted files deleted for good (${Ui.size(bytes)} freed), failed=${files.size - deleted}"
+    }
+}
+
+/** Receives notifications once the user turns on Notification access for Sift; keeps only WhatsApp's. */
+class WaListener : NotificationListenerService() {
+    override fun onNotificationPosted(sbn: StatusBarNotification) {
+        if (sbn.packageName !in WhatsApp.PACKAGES) return
+        try {
+            WhatsApp.record(this, sbn)
+        } catch (e: Exception) {
+            CleanLog.add("WHATSAPP: could not read a notification (${e.javaClass.simpleName})")
+        }
+    }
+}

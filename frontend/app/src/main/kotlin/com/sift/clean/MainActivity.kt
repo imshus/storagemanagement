@@ -72,6 +72,9 @@ class MainActivity : Activity() {
     private lateinit var docText: TextView
     private lateinit var scanDocsBtn: Button
     private lateinit var docList: LinearLayout
+    private lateinit var waText: TextView
+    private lateinit var waList: LinearLayout
+    private var waChats: List<Pair<String, Int>> = emptyList()
 
     // Trash
     private lateinit var trashGrid: LinearLayout
@@ -176,6 +179,7 @@ class MainActivity : Activity() {
                 if (items != null) runOnUiThread { showDocs(items) }
             }.start()
         }
+        loadWhatsApp()
         if (tab == Tab.TRASH) loadTrash()
     }
 
@@ -320,14 +324,20 @@ class MainActivity : Activity() {
         scan.addView(two)
 
         // Audio: one row per kind, most files on top
-        body.addView(h2("Audio"))
+        body.addView(sectionHead("Audio", "home_audio_desc") { showSavedAudio() })
         audioList = listCard(body)
         renderAudioRows(emptyMap())
 
         // Documents: sorted by the AI from the words inside, one row per kind, most files on top
-        body.addView(h2("Documents"))
+        body.addView(sectionHead("Documents", "home_doc_desc") { showSavedDocs() })
         docList = listCard(body)
         renderDocRows(emptyMap())
+
+        // WhatsApp: which person or group sent each file (from WhatsApp notifications), most files on top
+        body.addView(sectionHead("WhatsApp: who sent it", "home_wa_desc") { renderWaRows() })
+        waList = listCard(body)
+        waText = text("", 12f, Ui.MUTED).apply { setPadding(0, dp(10), 0, dp(4)) }
+        renderWaRows()
 
         showRules()
         return body.parent as View
@@ -612,7 +622,7 @@ class MainActivity : Activity() {
         val p = getSharedPreferences("clean", Context.MODE_PRIVATE)
         audioList.removeAllViews()
         audioCounts.clear()
-        for (kind in Audio.KINDS.keys.sortedByDescending { counts[it] ?: 0 }) {
+        for (kind in ordered(Audio.KINDS.keys, counts, "home_audio_desc")) {
             val count = text(p.getString("audio_$kind", null) ?: "Tap Scan audio", 12f, Ui.MUTED)
             val open = text("›", 22f, Ui.MUTED).apply { setPadding(dp(8), 0, dp(4), 0) }
             listRow(audioList, Audio.KINDS[kind] ?: kind, count, open) { openAudio(kind) }
@@ -699,7 +709,7 @@ class MainActivity : Activity() {
     private fun renderDocRows(counts: Map<String, Int>) {
         val p = getSharedPreferences("clean", Context.MODE_PRIVATE)
         docList.removeAllViews()
-        val kinds = Docs.KINDS.keys.filter { (counts[it] ?: 0) > 0 }.sortedByDescending { counts[it] ?: 0 }
+        val kinds = ordered(Docs.KINDS.keys.filter { (counts[it] ?: 0) > 0 }, counts, "home_doc_desc")
         for (kind in kinds) {
             val count = text(p.getString("doc_$kind", null) ?: "", 12f, Ui.MUTED)
             val open = text("›", 22f, Ui.MUTED).apply { setPadding(dp(8), 0, dp(4), 0) }
@@ -713,6 +723,59 @@ class MainActivity : Activity() {
                 openDocs(if (counts.isEmpty()) null else Docs.UNSORTED)
             }
         }
+    }
+
+    // ---------------------------------------------------------------- WhatsApp
+
+    private fun loadWhatsApp() {
+        if (!allFiles()) return
+        Thread {
+            val files = try { WhatsApp.files(this) } catch (_: Exception) { null } ?: return@Thread
+            val chats = files.filter { it.known && !it.sent }.groupingBy { it.chat!! }.eachCount().toList()
+            val known = files.count { it.known }
+            runOnUiThread {
+                waChats = chats
+                waText.text = "${Ui.count(files.size, "WhatsApp file")}  •  sender known for ${fmt(known)}"
+                renderWaRows()
+            }
+        }.start()
+    }
+
+    /** Status, then one row per chat (person or group) with the most files on top, then "All chats". */
+    private fun renderWaRows() {
+        waList.removeAllViews()
+        (waText.parent as? ViewGroup)?.removeView(waText)
+        waList.addView(waText)
+        val on = WhatsApp.accessOn(this)
+        if (!on) {
+            val btn = text("Turn on", 13f, Ui.ACCENT, bold = true).apply {
+                background = Ui.shape(this@MainActivity, Ui.SOFT, 999, Ui.ACCENT)
+                setPadding(dp(14), dp(6), dp(14), dp(6))
+            }
+            val sub = text("Sift reads WhatsApp notifications to tell which person or group sent each new file. Message text is never saved.", 12f, Ui.MUTED)
+            listRow(waList, "Notification access is off", sub, btn) { openWhatsApp(null) }
+            btn.setOnClickListener { openWhatsApp(null) }
+        }
+        val desc = getSharedPreferences("clean", Context.MODE_PRIVATE).getBoolean("home_wa_desc", true)
+        val top = (if (desc) waChats.sortedByDescending { it.second } else waChats.sortedBy { it.second }).take(6)
+        for ((chat, n) in top) {
+            val open = text("›", 22f, Ui.MUTED).apply { setPadding(dp(8), 0, dp(4), 0) }
+            listRow(waList, chat, text(Ui.count(n, "file"), 12f, Ui.MUTED), open) { openWhatsApp(chat) }
+        }
+        val open = text("›", 22f, Ui.MUTED).apply { setPadding(dp(8), 0, dp(4), 0) }
+        val sub = text(if (waChats.isEmpty()) (if (on) "Names appear here as new WhatsApp files arrive" else "Turn on Notification access first") else "${Ui.count(waChats.size, "chat")}, with who sent each file", 12f, Ui.MUTED)
+        listRow(waList, "All chats", sub, open) { openWhatsApp(null) }
+    }
+
+    private fun openWhatsApp(chat: String?) {
+        if (!allFiles()) {
+            toast("Allow 'All files access' in Settings first")
+            show(Tab.SETTINGS)
+            return
+        }
+        val i = Intent(this, WhatsAppActivity::class.java)
+        if (chat != null) i.putExtra(WhatsAppActivity.EXTRA_CHAT, chat)
+        startActivity(i)
     }
 
     private fun openDocs(kind: String?) {
@@ -834,7 +897,7 @@ class MainActivity : Activity() {
         "screenshot" -> "Screenshot"
         "call_recording" -> "Call"
         "voice_recording" -> "Voice"
-        "whatsapp_voice", "whatsapp_audio" -> "WhatsApp"
+        "whatsapp_voice", "whatsapp_audio", "whatsapp_image", "whatsapp_video", "whatsapp_document", "whatsapp_sticker" -> "WhatsApp"
         else -> Docs.SHORT[kind] ?: Engine.kindName(kind)
     }
 
@@ -912,6 +975,9 @@ class MainActivity : Activity() {
             startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
         }
         permRow(list, "Notifications, photos and audio", { notifOk() && galleryOk() && audioOk() }) { requestRuntimePerms() }
+        permRow(list, "WhatsApp: who sent each file (Notification access)", { WhatsApp.accessOn(this) }) {
+            try { startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } catch (_: Exception) { openWhatsApp(null) }
+        }
         permRow(list, "Exact alarms", { Scheduler.canExact(this) }) {
             if (Build.VERSION.SDK_INT >= 31) {
                 startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
@@ -1098,6 +1164,32 @@ class MainActivity : Activity() {
         }
         ScrollView(this).apply { addView(col) }
         return col
+    }
+
+    /** Kinds by number of files: most first (default) or least first, per the section's toggle. */
+    private fun ordered(keys: Collection<String>, counts: Map<String, Int>, pref: String): List<String> {
+        val desc = getSharedPreferences("clean", Context.MODE_PRIVATE).getBoolean(pref, true)
+        return if (desc) keys.sortedByDescending { counts[it] ?: 0 } else keys.sortedBy { counts[it] ?: 0 }
+    }
+
+    /** A section title with a "Most first ↓ / Least first ↑" toggle on the right. */
+    private fun sectionHead(title: String, pref: String, redraw: () -> Unit): View {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        row.addView(h2(title), LinearLayout.LayoutParams(0, WRAP, 1f))
+        val p = getSharedPreferences("clean", Context.MODE_PRIVATE)
+        fun label() = if (p.getBoolean(pref, true)) "Most first ↓" else "Least first ↑"
+        val toggle = text(label(), 12f, Ui.ACCENT, bold = true).apply {
+            background = Ui.shape(this@MainActivity, Ui.SOFT, 999)
+            setPadding(dp(12), dp(5), dp(12), dp(5))
+            contentDescription = "Change order"
+        }
+        toggle.setOnClickListener {
+            p.edit().putBoolean(pref, !p.getBoolean(pref, true)).apply()
+            toggle.text = label()
+            redraw()
+        }
+        row.addView(toggle, LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(8) })
+        return row
     }
 
     private fun h2(t: String) = text(t, 13f, Ui.MUTED).apply {

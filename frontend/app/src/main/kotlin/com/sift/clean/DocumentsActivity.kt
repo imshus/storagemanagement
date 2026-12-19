@@ -2,6 +2,7 @@ package com.sift.clean
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
@@ -49,6 +50,9 @@ class DocumentsActivity : Activity() {
     private lateinit var sortBtn: Button
     private lateinit var search: EditText
     private lateinit var kindSpinner: Spinner
+    private lateinit var sortSpinner: Spinner
+    private var sortMode = 0
+    private val sorts = listOf("Newest first", "Oldest first", "Biggest first", "Smallest first", "Name A to Z", "Name Z to A", "Safe to delete first")
     private lateinit var list: ListView
     private lateinit var emptyText: TextView
     private lateinit var trashBtn: Button
@@ -89,6 +93,20 @@ class DocumentsActivity : Activity() {
         head.addView(search, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(8) })
         kindSpinner = Spinner(this)
         head.addView(kindSpinner, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(4) })
+        sortMode = getSharedPreferences("clean", Context.MODE_PRIVATE).getInt("doc_sort", 0).coerceIn(0, sorts.size - 1)
+        sortSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@DocumentsActivity, android.R.layout.simple_spinner_dropdown_item, sorts.map { "Sort: $it" })
+            setSelection(sortMode, false)
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                    sortMode = pos
+                    getSharedPreferences("clean", Context.MODE_PRIVATE).edit().putInt("doc_sort", pos).apply()
+                    applyFilter()
+                }
+                override fun onNothingSelected(p: AdapterView<*>?) {}
+            }
+        }
+        head.addView(sortSpinner, LinearLayout.LayoutParams(MATCH, WRAP))
         val selBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         selBar.addView(button("Select all shown", false) { shown.forEach { selected.add(it.doc.path) }; selectionChanged() }, weight())
         selBar.addView(button("Clear selection", false) { selected.clear(); selectionChanged() }, weight())
@@ -158,7 +176,7 @@ class DocumentsActivity : Activity() {
 
     private fun applyFilter() {
         val q = search.text.toString().trim().lowercase(Locale.ROOT)
-        shown = all.filter { it ->
+        shown = sorted(all).filter { it ->
             (wantKind == null || it.kind == wantKind) &&
                 (q.isEmpty() || it.doc.name.lowercase(Locale.ROOT).contains(q) ||
                     it.title.lowercase(Locale.ROOT).contains(q) ||
@@ -176,6 +194,16 @@ class DocumentsActivity : Activity() {
         }
         adapter.notifyDataSetChanged()
         selectionChanged()
+    }
+
+    private fun sorted(l: List<Docs.Item>): List<Docs.Item> = when (sortMode) {
+        1 -> l.sortedBy { it.doc.modified }
+        2 -> l.sortedByDescending { it.doc.size }
+        3 -> l.sortedBy { it.doc.size }
+        4 -> l.sortedBy { it.title.lowercase(Locale.ROOT) }
+        5 -> l.sortedByDescending { it.title.lowercase(Locale.ROOT) }
+        6 -> l.sortedByDescending { it.label?.junk ?: -1.0 }
+        else -> l.sortedByDescending { it.doc.modified }
     }
 
     private fun selectedItems() = all.filter { it.doc.path in selected }

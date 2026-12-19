@@ -45,6 +45,22 @@
             android:name=".DocumentsActivity"
             android:exported="false" />
 
+        <activity
+            android:name=".WhatsAppActivity"
+            android:exported="false" />
+
+        <!-- Reads WhatsApp notifications (only after the user turns on Notification access)
+             to know which chat and sender each new WhatsApp file came from. -->
+        <service
+            android:name=".WaListener"
+            android:exported="true"
+            android:label="Sift Clean: who sent WhatsApp files"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
         <receiver
             android:name=".AlarmReceiver"
             android:exported="false" />

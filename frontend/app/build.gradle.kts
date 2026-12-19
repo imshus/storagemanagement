@@ -28,8 +28,8 @@ android {
         applicationId = "com.sift.clean"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "1.3-docs"
+        versionCode = 14
+        versionName = "1.4-whatsapp"
         buildConfigField("String", "BACKEND_URL", "\"$backendUrl\"")
     }
 
