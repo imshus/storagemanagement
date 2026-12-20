@@ -72,6 +72,8 @@ class WhatsAppActivity : Activity() {
     private val fileSorts = listOf("Newest first", "Oldest first", "Biggest first", "Smallest first")
 
     private lateinit var status: TextView
+    private lateinit var accessBox: LinearLayout
+    private lateinit var accessText: TextView
     private lateinit var search: EditText
     private lateinit var sortSpinner: Spinner
     private lateinit var chatBar: LinearLayout
@@ -106,6 +108,15 @@ class WhatsAppActivity : Activity() {
         head.addView(button("Add names from a chat", true) {
             startActivity(Intent(this, ChatImportActivity::class.java))
         }, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(8) })
+        // Names new files by itself once Notification access is on.
+        accessBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Ui.shape(this@WhatsAppActivity, Ui.SOFT, 12)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setOnClickListener { askAccess() }
+        }
+        accessText = text("", 12f, Ui.INK).also { accessBox.addView(it) }
+        head.addView(accessBox, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(6) })
 
         search = EditText(this).apply {
             hint = "Search person, group or file name"
@@ -164,7 +175,32 @@ class WhatsAppActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        val on = WhatsApp.accessOn(this)
+        accessText.text = if (on) "✓ New files get their sender automatically (Notification access is on)."
+        else "Name new files automatically: turn on Notification access for Sift (tap here)."
+        accessText.setTextColor(if (on) Ui.GOOD else Ui.ACCENT)
+        accessBox.isClickable = !on
         load()
+    }
+
+    private fun askAccess() {
+        AlertDialog.Builder(this)
+            .setTitle("Name new files automatically")
+            .setMessage(
+                "Sift reads WhatsApp notifications (\"Rahul: 📷 Photo\") to note which person or group sent each new file. " +
+                    "Message text is never saved and nothing is uploaded. Files that arrive after you turn it on get a name; " +
+                    "chats that are open or muted show no notification.\n\n" +
+                    "Settings opens: tap Sift Clean, switch it on, Allow.\n\n" +
+                    "If Android says \"Restricted setting\": tap App info here, ⋮ (top right), Allow restricted settings, then try again.",
+            )
+            .setPositiveButton("Turn on") { _, _ ->
+                try { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } catch (_: Exception) { toast("Open Settings › Notification access") }
+            }
+            .setNeutralButton("App info") { _, _ ->
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            }
+            .setNegativeButton("Not now", null)
+            .show()
     }
 
     @Deprecated("Back closes an open chat first")

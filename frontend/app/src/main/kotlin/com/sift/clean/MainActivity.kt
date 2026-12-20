@@ -981,6 +981,9 @@ class MainActivity : Activity() {
             startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
         }
         permRow(list, "Notifications, photos and audio", { notifOk() && galleryOk() && audioOk() }) { requestRuntimePerms() }
+        permRow(list, "WhatsApp: name new files (Notification access)", { WhatsApp.accessOn(this) }) {
+            try { startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } catch (_: Exception) { openWhatsApp(null) }
+        }
         permRow(list, "Exact alarms", { Scheduler.canExact(this) }) {
             if (Build.VERSION.SDK_INT >= 31) {
                 startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))

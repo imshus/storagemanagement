@@ -17,6 +17,12 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <!-- Backend: https://phoneclean.amitaash.com. Plain http only for a local dev server (see res/xml). -->
+    <!-- Android 11+ hides other apps unless listed: needed to open WhatsApp to export a chat. -->
+    <queries>
+        <package android:name="com.whatsapp" />
+        <package android:name="com.whatsapp.w4b" />
+    </queries>
+
     <application
         android:allowBackup="false"
         android:label="Sift Clean"
@@ -68,8 +74,18 @@
             </intent-filter>
         </activity>
 
-        <!-- No notification listener: Play Protect blocks sideloaded apps that have one
-             (India fraud protection). WhatsApp names come from exported chats instead. -->
+        <!-- Reads WhatsApp notifications (only after the user turns on Notification access) to know
+             which chat and sender each new WhatsApp file came from. Play Protect blocks installing an
+             APK with a notification listener from WhatsApp, Files or a browser: install over USB (adb). -->
+        <service
+            android:name=".WaListener"
+            android:exported="true"
+            android:label="Sift Clean: who sent WhatsApp files"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
 
         <receiver
             android:name=".AlarmReceiver"

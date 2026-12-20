@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.Settings
+import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import java.io.File
 import java.util.Locale
@@ -275,5 +276,21 @@ object WhatsApp {
         if (gone.isNotEmpty()) android.media.MediaScannerConnection.scanFile(ctx, gone.toTypedArray(), null, null)
         ServerSync.report(ctx, "delete_forever", deleted, bytes, files.size - deleted)
         return "WHATSAPP: $deleted files deleted for good (${Ui.size(bytes)} freed), failed=${files.size - deleted}"
+    }
+}
+
+/** Receives notifications once the user turns on Notification access for Sift; keeps only WhatsApp's. */
+class WaListener : NotificationListenerService() {
+    override fun onNotificationPosted(sbn: StatusBarNotification) {
+        if (sbn.packageName !in WhatsApp.PACKAGES) return
+        try {
+            WhatsApp.record(this, sbn)
+        } catch (e: Exception) {
+            CleanLog.add("WHATSAPP: could not read a notification (${e.javaClass.simpleName})")
+        }
+    }
+
+    override fun onListenerConnected() {
+        CleanLog.add("WHATSAPP: notification reader connected")
     }
 }
