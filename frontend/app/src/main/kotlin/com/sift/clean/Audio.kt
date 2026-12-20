@@ -113,7 +113,7 @@ object Audio {
     private class Flags(val music: Boolean = false, val ringtone: Boolean = false, val recording: Boolean = false)
 
     /** Folders where Android phones (OPPO / Realme / OnePlus, Xiaomi, Samsung, Vivo, Google) keep call recordings. */
-    private fun callDirs(): List<File> {
+    fun callDirs(): List<File> {
         val s = Environment.getExternalStorageDirectory()
         return listOf(
             "Music/Recordings/Call Recordings", "Recordings/Call Recordings", "Recordings/Call", "Record/Call",
@@ -128,7 +128,9 @@ object Audio {
         val kind = if (forceCall) "call_recording" else kindOf(path, f)
         if (kind != "call_recording") return Clip(id, path, size, duration, modified, mime, kind)
         val call = parseCall(File(path).nameWithoutExtension)
-        return Clip(id, path, size, duration, modified, mime, kind, call.number, call.contact, call.at, call.direction)
+        // A recording already moved into Call Recordings/<Name>/ keeps that name even if the file name has none.
+        val contact = call.contact ?: if (call.number == null) nameFolderOf(File(path)) else null
+        return Clip(id, path, size, duration, modified, mime, kind, call.number, contact, call.at, call.direction)
     }
 
     /** The kind from folder, file name and MediaStore flags. */
@@ -217,6 +219,94 @@ object Audio {
         val s = ms / 1000
         return if (s >= 3600) String.format(Locale.US, "%d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60)
         else String.format(Locale.US, "%d:%02d", s / 60, s % 60)
+    }
+
+    // ----------------------------------------------------- name folders
+
+    /** The person's folder name when the file sits in <call recording folder>/<Name>/, else null. */
+    private fun nameFolderOf(f: File): String? {
+        val parent = f.parentFile ?: return null
+        val root = parent.parentFile ?: return null
+        return if (callDirs().any { it.absolutePath == root.absolutePath }) parent.name else null
+    }
+
+    /** The call recording folder a clip belongs to (its own folder, or the one above a name folder). */
+    private fun rootOf(f: File): File {
+        val parent = f.parentFile ?: return f
+        val roots = callDirs().map { it.absolutePath }
+        if (parent.absolutePath in roots) return parent
+        val up = parent.parentFile
+        if (up != null && up.absolutePath in roots) return up
+        return parent
+    }
+
+    /** A folder name Android accepts: no / \ : * ? " < > |, at most 60 characters. */
+    fun folderName(name: String): String =
+        name.replace(Regex("""[\\/:*?"<>|\p{Cntrl}]"""), " ").replace(Regex("""\s+"""), " ").trim(' ', '.').take(60).ifEmpty { "Unknown caller" }
+
+    private fun free(f: File): File {
+        if (!f.exists()) return f
+        var i = 2
+        while (true) {
+            val n = File(f.parentFile, "${f.nameWithoutExtension} ($i)${if (f.extension.isEmpty()) "" else "." + f.extension}")
+            if (!n.exists()) return n
+            i++
+        }
+    }
+
+    private fun move(f: File, to: File): Boolean {
+        if (f.renameTo(to)) return true
+        return try {
+            f.copyTo(to)
+            if (to.length() == f.length() && f.delete()) true else { to.delete(); false }
+        } catch (_: Exception) { false }
+    }
+
+    /**
+     * Moves each person's call recordings into <call recording folder>/<Name>/ on the phone.
+     * "Unknown caller" recordings stay where they are. putBack() undoes it.
+     */
+    fun moveIntoNameFolders(ctx: Context, groups: Map<String, List<Clip>>): String {
+        var moved = 0
+        var failed = 0
+        val paths = ArrayList<String>()
+        val made = HashSet<String>()
+        for ((name, clips) in groups) {
+            if (name == "Unknown caller") continue
+            val dirName = folderName(name)
+            for (c in clips) {
+                val f = File(c.path)
+                if (!f.isFile) { failed++; continue }
+                val dir = File(rootOf(f), dirName)
+                if (f.parentFile?.absolutePath == dir.absolutePath) continue
+                if (!dir.isDirectory && !dir.mkdirs()) { failed++; continue }
+                made.add(dir.name)
+                val to = free(File(dir, f.name))
+                if (move(f, to)) { moved++; paths.add(f.absolutePath); paths.add(to.absolutePath) } else failed++
+            }
+        }
+        if (paths.isNotEmpty()) android.media.MediaScannerConnection.scanFile(ctx, paths.toTypedArray(), null, null)
+        return "CALL FOLDERS: moved $moved recordings into ${made.size} name folders, failed=$failed"
+    }
+
+    /** Puts recordings from <call recording folder>/<Name>/ back into the call recording folder itself. */
+    fun putBack(ctx: Context, clips: List<Clip>): String {
+        var back = 0
+        var failed = 0
+        val paths = ArrayList<String>()
+        val dirs = HashSet<File>()
+        val roots = callDirs().map { it.absolutePath }
+        for (c in clips) {
+            val f = File(c.path)
+            val parent = f.parentFile ?: continue
+            val root = parent.parentFile ?: continue
+            if (root.absolutePath !in roots || !f.isFile) continue
+            val to = free(File(root, f.name))
+            if (move(f, to)) { back++; dirs.add(parent); paths.add(f.absolutePath); paths.add(to.absolutePath) } else failed++
+        }
+        for (d in dirs) if (d.listFiles()?.isEmpty() == true) d.delete()
+        if (paths.isNotEmpty()) android.media.MediaScannerConnection.scanFile(ctx, paths.toTypedArray(), null, null)
+        return "CALL FOLDERS: put $back recordings back, failed=$failed"
     }
 
     // ------------------------------------------------------------ remove

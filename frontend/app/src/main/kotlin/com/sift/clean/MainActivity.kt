@@ -334,7 +334,7 @@ class MainActivity : Activity() {
         renderDocRows(emptyMap())
 
         // WhatsApp: which person or group sent each file (from WhatsApp notifications), most files on top
-        body.addView(sectionHead("WhatsApp: who sent it", "home_wa_desc") { renderWaRows() })
+        body.addView(sectionHead("WhatsApp", "home_wa_desc") { renderWaRows() })
         waList = listCard(body)
         waText = text("", 12f, Ui.MUTED).apply { setPadding(0, dp(10), 0, dp(4)) }
         renderWaRows()
@@ -731,11 +731,13 @@ class MainActivity : Activity() {
         if (!allFiles()) return
         Thread {
             val files = try { WhatsApp.files(this) } catch (_: Exception) { null } ?: return@Thread
-            val chats = files.filter { it.known && !it.sent }.groupingBy { it.chat!! }.eachCount().toList()
+            val named = files.filter { it.known && !it.sent }.groupingBy { it.chat!! }.eachCount().toList()
+            val kinds = files.filter { !it.known && !it.sent }.groupingBy { WhatsAppActivity.KIND + it.kind }.eachCount().toList()
+            val chats = named + kinds
             val known = files.count { it.known }
             runOnUiThread {
                 waChats = chats
-                waText.text = "${Ui.count(files.size, "WhatsApp file")}  •  sender known for ${fmt(known)}"
+                waText.text = "${Ui.count(files.size, "WhatsApp file")}  •  ${Ui.size(files.sumOf { it.size })}" + (if (known > 0) "  •  sender known for ${fmt(known)}" else "")
                 renderWaRows()
             }
         }.start()
@@ -747,24 +749,20 @@ class MainActivity : Activity() {
         (waText.parent as? ViewGroup)?.removeView(waText)
         waList.addView(waText)
         val on = WhatsApp.accessOn(this)
-        if (!on) {
-            val btn = text("Turn on", 13f, Ui.ACCENT, bold = true).apply {
-                background = Ui.shape(this@MainActivity, Ui.SOFT, 999, Ui.ACCENT)
-                setPadding(dp(14), dp(6), dp(14), dp(6))
-            }
-            val sub = text("Sift reads WhatsApp notifications to tell which person or group sent each new file. Message text is never saved.", 12f, Ui.MUTED)
-            listRow(waList, "Notification access is off", sub, btn) { openWhatsApp(null) }
-            btn.setOnClickListener { openWhatsApp(null) }
-        }
         val desc = getSharedPreferences("clean", Context.MODE_PRIVATE).getBoolean("home_wa_desc", true)
         val top = (if (desc) waChats.sortedByDescending { it.second } else waChats.sortedBy { it.second }).take(6)
         for ((chat, n) in top) {
             val open = text("›", 22f, Ui.MUTED).apply { setPadding(dp(8), 0, dp(4), 0) }
-            listRow(waList, chat, text(Ui.count(n, "file"), 12f, Ui.MUTED), open) { openWhatsApp(chat) }
+            val label = if (chat.startsWith(WhatsAppActivity.KIND)) WhatsApp.KINDS[chat.removePrefix(WhatsAppActivity.KIND)] ?: "Other" else chat
+            listRow(waList, label, text(Ui.count(n, "file"), 12f, Ui.MUTED), open) { openWhatsApp(chat) }
         }
         val open = text("›", 22f, Ui.MUTED).apply { setPadding(dp(8), 0, dp(4), 0) }
-        val sub = text(if (waChats.isEmpty()) (if (on) "Names appear here as new WhatsApp files arrive" else "Turn on Notification access first") else "${Ui.count(waChats.size, "chat")}, with who sent each file", 12f, Ui.MUTED)
-        listRow(waList, "All chats", sub, open) { openWhatsApp(null) }
+        val sub = text(if (waChats.any { !it.first.startsWith(WhatsAppActivity.KIND) }) "By person or group, with who sent each file" else "By kind: photos, videos, voice notes, documents", 12f, Ui.MUTED)
+        listRow(waList, "All WhatsApp files", sub, open) { openWhatsApp(null) }
+        val imp = text("›", 22f, Ui.MUTED).apply { setPadding(dp(8), 0, dp(4), 0) }
+        listRow(waList, "Add names from a chat", text("WhatsApp › chat › ⋮ › More › Export chat › Include media › Sift Clean", 12f, Ui.MUTED), imp) {
+            startActivity(Intent(this, ChatImportActivity::class.java))
+        }
     }
 
     private fun openWhatsApp(chat: String?) {
@@ -975,7 +973,7 @@ class MainActivity : Activity() {
             startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
         }
         permRow(list, "Notifications, photos and audio", { notifOk() && galleryOk() && audioOk() }) { requestRuntimePerms() }
-        permRow(list, "WhatsApp: who sent each file (Notification access)", { WhatsApp.accessOn(this) }) {
+        permRow(list, "Optional: WhatsApp sender names (Notification access)", { WhatsApp.accessOn(this) }) {
             try { startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } catch (_: Exception) { openWhatsApp(null) }
         }
         permRow(list, "Exact alarms", { Scheduler.canExact(this) }) {

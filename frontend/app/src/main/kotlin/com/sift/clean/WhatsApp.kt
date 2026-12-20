@@ -154,10 +154,9 @@ object WhatsApp {
      * Every WhatsApp file, with the chat and sender for the ones matched to a notification.
      * Links new files first (outside the main thread).
      */
-    fun files(ctx: Context): List<WaFile> {
-        val store = LabelStore.get(ctx)
-        val known = store.waFiles()
-        val raw = ArrayList<Triple<File, String, Boolean>>() // file, kind, sent by you
+    /** Every file in the WhatsApp media folders: file, kind, sent by you. */
+    private fun allMedia(): List<Triple<File, String, Boolean>> {
+        val raw = ArrayList<Triple<File, String, Boolean>>()
         for (root in mediaRoots()) {
             for (dir in root.listFiles() ?: emptyArray()) {
                 val kind = kindOfFolder(dir.name) ?: continue
@@ -167,6 +166,13 @@ object WhatsApp {
                 }
             }
         }
+        return raw
+    }
+
+    fun files(ctx: Context): List<WaFile> {
+        val store = LabelStore.get(ctx)
+        val known = store.waFiles()
+        val raw = allMedia()
         match(store, raw.filter { !it.third && it.first.path !in known }, known)
         val links = store.waFiles()
         return raw.map { (f, kind, sent) ->
@@ -200,6 +206,55 @@ object WhatsApp {
             store.putWaFile(f.path, kind, t, e.chat, e.isGroup, e.sender)
         }
         store.pruneWaEvents(System.currentTimeMillis() - 30L * 24 * 3600 * 1000)
+    }
+
+    // ------------------------------------------------------- chat import
+
+    class ImportResult(
+        val chat: String,
+        val isGroup: Boolean,
+        /** Files on the phone that now have a sender. */
+        val named: Int,
+        /** Files named in the chat that are no longer on the phone. */
+        val missing: Int,
+        val bySender: Map<String, Int>,
+        val omitted: Int,
+        val lines: Int,
+    )
+
+    /**
+     * Uses an exported chat ("WhatsApp Chat with X.txt") to write the chat and sender on every
+     * WhatsApp file it mentions. Only file name, chat and sender are kept; message text is dropped.
+     */
+    fun importChat(ctx: Context, text: String, fileName: String?): ImportResult {
+        val p = ChatParse.parse(text)
+        val byName = allMedia().groupBy { it.first.name.lowercase(Locale.ROOT) }
+        // Me: whoever sent the files that are in WhatsApp's Sent folders.
+        val me = HashSet<String>()
+        for (m in p.media) if (byName[m.file.lowercase(Locale.ROOT)]?.any { it.third } == true) me.add(m.sender)
+        var chat = ChatParse.chatName(fileName)
+        if (me.isEmpty() && chat != null && chat in p.senders && p.senders.size == 2) me.addAll(p.senders - chat)
+        val others = p.senders - me
+        val isGroup = !(others.size <= 1 && (chat == null || others.isEmpty() || chat in others))
+        if (chat == null) chat = if (!isGroup && others.size == 1) others.first() else "Imported chat"
+
+        val store = LabelStore.get(ctx)
+        var named = 0
+        var missing = 0
+        val bySender = LinkedHashMap<String, Int>()
+        val done = HashSet<String>()
+        for (m in p.media) {
+            val mine = m.sender in me
+            val hits = byName[m.file.lowercase(Locale.ROOT)]
+            if (hits.isNullOrEmpty()) { if (done.add("?" + m.file)) missing++; continue }
+            val hit = hits.firstOrNull { it.third == mine } ?: hits.first()
+            if (!done.add(hit.first.path)) continue
+            val sender = if (mine || hit.third) "You" else m.sender
+            store.putWaFile(hit.first.path, hit.second, hit.first.lastModified(), chat, isGroup, sender)
+            named++
+            bySender[sender] = (bySender[sender] ?: 0) + 1
+        }
+        return ImportResult(chat, isGroup, named, missing, bySender, p.omitted, p.lines)
     }
 
     // ------------------------------------------------------------ remove

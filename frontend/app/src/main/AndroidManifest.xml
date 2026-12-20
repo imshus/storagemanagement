@@ -49,6 +49,25 @@
             android:name=".WhatsAppActivity"
             android:exported="false" />
 
+        <!-- WhatsApp: Export chat > Include media > Sift Clean. Reads who sent each file. -->
+        <activity
+            android:name=".ChatImportActivity"
+            android:exported="true"
+            android:label="Sift: add WhatsApp names">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+
         <!-- Reads WhatsApp notifications (only after the user turns on Notification access)
              to know which chat and sender each new WhatsApp file came from. -->
         <service

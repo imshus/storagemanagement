@@ -42,16 +42,20 @@ class WhatsAppActivity : Activity() {
         const val EXTRA_CHAT = "chat"
         const val SENT = "\u0000sent"
         const val UNKNOWN = "\u0000unknown"
+        /** Files with no known sender are grouped by kind: KIND + "image" and so on. */
+        const val KIND = "\u0000kind:"
     }
 
     class Chat(val key: String, val files: List<WhatsApp.WaFile>) {
         val isGroup: Boolean = files.any { it.isGroup }
-        val name: String = when (key) {
-            SENT -> "Sent by you"
-            UNKNOWN -> "Sender not known"
+        val name: String = when {
+            key == SENT -> "Sent by you"
+            key == UNKNOWN -> "Sender not known"
+            key.startsWith(KIND) -> WhatsApp.KINDS[key.removePrefix(KIND)] ?: "Other"
             else -> key
         }
-        val special: Boolean get() = key == SENT || key == UNKNOWN
+        val special: Boolean get() = key.startsWith("\u0000")
+        val byKind: Boolean get() = key.startsWith(KIND)
         val bytes: Long = files.sumOf { it.size }
         val last: Long = files.maxOfOrNull { it.modified } ?: 0L
     }
@@ -97,7 +101,7 @@ class WhatsAppActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(14), dp(16), dp(6))
         }
-        head.addView(text("WhatsApp: who sent it", 22f, Ui.INK, bold = true))
+        head.addView(text("WhatsApp", 22f, Ui.INK, bold = true))
         status = text("Reading WhatsApp folders…", 13f, Ui.MUTED).also { head.addView(it) }
 
         accessBox = LinearLayout(this).apply {
@@ -105,19 +109,32 @@ class WhatsAppActivity : Activity() {
             background = Ui.shape(this@WhatsAppActivity, Ui.SOFT, 12)
             setPadding(dp(12), dp(10), dp(12), dp(10))
         }
+        // Optional: without it files are grouped by kind; with it, by person or group.
         accessBox.addView(text(
-            "Turn on Notification access for Sift Clean. Sift then reads WhatsApp notifications to know which person or " +
-                "group sent each new photo, video, voice note or document. Message text is never saved and nothing is uploaded.\n\n" +
-                "If Android says \"Restricted setting\": open App info for Sift Clean, tap ⋮ (top right), Allow restricted settings, then try again.",
-            13f, Ui.INK,
+            "Names come from chats you export from WhatsApp (button above). Optional: Notification access names new files by itself (tap here).",
+            12f, Ui.MUTED,
         ))
-        accessBox.addView(button("Turn on Notification access", true) {
-            try { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } catch (_: Exception) { toast("Open Settings > Notifications > Notification access") }
+        accessBox.setOnClickListener {
+            AlertDialog.Builder(this)
+                .setTitle("Who sent it (optional)")
+                .setMessage(
+                    "Sift can read WhatsApp notifications to note which person or group sent each new file. Message text is never saved " +
+                        "and nothing is uploaded. Only files that arrive after you turn it on get a name.\n\n" +
+                        "If Android says \"Restricted setting\": App info, ⋮ (top right), Allow restricted settings, then try again.",
+                )
+                .setPositiveButton("Turn on") { _, _ ->
+                    try { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } catch (_: Exception) { toast("Open Settings > Notifications > Notification access") }
+                }
+                .setNeutralButton("App info") { _, _ ->
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                }
+                .setNegativeButton("Not now", null)
+                .show()
+        }
+        head.addView(button("Add names from a chat (no permission)", true) {
+            startActivity(Intent(this, ChatImportActivity::class.java))
         }, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(8) })
-        accessBox.addView(button("App info (for restricted settings)", false) {
-            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
-        }, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(4) })
-        head.addView(accessBox, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(8) })
+        head.addView(accessBox, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(6) })
 
         search = EditText(this).apply {
             hint = "Search person, group or file name"
@@ -197,7 +214,7 @@ class WhatsAppActivity : Activity() {
     private fun show(files: List<WhatsApp.WaFile>) {
         all = files
         selected.retainAll(all.map { it.path }.toSet())
-        chats = all.groupBy { w -> if (w.sent) SENT else w.chat ?: UNKNOWN }.map { (k, v) -> Chat(k, v) }
+        chats = all.groupBy { w -> w.chat ?: if (w.sent) SENT else KIND + w.kind }.map { (k, v) -> Chat(k, v) }
         if (chat != null && chats.none { it.key == chat }) chat = if (intent.hasExtra(EXTRA_CHAT)) chat else null
         applyFilter()
     }
@@ -240,7 +257,8 @@ class WhatsAppActivity : Activity() {
             3 -> real.sortedBy { it.name.lowercase(Locale.ROOT) }
             else -> real.sortedWith(compareByDescending<Chat> { it.files.size }.thenBy { it.name.lowercase(Locale.ROOT) })
         }
-        return sorted + special.sortedBy { it.key }
+        val (kindsOnly, rest) = special.partition { it.byKind }
+        return sorted + kindsOnly.sortedByDescending { it.files.size } + rest.sortedBy { it.key }
     }
 
     private fun sortFiles(l: List<WhatsApp.WaFile>) = when (fileSort) {
@@ -289,7 +307,7 @@ class WhatsAppActivity : Activity() {
             val senders = c.files.mapNotNull { it.sender?.takeIf { s -> s.isNotBlank() } }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }
             if (senders.isNotEmpty()) sb.append("\nSent by: ").append(senders.take(6).joinToString(", ") { "${it.key} (${it.value})" })
         }
-        if (c.key == UNKNOWN) sb.append("\nFiles from before Notification access was on, or from chats that were open or muted.")
+        if (c.byKind) sb.append("\nWho sent these is not known yet: export their chat from WhatsApp and share it to Sift (Add names from a chat).")
         return sb.toString()
     }
 
@@ -302,7 +320,7 @@ class WhatsAppActivity : Activity() {
         val sel = all.filter { it.path in selected }
         val known = all.count { it.known }
         status.text = if (chat == null)
-            "${Ui.count(all.size, "file")}  •  ${Ui.count(chats.count { !it.special }, "chat")}  •  sender known for $known"
+            "${Ui.count(all.size, "file")}  •  ${Ui.size(all.sumOf { it.size })}" + (if (known > 0) "  •  sender known for $known" else "")
         else "${Ui.count(shown.size, "file")}  •  ${Ui.size(shown.sumOf { it.size })}  •  selected ${sel.size} (${Ui.size(sel.sumOf { it.size })})"
         trashBtn.text = "Move to trash (${sel.size})"
         foreverBtn.text = "Delete forever (${sel.size})"
@@ -316,8 +334,9 @@ class WhatsAppActivity : Activity() {
     }
 
     private fun fromText(w: WhatsApp.WaFile) = when {
-        w.sent -> "Sent by you"
-        !w.known -> "Sender not known"
+        w.sent && w.chat != null -> if (w.isGroup) "Sent by you in ${w.chat}" else "Sent by you to ${w.chat}"
+        w.sent || w.sender == "You" -> "Sent by you"
+        !w.known -> "Received"
         w.isGroup && !w.sender.isNullOrBlank() -> "Sent by ${w.sender} in ${w.chat}"
         w.isGroup -> "In group ${w.chat}"
         else -> "From ${w.chat}"
@@ -393,7 +412,7 @@ class WhatsAppActivity : Activity() {
             h.badge.text = c.files.size.toString()
             h.badge.background = Ui.shape(this@WhatsAppActivity, if (c.special) Ui.MUTED else Color.parseColor("#16A34A"), 12)
             h.title.text = c.name
-            h.sub.text = (if (c.special) "" else if (c.isGroup) "Group  •  " else "Person  •  ") +
+            h.sub.text = (if (c.byKind) "Received  •  " else if (c.special) "" else if (c.isGroup) "Group  •  " else "Person  •  ") +
                 "${Ui.count(c.files.size, "file")}  •  ${Ui.size(c.bytes)}"
             val kinds = c.files.groupingBy { it.kind }.eachCount().entries.sortedByDescending { it.value }
             h.third.text = (if (c.last > 0) "Last ${whenText(c.last)}  •  " else "") +

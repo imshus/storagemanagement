@@ -61,6 +61,8 @@ class AudioActivity : Activity() {
     private lateinit var kindSpinner: Spinner
     private lateinit var sortSpinner: Spinner
     private lateinit var folderBar: LinearLayout
+    private lateinit var callBar: LinearLayout
+    private lateinit var callInfo: TextView
     private lateinit var folderInfo: TextView
     private lateinit var list: ListView
     private lateinit var emptyText: TextView
@@ -150,6 +152,19 @@ class AudioActivity : Activity() {
         folderBtns.addView(button("Save details (CSV)", false) { saveCsv() }, weight())
         folderBar.addView(folderBtns)
         head.addView(folderBar, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(6) })
+        // Call recordings list: put each person's recordings into a real folder with their name
+        callBar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Ui.shape(this@AudioActivity, Ui.SOFT, 12)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            visibility = View.GONE
+        }
+        callInfo = text("", 13f, Ui.INK).also { callBar.addView(it) }
+        val callBtns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        callBtns.addView(button("Move into name folders", true) { confirmNameFolders() }, weight())
+        callBtns.addView(button("Put back", false) { confirmPutBack() }, weight())
+        callBar.addView(callBtns)
+        head.addView(callBar, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(6) })
         val selBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         selBar.addView(button("Select all shown", false) {
             if (inFolderList) shownFolders.forEach { f -> f.clips.forEach { selected.add(it.path) } } else shown.forEach { selected.add(it.path) }
@@ -360,6 +375,11 @@ class AudioActivity : Activity() {
                     (c.contact?.lowercase(Locale.ROOT)?.contains(q) ?: false) || (c.number?.contains(q) ?: false))
         })
         folderBar.visibility = if (open != null) View.VISIBLE else View.GONE
+        val named = folders.filter { it.key != "Unknown caller" }
+        val inNameFolders = named.sumOf { f -> f.clips.count { inNameFolder(it, f) } }
+        callBar.visibility = if (inFolderList && q.isEmpty() && named.isNotEmpty()) View.VISIBLE else View.GONE
+        callInfo.text = "On the phone: ${Ui.count(inNameFolders, "recording")} of ${named.sumOf { it.clips.size }} " +
+            "are in a folder with the person's name (Call Recordings/<Name>/)."
         if (open != null) folderInfo.text = folderText(open)
         val want = if (inFolderList) folderAdapter else adapter
         if (list.adapter !== want) list.adapter = want
@@ -377,6 +397,51 @@ class AudioActivity : Activity() {
     }
 
     private fun selectedClips() = all.filter { it.path in selected }
+
+    private fun inNameFolder(c: Audio.Clip, f: Folder) = java.io.File(c.path).parentFile?.name == Audio.folderName(f.key)
+
+    private fun confirmNameFolders() {
+        val named = folders.filter { it.key != "Unknown caller" }
+        val todo = named.sumOf { f -> f.clips.count { !inNameFolder(it, f) } }
+        if (todo == 0) { toast("Every named recording is already in its person's folder"); return }
+        val unknown = folders.firstOrNull { it.key == "Unknown caller" }?.clips?.size ?: 0
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Move ${Ui.count(todo, "recording")} into name folders?")
+            .setMessage(
+                "Each person's recordings go into a folder with their name, for example Call Recordings/${named.first().name}/. " +
+                    "${Ui.count(named.size, "folder")} in all; nothing is deleted." +
+                    (if (unknown > 0) "\n\n${Ui.count(unknown, "recording")} with no name or number stay where they are." else "") +
+                    "\n\nThe Phone app's own list of call recordings may stop showing them. Put back undoes this.",
+            )
+            .setPositiveButton("Move") { _, _ -> runMove { Audio.moveIntoNameFolders(this, named.associate { it.key to it.clips }) } }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun confirmPutBack() {
+        val named = folders.filter { it.key != "Unknown caller" }
+        val clips = named.flatMap { f -> f.clips.filter { inNameFolder(it, f) } }
+        if (clips.isEmpty()) { toast("No recordings are in name folders"); return }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Put ${Ui.count(clips.size, "recording")} back?")
+            .setMessage("They move out of the name folders, back into the call recording folder, and the empty name folders are removed.")
+            .setPositiveButton("Put back") { _, _ -> runMove { Audio.putBack(this, clips) } }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun runMove(work: () -> String) {
+        status.text = "Moving recordings…"
+        Thread {
+            val msg = try { work() } catch (e: Exception) { "ERROR ${e.javaClass.simpleName}: ${e.message}" }
+            CleanLog.add(msg)
+            runOnUiThread {
+                toast(msg.substringAfter(": "))
+                selected.clear()
+                list.postDelayed({ load() }, 800)
+            }
+        }.start()
+    }
 
     private fun toggle(c: Audio.Clip) {
         if (!selected.remove(c.path)) selected.add(c.path)
