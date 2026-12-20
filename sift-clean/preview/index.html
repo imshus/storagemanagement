@@ -53,6 +53,17 @@
   .custom label { display:flex; justify-content:space-between; align-items:center; padding:10px 0; font-size:14px; border-bottom:1px solid var(--line); }
   .custom input { font:inherit; border:1px solid var(--line); border-radius:8px; padding:6px 8px; width:160px; color:var(--ink); }
   .custom .save { margin-top:12px; background:var(--accent); border-color:var(--accent); color:#fff; }
+  .sum small { font-size:13px; color:var(--muted); } .big2 { font-size:22px; font-weight:700; margin-top:2px; }
+  #asort { margin:12px 0; }
+  .num { font-variant-numeric:tabular-nums; white-space:nowrap; font-size:14px; }
+  #alist .row { gap:10px; } #alist .row .t { min-width:0; } #alist.list { padding:4px 14px; }
+  .meta { text-align:right; font-size:13px; } .meta b { display:block; font-weight:600; font-size:14px; }
+  .rank { width:30px; height:30px; border-radius:50%; background:var(--soft); color:var(--accent); display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:700; flex:none; }
+  .search { width:100%; padding:12px 14px; border:1px solid var(--line); border-radius:12px; font:inherit; font-size:14px; background:#fff; color:var(--ink); margin-bottom:12px; outline:none; }
+  .search:focus { border-color:var(--accent); }
+  #alist .row { cursor:pointer; }
+  .none { text-align:center; color:var(--muted); font-size:14px; padding:18px 0; }
+  .rec .t b { font-size:14px; } .rec .t span { font-variant-numeric:tabular-nums; }
 </style>
 </head>
 <body>
@@ -95,6 +106,22 @@
       </div>
     </section>
 
+    <section class="view" id="audio">
+      <input class="search" id="asearch" type="search" placeholder="Search name" aria-label="Search name" autocomplete="off">
+      <div class="card sum"><small>Call recordings</small><div class="big2" id="asum"></div></div>
+      <div class="chips" data-group id="asort">
+        <button class="chip on" data-sort="count">Most recordings</button>
+        <button class="chip" data-sort="size">Largest</button>
+      </div>
+      <div class="card list" id="alist"></div>
+    </section>
+
+    <section class="view" id="adetail">
+      <div class="devbar"><button class="back" id="aback" aria-label="Back">&#8592;</button><b id="aname"></b></div>
+      <div class="card sum"><div class="big2" id="adsum"></div></div>
+      <div class="card list" id="drec"></div>
+    </section>
+
     <section class="view" id="trash">
       <h2>Removed in the last 7 days</h2>
       <div class="grid">
@@ -129,6 +156,7 @@
 
   <nav>
     <button class="on" data-view="home">Home</button>
+    <button data-view="audio">Audio</button>
     <button data-view="trash">Trash</button>
     <button data-view="settings">Settings</button>
   </nav>
@@ -178,6 +206,56 @@
     else next.textContent = 'Next run: ' + when.toLocaleString('en-US', { month:'short', day:'numeric', hour:'numeric', minute:'2-digit' });
     document.querySelector('main').scrollTo({ top: 0, behavior: 'smooth' });
   };
+
+  const calls = [
+    ['Aarav', 86, 412], ['Meera', 64, 640], ['Kabir', 51, 236],
+    ['Ishita', 47, 520], ['Rohan', 33, 118], ['Ananya', 29, 305],
+    ['Vikram', 18, 96], ['Saanvi', 12, 210], ['+91 98100 00009', 7, 41],
+  ];
+  const fmt = mb => mb >= 1024 ? (mb / 1024).toFixed(1) + ' GB' : mb + ' MB';
+  const alist = document.getElementById('alist');
+  let sortKey = 'count', query = '';
+  function renderAudio() {
+    const key = sortKey === 'size' ? 2 : 1;
+    const rows = [...calls].filter(r => r[0].toLowerCase().includes(query)).sort((a, b) => b[key] - a[key]);
+    alist.innerHTML = rows.length ? rows.map((r, i) =>
+      `<div class="row" data-name="${r[0]}"><span class="rank">${i + 1}</span><div class="t"><b class="num">${r[0]}</b></div>` +
+      `<div class="meta"><b>${fmt(r[2])}</b><span style="color:var(--muted)">${r[1]} recordings</span></div>` +
+      `<button class="sw" role="switch" aria-checked="false" aria-label="Clean ${r[0]}"></button></div>`).join('')
+      : '<div class="none">No match</div>';
+    alist.querySelectorAll('.sw').forEach(sw => sw.onclick = e => {
+      e.stopPropagation();
+      sw.setAttribute('aria-checked', sw.getAttribute('aria-checked') !== 'true');
+    });
+    alist.querySelectorAll('.row').forEach(r => r.onclick = () => openContact(r.dataset.name));
+  }
+  function openContact(name) {
+    const c = calls.find(x => x[0] === name);
+    document.getElementById('aname').textContent = name;
+    document.getElementById('adsum').textContent = c[1] + ' recordings, ' + fmt(c[2]);
+    const avgKb = c[2] * 1024 / c[1];
+    let seed = name.length * 7 + c[1], out = '';
+    const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
+    const d = new Date(2026, 11, 17, 18, 40);
+    for (let i = 0; i < c[1]; i++) {
+      const dur = Math.round(40 + rnd() * 900), kb = Math.round(avgKb * (0.6 + rnd() * 0.8));
+      const when = d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+      out += `<div class="row rec"><div class="t"><b>${when}</b><span>${Math.floor(dur / 60)}:${String(dur % 60).padStart(2, '0')}</span></div>` +
+             `<div class="meta"><b>${kb >= 1024 ? (kb / 1024).toFixed(1) + ' MB' : kb + ' KB'}</b></div>` +
+             `<button class="sw" role="switch" aria-checked="false" aria-label="Select recording"></button></div>`;
+      d.setMinutes(d.getMinutes() - Math.round(300 + rnd() * 2200));
+    }
+    document.getElementById('drec').innerHTML = out;
+    document.querySelectorAll('#drec .sw').forEach(sw => sw.onclick = () => sw.setAttribute('aria-checked', sw.getAttribute('aria-checked') !== 'true'));
+    show('adetail');
+    document.querySelector('main').scrollTo({ top: 0 });
+  }
+  document.getElementById('aback').onclick = () => show('audio');
+  document.getElementById('asearch').addEventListener('input', e => { query = e.target.value.trim().toLowerCase(); renderAudio(); });
+  document.getElementById('asum').textContent =
+    calls.reduce((n, r) => n + r[1], 0) + ' recordings, ' + fmt(calls.reduce((n, r) => n + r[2], 0));
+  document.querySelectorAll('#asort .chip').forEach(c => c.addEventListener('click', () => { sortKey = c.dataset.sort; renderAudio(); }));
+  renderAudio();
 </script>
 </body>
 </html>

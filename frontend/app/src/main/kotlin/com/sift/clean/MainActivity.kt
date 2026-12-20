@@ -44,7 +44,8 @@ import java.util.concurrent.Executors
  */
 class MainActivity : Activity() {
 
-    private enum class Tab { HOME, TRASH, SETTINGS, DEV }
+    private enum class Tab { HOME, AUDIO, TRASH, SETTINGS, DEV }
+    private val calls = CallsTab(this)
 
     private var tab = Tab.HOME
     private lateinit var views: Map<Tab, View>
@@ -111,6 +112,7 @@ class MainActivity : Activity() {
         column.addView(content, LinearLayout.LayoutParams(MATCH, 0, 1f))
         views = mapOf(
             Tab.HOME to buildHome(),
+            Tab.AUDIO to calls.build(),
             Tab.TRASH to buildTrash(),
             Tab.SETTINGS to buildSettings(),
             Tab.DEV to buildDev(),
@@ -119,7 +121,7 @@ class MainActivity : Activity() {
 
         column.addView(View(this).apply { setBackgroundColor(Ui.LINE) }, LinearLayout.LayoutParams(MATCH, dp(1)))
         val nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Color.WHITE) }
-        for ((t, name) in listOf(Tab.HOME to "Home", Tab.TRASH to "Trash", Tab.SETTINGS to "Settings")) {
+        for ((t, name) in listOf(Tab.HOME to "Home", Tab.AUDIO to "Audio", Tab.TRASH to "Trash", Tab.SETTINGS to "Settings")) {
             val b = text(name, 13f, Ui.MUTED).apply {
                 gravity = Gravity.CENTER
                 setPadding(0, dp(12), 0, dp(14))
@@ -181,6 +183,7 @@ class MainActivity : Activity() {
         }
         loadWhatsApp()
         if (tab == Tab.TRASH) loadTrash()
+        if (tab == Tab.AUDIO) calls.load(force = true)
     }
 
     override fun onDestroy() {
@@ -190,7 +193,12 @@ class MainActivity : Activity() {
 
     @Deprecated("Back from Logs goes to Settings")
     override fun onBackPressed() {
-        if (tab == Tab.DEV) show(Tab.SETTINGS) else super.onBackPressed()
+        when {
+            tab == Tab.DEV -> show(Tab.SETTINGS)
+            tab == Tab.AUDIO && calls.back() -> {}
+            tab == Tab.AUDIO -> show(Tab.HOME)
+            else -> super.onBackPressed()
+        }
     }
 
     private fun show(t: Tab) {
@@ -206,6 +214,7 @@ class MainActivity : Activity() {
             Tab.TRASH -> loadTrash()
             Tab.SETTINGS -> refreshPerms()
             Tab.DEV -> loadLog()
+            Tab.AUDIO -> calls.load()
             Tab.HOME -> {}
         }
     }
@@ -748,7 +757,6 @@ class MainActivity : Activity() {
         waList.removeAllViews()
         (waText.parent as? ViewGroup)?.removeView(waText)
         waList.addView(waText)
-        val on = WhatsApp.accessOn(this)
         val desc = getSharedPreferences("clean", Context.MODE_PRIVATE).getBoolean("home_wa_desc", true)
         val top = (if (desc) waChats.sortedByDescending { it.second } else waChats.sortedBy { it.second }).take(6)
         for ((chat, n) in top) {
@@ -973,9 +981,6 @@ class MainActivity : Activity() {
             startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
         }
         permRow(list, "Notifications, photos and audio", { notifOk() && galleryOk() && audioOk() }) { requestRuntimePerms() }
-        permRow(list, "Optional: WhatsApp sender names (Notification access)", { WhatsApp.accessOn(this) }) {
-            try { startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } catch (_: Exception) { openWhatsApp(null) }
-        }
         permRow(list, "Exact alarms", { Scheduler.canExact(this) }) {
             if (Build.VERSION.SDK_INT >= 31) {
                 startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))

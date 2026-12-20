@@ -72,7 +72,6 @@ class WhatsAppActivity : Activity() {
     private val fileSorts = listOf("Newest first", "Oldest first", "Biggest first", "Smallest first")
 
     private lateinit var status: TextView
-    private lateinit var accessBox: LinearLayout
     private lateinit var search: EditText
     private lateinit var sortSpinner: Spinner
     private lateinit var chatBar: LinearLayout
@@ -104,37 +103,9 @@ class WhatsAppActivity : Activity() {
         head.addView(text("WhatsApp", 22f, Ui.INK, bold = true))
         status = text("Reading WhatsApp folders…", 13f, Ui.MUTED).also { head.addView(it) }
 
-        accessBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = Ui.shape(this@WhatsAppActivity, Ui.SOFT, 12)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-        }
-        // Optional: without it files are grouped by kind; with it, by person or group.
-        accessBox.addView(text(
-            "Names come from chats you export from WhatsApp (button above). Optional: Notification access names new files by itself (tap here).",
-            12f, Ui.MUTED,
-        ))
-        accessBox.setOnClickListener {
-            AlertDialog.Builder(this)
-                .setTitle("Who sent it (optional)")
-                .setMessage(
-                    "Sift can read WhatsApp notifications to note which person or group sent each new file. Message text is never saved " +
-                        "and nothing is uploaded. Only files that arrive after you turn it on get a name.\n\n" +
-                        "If Android says \"Restricted setting\": App info, ⋮ (top right), Allow restricted settings, then try again.",
-                )
-                .setPositiveButton("Turn on") { _, _ ->
-                    try { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } catch (_: Exception) { toast("Open Settings > Notifications > Notification access") }
-                }
-                .setNeutralButton("App info") { _, _ ->
-                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
-                }
-                .setNegativeButton("Not now", null)
-                .show()
-        }
-        head.addView(button("Add names from a chat (no permission)", true) {
+        head.addView(button("Add names from a chat", true) {
             startActivity(Intent(this, ChatImportActivity::class.java))
         }, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(8) })
-        head.addView(accessBox, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(6) })
 
         search = EditText(this).apply {
             hint = "Search person, group or file name"
@@ -193,7 +164,6 @@ class WhatsAppActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        accessBox.visibility = if (WhatsApp.accessOn(this)) View.GONE else View.VISIBLE
         load()
     }
 

@@ -28,8 +28,8 @@ android {
         applicationId = "com.sift.clean"
         minSdk = 26
         targetSdk = 35
-        versionCode = 16
-        versionName = "1.6-chatimport"
+        versionCode = 18
+        versionName = "1.8"
         buildConfigField("String", "BACKEND_URL", "\"$backendUrl\"")
     }
 
