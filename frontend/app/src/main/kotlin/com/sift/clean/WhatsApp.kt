@@ -165,9 +165,11 @@ object WhatsApp {
         val raw = allMedia()
         match(store, raw.filter { !it.third && it.first.path !in known }, known)
         val links = store.waFiles()
+        val names = WaContacts.names(ctx) // numbers become the names saved on the phone
+        fun named(s: String) = WaTitle.clean(s).let { names?.of(it) ?: it }
         return raw.map { (f, kind, sent) ->
             val l = links[f.path]
-            WaFile(f.path, f.length(), f.lastModified(), kind, sent, l?.chat?.let { WaTitle.clean(it) }, l?.isGroup ?: false, l?.sender)
+            WaFile(f.path, f.length(), f.lastModified(), kind, sent, l?.chat?.let { if (l.isGroup) WaTitle.clean(it) else named(it) }, l?.isGroup ?: false, l?.sender?.let { named(it) })
         }.sortedByDescending { it.modified }
     }
 
@@ -245,6 +247,52 @@ object WhatsApp {
             bySender[sender] = (bySender[sender] ?: 0) + 1
         }
         return ImportResult(chat, isGroup, named, missing, bySender, p.omitted, p.lines)
+    }
+
+    // ------------------------------------------------- auto delete per chat
+
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("clean", Context.MODE_PRIVATE)
+
+    private fun savedAuto(ctx: Context): Set<String> = prefs(ctx).getStringSet("auto_chats", null)?.toSet() ?: emptySet()
+
+    private fun nameNow(ctx: Context): (String) -> String = WaContacts.names(ctx).let { n -> { s -> n?.of(s) ?: s } }
+
+    /** Chats switched on for auto delete (WaAuto keys). Kept on the phone only. Outside the main thread. */
+    fun autoOn(ctx: Context): Set<String> = savedAuto(ctx).let { if (it.isEmpty()) it else WaAuto.resolve(it, nameNow(ctx)) }
+
+    @Synchronized
+    fun setAuto(ctx: Context, key: String, on: Boolean) {
+        prefs(ctx).edit().putStringSet("auto_chats", WaAuto.change(savedAuto(ctx), key, on, nameNow(ctx))).apply()
+    }
+
+    /** What the automatic clean would do with the files of the chats in [on]. */
+    class AutoPlan(val go: List<WaFile>, val counts: Map<WaAuto.Verdict, Int>)
+
+    fun autoPlan(ctx: Context, files: List<WaFile>, on: Set<String>): AutoPlan {
+        val mine = files.filter { w -> w.chat != null && WaAuto.canSwitch(w.chat) && WaAuto.key(w.chat, w.isGroup) in on }
+        if (mine.isEmpty()) return AutoPlan(emptyList(), emptyMap())
+        val photos = if (mine.any { it.kind == "image" }) Engine.catalog(ctx).second.associateBy { it.path } else emptyMap()
+        val docs = if (mine.any { it.kind == "document" }) Docs.items(ctx, Docs.scan(ctx)).associateBy { it.doc.path } else emptyMap()
+        val kept = Rules.keptFiles(ctx)
+        val now = System.currentTimeMillis()
+        val go = ArrayList<WaFile>()
+        val counts = HashMap<WaAuto.Verdict, Int>()
+        for (w in mine) {
+            val photo = photos[w.path]
+            val read = when (w.kind) {
+                "image" -> when {
+                    photo == null || !photo.labeled -> WaAuto.Read.NOT_YET
+                    listOf("id_card", "document").any { (photo.scores[it] ?: 0.0) >= Rules.PROTECT_AT } -> WaAuto.Read.IMPORTANT
+                    else -> WaAuto.Read.FINE
+                }
+                "document" -> docs[w.path]?.label.let { if (it == null) WaAuto.Read.NOT_YET else if (it.important) WaAuto.Read.IMPORTANT else WaAuto.Read.FINE }
+                else -> WaAuto.Read.NOT_NEEDED
+            }
+            val v = WaAuto.verdict(w.sent || w.sender == "You", now - w.modified, Rules.FILE_MIN_AGE_MS, w.path in kept || photo?.kept == true, read)
+            counts[v] = (counts[v] ?: 0) + 1
+            if (v == WaAuto.Verdict.GO) go.add(w)
+        }
+        return AutoPlan(go, counts)
     }
 
     // ------------------------------------------------------------ remove

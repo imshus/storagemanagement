@@ -1,6 +1,7 @@
 package com.sift.clean
 
 import android.app.Activity
+import android.Manifest
 import android.app.AlertDialog
 import android.app.Dialog
 import android.content.ContentUris
@@ -48,6 +49,7 @@ import java.util.concurrent.Executors
 class WhatsAppActivity : Activity() {
 
     companion object {
+        private const val CONTACTS = 9
         const val EXTRA_CHAT = "chat"
         /** Opens one folder: GROUPS or PEOPLE. */
         const val EXTRA_SHOW = "show"
@@ -58,6 +60,7 @@ class WhatsAppActivity : Activity() {
     class Chat(val key: String, val files: List<WhatsApp.WaFile>) {
         val isGroup: Boolean = files.any { it.isGroup }
         val name: String get() = key
+        val auto: String get() = WaAuto.key(key, isGroup)
         val bytes: Long = files.sumOf { it.size }
         val last: Long = files.maxOfOrNull { it.modified } ?: 0L
     }
@@ -75,6 +78,11 @@ class WhatsAppActivity : Activity() {
 
     private lateinit var status: TextView
     private lateinit var accessBox: LinearLayout
+    private lateinit var contactsBox: TextView
+    /** Chats with auto delete on. */
+    private var autoOn: Set<String> = emptySet()
+    private lateinit var chatAuto: LinearLayout
+    private lateinit var chatToggle: Toggle
     private lateinit var accessText: TextView
     private lateinit var search: EditText
     private lateinit var sortSpinner: Spinner
@@ -135,6 +143,14 @@ class WhatsAppActivity : Activity() {
         }
         accessText = text("", 12f, Ui.INK).also { accessBox.addView(it) }
         head.addView(accessBox, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(6) })
+        // Numbers become the names saved in the phone's contacts.
+        contactsBox = text("", 13f, Ui.ACCENT, bold = true).apply {
+            background = Ui.shape(this@WhatsAppActivity, Ui.SOFT, 12, Ui.ACCENT)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            visibility = View.GONE
+            setOnClickListener { askContacts() }
+        }
+        head.addView(contactsBox, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(6) })
 
         search = EditText(this).apply {
             hint = "Search person, group or file name"
@@ -161,6 +177,10 @@ class WhatsAppActivity : Activity() {
             visibility = View.GONE
         }
         chatInfo = text("", 13f, Ui.INK).also { chatBar.addView(it) }
+        chatAuto = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(8), 0, dp(4)) }
+        chatAuto.addView(text("Auto delete this chat", 14f, Ui.INK, bold = true), LinearLayout.LayoutParams(0, WRAP, 1f))
+        chatToggle = Toggle(this).also { chatAuto.addView(it) }
+        chatBar.addView(chatAuto)
         val chatBtns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         chatBtns.addView(button("‹ Back", false) { closeChat() }, weight())
         chatBtns.addView(button("Select all", false) { shown.forEach { selected.add(it.path) }; selectionChanged() }, weight())
@@ -207,6 +227,34 @@ class WhatsAppActivity : Activity() {
         else "Name new files automatically: turn on Notification access for Sift (tap here)."
         accessText.setTextColor(if (on) Ui.GOOD else Ui.ACCENT)
         accessBox.isClickable = !on
+        load()
+    }
+
+    private fun askContacts() {
+        val p = getSharedPreferences("clean", Context.MODE_PRIVATE)
+        // After "Don't allow" twice Android shows no question any more: open App info instead.
+        if (p.getBoolean("contacts_asked", false) && !shouldShowRequestPermissionRationale(Manifest.permission.READ_CONTACTS)) {
+            toast("Open Permissions › Contacts › Allow")
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Show names instead of numbers")
+            .setMessage(
+                "WhatsApp's backup has phone numbers, not the names you saved. With Contacts allowed, Sift shows the saved name.\n\n" +
+                    "Contacts are only read on this phone. They are not saved by Sift and never uploaded.",
+            )
+            .setPositiveButton("Continue") { _, _ ->
+                requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), CONTACTS)
+            }
+            .setNegativeButton("Not now", null)
+            .show()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != CONTACTS || grantResults.isEmpty()) return
+        getSharedPreferences("clean", Context.MODE_PRIVATE).edit().putBoolean("contacts_asked", true).apply()
         load()
     }
 
@@ -296,7 +344,8 @@ class WhatsAppActivity : Activity() {
     private fun load() {
         Thread {
             val files = try { WhatsApp.files(this) } catch (e: Exception) { CleanLog.add("WHATSAPP: ${e.message}"); emptyList() }
-            runOnUiThread { show(files) }
+            val on = WhatsApp.autoOn(this)
+            runOnUiThread { autoOn = on; show(files) }
         }.start()
     }
 
@@ -304,9 +353,63 @@ class WhatsAppActivity : Activity() {
         all = files
         selected.retainAll(all.map { it.path }.toSet())
         // Only people and groups are listed; files with no name yet are just counted.
+        val numbers = all.filter { it.known }.flatMap { listOfNotNull(if (it.isGroup) null else it.chat, it.sender) }.filter { WaNames.isNumber(it) }.toSet().size
+        contactsBox.visibility = if (numbers > 0 && !WaContacts.allowed(this)) View.VISIBLE else View.GONE
+        contactsBox.text = "${Ui.count(numbers, "person", "people")} shown as a number. Tap to show the names from your contacts"
         chats = all.filter { it.known }.groupBy { it.chat!! }.map { (k, v) -> Chat(k, v) }
         if (chat != null && chats.none { it.key == chat }) chat = if (intent.hasExtra(EXTRA_CHAT)) chat else null
         applyFilter()
+    }
+
+    // -------------------------------------------------------- auto delete
+
+    /** Shows the switch of one chat as it is now and listens to it. */
+    private fun bindAuto(t: Toggle, c: Chat) {
+        t.onChange = null
+        t.checked = c.auto in autoOn
+        t.onChange = { on -> if (on) askAuto(t, c) else setAuto(c, false) }
+    }
+
+    private fun setAuto(c: Chat, on: Boolean) {
+        autoOn = if (on) autoOn + c.auto else autoOn - c.auto
+        selectionChanged()
+        chats.firstOrNull { it.key == chat }?.let { bindAuto(chatToggle, it) }
+        Thread { WhatsApp.setAuto(applicationContext, c.auto, on) }.start()
+        CleanLog.add("auto delete ${if (on) "on" else "off"}: one WhatsApp ${if (c.isGroup) "group" else "person"}")
+    }
+
+    /** Switching on asks first, with what would go now and what stays. */
+    private fun askAuto(t: Toggle, c: Chat) {
+        t.isEnabled = false
+        Thread {
+            val plan = try { WhatsApp.autoPlan(this, c.files, setOf(c.auto)) } catch (e: Exception) { CleanLog.add("WHATSAPP: ${e.javaClass.simpleName}"); null }
+            val off = Scheduler.freq(this) == Scheduler.Freq.OFF
+            val test = Rules.dryRun(this)
+            runOnUiThread {
+                t.isEnabled = true
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val back = { bindAuto(t, c); selectionChanged() }
+                if (plan == null) { toast("Could not check this chat. Try again"); back(); return@runOnUiThread }
+                val n = plan.counts
+                val unread = n[WaAuto.Verdict.NOT_READ] ?: 0
+                AlertDialog.Builder(this)
+                    .setTitle("Auto delete: ${c.name}?")
+                    .setMessage(
+                        "Every automatic clean moves the files you received in this ${if (c.isGroup) "group" else "chat"} to the trash once they are more than 1 day old: " +
+                            "photos of people too, videos, voice notes, audio, documents and stickers. You can restore them for 7 days; then they are deleted for good.\n\n" +
+                            "Ready to go now: ${Ui.count(plan.go.size, "file")} (${Ui.size(plan.go.sumOf { it.size })})" +
+                            (if (unread > 0) "\nWaiting until the AI has read them: $unread" else "") +
+                            "\n\nAlways stay: files you sent, ID cards and photos of documents, documents marked Important, and files you restored. " +
+                            "Your WhatsApp messages are not touched." +
+                            (if (off) "\n\nThe automatic clean is off now: choose a time on Home, under How often." else "") +
+                            (if (test) "\n\nTest mode is on (Settings), so nothing is moved until you switch it off." else ""),
+                    )
+                    .setPositiveButton("Turn on") { _, _ -> setAuto(c, true) }
+                    .setNegativeButton("Cancel") { _, _ -> back() }
+                    .setOnCancelListener { back() }
+                    .show()
+            }
+        }.start()
     }
 
     private fun openFolder(which: Int) {
@@ -383,7 +486,11 @@ class WhatsAppActivity : Activity() {
         sortSpinner.visibility = if (atFolders) View.GONE else View.VISIBLE
         chatBar.visibility = if (chat != null) View.VISIBLE else View.GONE
         bottom.visibility = if (chat != null) View.VISIBLE else View.GONE
-        if (open != null) chatInfo.text = chatText(open)
+        if (open != null) {
+            chatInfo.text = chatText(open)
+            chatAuto.visibility = if (WaAuto.canSwitch(open.name)) View.VISIBLE else View.GONE
+            bindAuto(chatToggle, open)
+        }
         val want = if (atFolders) folderAdapter else if (chat == null) chatAdapter else fileAdapter
         if (list.adapter !== want) list.adapter = want
         val empty = if (atFolders) false else if (chat == null) shownChats.isEmpty() else shown.isEmpty()
@@ -501,7 +608,7 @@ class WhatsAppActivity : Activity() {
 
     // --------------------------------------------------------------- rows
 
-    private class Holder(val check: CheckBox, val badge: TextView, val img: ImageView, val title: TextView, val sub: TextView, val third: TextView) {
+    private class Holder(val check: CheckBox, val badge: TextView, val img: ImageView, val title: TextView, val sub: TextView, val third: TextView, val auto: View?, val toggle: Toggle?) {
         /** The file this row shows now: a picture that loads late for another file is dropped. */
         var path = ""
     }
@@ -520,6 +627,8 @@ class WhatsAppActivity : Activity() {
             h.badge.background = Ui.shape(this@WhatsAppActivity, if (groups) Color.parseColor("#16A34A") else Ui.ACCENT, 12)
             h.title.text = if (groups) "Groups" else "People"
             h.sub.text = "${Ui.count(inside.sumOf { it.files.size }, "file")}  •  ${Ui.size(inside.sumOf { it.bytes })}"
+            val on = inside.count { it.auto in autoOn }
+            if (on > 0) h.sub.text = "${h.sub.text}  •  auto delete on for $on"
             h.third.text = if (inside.isEmpty()) "No names yet" else sortChats(inside).take(3).joinToString(", ") { it.name }
             return row
         }
@@ -530,9 +639,11 @@ class WhatsAppActivity : Activity() {
         override fun getItem(position: Int) = shownChats[position]
         override fun getItemId(position: Int) = position.toLong()
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-            val row = convertView ?: makeRow(chatRow = true)
+            val row = convertView ?: makeRow(chatRow = true, withSwitch = true)
             val h = row.tag as Holder
             val c = shownChats[position]
+            h.auto?.visibility = if (WaAuto.canSwitch(c.name)) View.VISIBLE else View.INVISIBLE
+            h.toggle?.let { bindAuto(it, c) }
             h.badge.text = c.files.size.toString()
             h.badge.background = Ui.shape(this@WhatsAppActivity, Color.parseColor("#16A34A"), 12)
             h.title.text = c.name
@@ -580,7 +691,7 @@ class WhatsAppActivity : Activity() {
         h.img.setOnClickListener { view(w) }
     }
 
-    private fun makeRow(chatRow: Boolean): View {
+    private fun makeRow(chatRow: Boolean, withSwitch: Boolean = false): View {
         val r = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -607,8 +718,17 @@ class WhatsAppActivity : Activity() {
         texts.addView(sub)
         texts.addView(third)
         r.addView(texts, LinearLayout.LayoutParams(0, WRAP, 1f))
-        if (chatRow) r.addView(text("›", 22f, Ui.MUTED).apply { setPadding(dp(8), 0, dp(4), 0) })
-        r.tag = Holder(check, badge, img, title, sub, third)
+        var auto: LinearLayout? = null
+        var toggle: Toggle? = null
+        if (withSwitch) {
+            // Not focusable: a focusable view inside a list row would stop taps on the row.
+            toggle = Toggle(this).apply { isFocusable = false }
+            auto = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(10), 0, 0, 0) }
+            auto.addView(text("Auto delete", 10f, Ui.MUTED).apply { setPadding(0, 0, 0, dp(3)) }, LinearLayout.LayoutParams(WRAP, WRAP))
+            auto.addView(toggle, LinearLayout.LayoutParams(WRAP, WRAP))
+            r.addView(auto, LinearLayout.LayoutParams(WRAP, WRAP))
+        } else if (chatRow) r.addView(text("›", 22f, Ui.MUTED).apply { setPadding(dp(8), 0, dp(4), 0) })
+        r.tag = Holder(check, badge, img, title, sub, third, auto, toggle)
         return r
     }
 

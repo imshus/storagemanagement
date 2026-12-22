@@ -45,7 +45,7 @@ class WaBackupActivity : Activity() {
         box.addView(text("Names from WhatsApp backup", 22f, Ui.INK, bold = true))
         box.addView(text(
             "WhatsApp saves your chats on this phone every night. With your key, Sift reads from that backup who sent each file, " +
-                "in every chat and group, old files too.\n\nIt all happens on this phone: only file name, chat and sender are kept. " +
+                "in every chat and group, old files too. People show by their saved name once you allow Contacts on the WhatsApp screen.\n\nIt all happens on this phone: only file name, chat and sender are kept. " +
                 "No messages are saved, and nothing is uploaded.",
             14f, Ui.MUTED,
         ).apply { setPadding(0, dp(10), 0, dp(10)) })

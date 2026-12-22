@@ -360,7 +360,7 @@ object Engine {
                 back.add(orig.path)
                 done.add(t.file.path)
                 if (h != null) { store.keep(h); keptHashes.add(h) }
-                if (t.kind in Audio.KINDS || t.kind in Docs.KINDS) keptPaths.add(orig.path)
+                if (t.kind in Audio.KINDS || t.kind in Docs.KINDS || t.kind.startsWith("whatsapp_")) keptPaths.add(orig.path)
             } else {
                 failed++
             }
@@ -481,8 +481,21 @@ object Engine {
         return sb.toString()
     }
 
-    /** The scheduled clean: photos by the AI rules, then the audio and document kinds switched on. */
-    fun cleanAll(ctx: Context): String = cleanByRules(ctx) + "\n" + cleanFiles(ctx)
+    /** The scheduled clean: photos by the AI rules, then the audio and document kinds and the WhatsApp chats switched on. */
+    fun cleanAll(ctx: Context): String = cleanByRules(ctx) + "\n" + cleanFiles(ctx) + "\n" + cleanChats(ctx)
+
+    /** Moves files received in the WhatsApp chats switched on to SiftTrash (see WaAuto for what stays). */
+    private fun cleanChats(ctx: Context): String {
+        val on = WhatsApp.autoOn(ctx)
+        if (on.isEmpty()) return "CHATS CLEAN: no WhatsApp chats switched on"
+        val plan = WhatsApp.autoPlan(ctx, WhatsApp.files(ctx), on)
+        // Counts only: chat names do not go into the log.
+        val head = "chats=${on.size} ${plan.counts}"
+        if (Rules.dryRun(ctx)) return "CHATS CLEAN (TEST MODE, nothing moved): would move ${plan.go.size}, $head"
+        val (moved, failed) = if (plan.go.isEmpty()) 0 to 0 else moveFiles(ctx, plan.go.map { it.file to "whatsapp_${it.kind}" })
+        if (moved > 0) ServerSync.report(ctx, "clean_run", moved, failed = failed)
+        return "CHATS CLEAN: moved=$moved failed=$failed, $head"
+    }
 
     /**
      * Moves audio and documents of the kinds switched on to SiftTrash. Documents need an AI kind

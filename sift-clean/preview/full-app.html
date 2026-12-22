@@ -98,7 +98,7 @@
 </style>
 </head>
 <body>
-<div class="note">Sift Clean 2.5: every screen of the Android app, with sample data. Click around like on the phone, or jump to a screen:</div>
+<div class="note">Sift Clean 2.7: every screen of the Android app, with sample data. Click around like on the phone, or jump to a screen:</div>
 <div class="jump" id="jump"></div>
 
 <div class="phone">
@@ -222,6 +222,7 @@
 
     <section class="view" id="wachat">
       <div class="card sum"><small id="wctype"></small><div class="big2" id="wcsum"></div></div>
+      <div class="card" id="wcauto" style="display:flex;align-items:center;justify-content:space-between"></div>
       <div class="tools">
         <select aria-label="Sort"><option>Newest first</option><option>Oldest first</option><option>Biggest first</option><option>Smallest first</option></select>
         <button class="link" data-selall="wcfiles">Select all</button>
@@ -373,7 +374,7 @@ function tab(id) { stack = ['home']; if (id !== 'home') stack.push(id); render(i
 $('#hback').onclick = back;
 $$('#nav button').forEach(b => b.onclick = () => tab(b.dataset.tab));
 document.addEventListener('click', e => {
-  const au = e.target.closest('[data-auto]'); if (au) { if (au.getAttribute('aria-checked') === 'true') au.setAttribute('aria-checked', 'false'); else { autoPick = au; modal('auto', au.dataset.auto); } return; }
+  const au = e.target.closest('[data-auto]'); if (au) { if (au.getAttribute('aria-checked') === 'true') { au.setAttribute('aria-checked', 'false'); autoSet.delete(au.dataset.auto); } else { autoPick = au; modal('auto', au.dataset.auto); } return; }
   const g = e.target.closest('[data-go]'); if (g) { go(g.dataset.go, g.dataset.arg); return; }
   const m = e.target.closest('[data-modal]'); if (m) { modal(m.dataset.modal); return; }
   const t = e.target.closest('[data-toast]'); if (t) { toast(t.dataset.toast); return; }
@@ -403,7 +404,8 @@ function updateBar() {
 /* ---------- home ---------- */
 const rules = [['Wishes / good morning', 72, true], ['God / religious', 24, true], ['Memes / forwards', 41, true], ['Festival greetings', 25, true],
   ['Food photos', 19, true], ['Nature photos', 33, true], ['Screenshots', 76, false], ['Other', 12, false]];
-const autoSw = name => `<button class="sw" role="switch" aria-checked="false" aria-label="Auto delete ${name}" data-auto="${name}"></button>`;
+const autoSet = new Set();
+const autoSw = name => `<button class="sw" role="switch" aria-checked="${autoSet.has(name)}" aria-label="Auto delete ${name}" data-auto="${name}"></button>`;
 const ruleRow = r => `<div class="row"><div class="t"><b>${r[0]}</b><span>${r[1]} photos</span></div><button class="sw" role="switch" aria-checked="${r[2]}" aria-label="${r[0]}"></button></div>`;
 $('#rules').innerHTML = rules.map(ruleRow).join('');
 $('#keep').innerHTML = `<div class="row tap" data-go="photos" data-arg="camera"><div class="t"><b>Camera</b><span>2,148 photos  •  never deleted</span></div><span class="ok">Always kept</span></div>` +
@@ -533,11 +535,12 @@ open.wa = type => {
   $('#walist').innerHTML = chats.filter(c => c[1] === type).map(c => {
     const kind = c[1], ico = kind === 'group' ? `<div class="ico grp">GRP</div>` : kind === 'kind' || kind === 'sent' ? `<div class="ico kind">${kind === 'sent' ? 'YOU' : c[0].slice(2, 5).toUpperCase()}</div>` : `<div class="ico">${c[0].slice(0, 2).toUpperCase()}</div>`;
     const sub = kind === 'group' ? 'Group' : kind === 'person' ? 'Person' : kind === 'sent' ? 'Files you sent' : 'Sender not known';
-    return `<div class="row tap" data-type="${kind}" data-go="wachat" data-arg="${c[0]}">${ico}<div class="t"><b>${chatLabel(c)}</b><span>${sub}  •  ${c[2]} files</span></div><div class="meta"><b>${fmt(c[3])}</b></div><span class="go">›</span></div>`;
+    return `<div class="row tap" data-type="${kind}" data-go="wachat" data-arg="${c[0]}">${ico}<div class="t"><b>${chatLabel(c)}</b><span>${sub}  •  ${c[2]} files</span></div><div class="meta"><b>${fmt(c[3])}</b>Auto delete</div>${autoSw(c[0])}</div>`;
   }).join('');
   return type === 'group' ? 'WhatsApp groups' : 'WhatsApp people';
 };
 open.wachat = name => {
+  $('#wcauto').innerHTML = `<b>Auto delete this chat</b>${autoSw(name)}`;
   const c = chats.find(x => x[0] === name) || chats[0];
   $('#wctype').textContent = c[1] === 'group' ? 'Group' : c[1] === 'person' ? 'Person' : c[1] === 'sent' ? 'Sent by you' : 'Sender not known';
   $('#wcsum').textContent = `${c[2]} files, ${fmt(c[3])}`;
@@ -582,7 +585,7 @@ function modal(kind, arg) {
   const acts = (...b) => `<div class="acts">${b.map(([t, cls]) => `<button class="btn ${cls || ''}" data-close="${t}">${t}</button>`).join('')}</div>`;
   const d = {
     photo: () => `<div class="preview" style="background:${grad(arg)}">${arg}</div><h3>${arg}</h3><div class="kv"><span>Folder</span><span>WhatsApp Images</span></div><div class="kv"><span>AI says</span><span>${arg}, 94% sure</span></div><div class="kv"><span>Caption</span><span>Good morning card with flowers</span></div><div class="kv"><span>Size</span><span>182 KB</span></div>${acts(['Open photo'], ['Close'])}`,
-    auto: () => `<h3>Auto delete: ${arg}?</h3><p>Every automatic clean moves all files of this kind that are more than 1 day old to the trash, old ones too. You can restore them for 7 days; then they are deleted for good.</p>${docKinds.some(k => k[0] === arg) ? '<p>Documents the AI marked Important always stay.</p>' : ''}${acts(['Cancel'], ['Turn on auto delete', 'primary'])}`,
+    auto: () => chats.some(c => c[0] === arg) ? `<h3>Auto delete: ${arg}?</h3><p>Every automatic clean moves the files you received in this chat to the trash once they are more than 1 day old: photos of people too, videos, voice notes, audio, documents and stickers. You can restore them for 7 days; then they are deleted for good.</p><p>Always stay: files you sent, ID cards and photos of documents, documents marked Important, and files you restored. Your WhatsApp messages are not touched.</p>${acts(['Cancel'], ['Turn on auto delete', 'primary'])}` : `<h3>Auto delete: ${arg}?</h3><p>Every automatic clean moves all files of this kind that are more than 1 day old to the trash, old ones too. You can restore them for 7 days; then they are deleted for good.</p>${docKinds.some(k => k[0] === arg) ? '<p>Documents the AI marked Important always stay.</p>' : ''}${acts(['Cancel'], ['Turn on auto delete', 'primary'])}`,
     wapic: () => `<div class="preview" style="background:${arg.bg};height:420px">${arg.from}</div>${acts(['Close'])}`,
     doc: () => { const x = docs[arg]; return `<h3>${x[0]}</h3><p>${x[2]}</p><div class="kv"><span>Kind</span><span>${x[1]}</span></div><div class="kv"><span>Language</span><span>English</span></div><div class="kv"><span>Important record</span><span>${x[3].includes('imp') ? 'Yes' : 'No'}</span></div><div class="kv"><span>Private details inside</span><span>${x[3].includes('pri') ? 'Yes' : 'No'}</span></div><div class="kv"><span>Safe to delete</span><span>${x[3].includes('del') ? 'Yes' : 'No'}</span></div><div class="kv"><span>Size</span><span>${fmt(x[4])}</span></div><div class="kv"><span>Date</span><span>${x[5]}, 2026</span></div>${acts(['Open'], ['Close'])}`; },
     trashsel: () => `<h3>Move ${n} to trash?</h3><p>They stay in the trash for 7 days, and you can restore them from the Trash tab.</p>${acts(['Cancel'], ['Move to trash', 'primary'])}`,
@@ -604,7 +607,7 @@ $('#modal').addEventListener('click', e => {
   const b = e.target.closest('[data-close]');
   if (e.target === $('#modal') || b) {
     $('#modal').classList.remove('on');
-    if (b && b.dataset.close === 'Turn on auto delete') { autoPick.setAttribute('aria-checked', 'true'); return; }
+    if (b && b.dataset.close === 'Turn on auto delete') { autoPick.setAttribute('aria-checked', 'true'); autoSet.add(autoPick.dataset.auto); return; }
     if (b && !['Cancel', 'Close', 'Not now'].includes(b.dataset.close)) toast(b.dataset.close + ': preview only, nothing changes');
   }
 });

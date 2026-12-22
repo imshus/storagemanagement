@@ -38,7 +38,7 @@ object WaBackup {
         /** The newest full chat backup that is end-to-end encrypted. */
         fun chats(): File? = File(base, "Databases").listFiles { f -> f.isFile && CHATS.matches(f.name) }?.maxByOrNull { it.lastModified() }
         fun contacts(): File? = File(base, "Backups/wa.db.crypt15").takeIf { it.isFile }
-        val id: String get() = "done_" + base.path.hashCode()
+        val id: String get() = "done2_" + base.path.hashCode()
     }
 
     private val CHATS = Regex("""msgstore(-\d{4}-\d{2}-\d{2}\.\d+)?\.db\.crypt15""")
@@ -206,7 +206,15 @@ object WaBackup {
             // Without the contacts file the names are numbers; still better than nothing.
             try {
                 opened(f, root, File(dir, "contacts.db"), stop) { db ->
-                    db.rawQuery(WaRows.CONTACTS_SQL, null).use { c -> while (c.moveToNext()) c.getString(1)?.let { contacts[c.getString(0)] = it } }
+                    if (columns(db, "wa_vnames").containsAll(listOf("jid", "verified_name"))) {
+                        db.rawQuery(WaRows.BUSINESS_SQL, null).use { c -> while (c.moveToNext()) contacts[c.getString(0)] = c.getString(1) }
+                    }
+                    val business = contacts.size
+                    var rows = 0
+                    WaRows.contactsSql(columns(db, "wa_contacts"))?.let { sql ->
+                        db.rawQuery(sql, null).use { c -> while (c.moveToNext()) { rows++; c.getString(1)?.let { contacts[c.getString(0)] = it } } }
+                    }
+                    CleanLog.add("WHATSAPP BACKUP: contacts=$rows, with a name=${contacts.size} (business=$business)")
                 }
             } catch (e: WaCrypt.Stopped) {
                 throw e
@@ -238,6 +246,9 @@ object WaBackup {
         store.putWaFiles(links.values)
         return links.size to links.values.map { it.chat }.distinct().size
     }
+
+    private fun columns(db: SQLiteDatabase, table: String): Set<String> =
+        db.rawQuery("SELECT name FROM pragma_table_info(?)", arrayOf(table)).use { c -> HashSet<String>().apply { while (c.moveToNext()) add(c.getString(0)) } }
 
     /** Opens [f] into [to], hands the database to [use], and always deletes the opened copy. */
     private fun opened(f: File, root: ByteArray, to: File, stop: () -> Boolean, use: (SQLiteDatabase) -> Unit) {

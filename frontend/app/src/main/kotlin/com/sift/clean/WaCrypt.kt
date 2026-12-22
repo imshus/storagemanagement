@@ -382,8 +382,18 @@ object WaRows {
             " ORDER BY message.from_me, message.timestamp"
     }
 
-    const val CONTACTS_SQL =
-        "SELECT jid, COALESCE(NULLIF(TRIM(display_name), ''), NULLIF(TRIM(wa_name), '')) FROM wa_contacts WHERE jid IS NOT NULL"
+    /** Name columns of wa_contacts, best first. A backup often leaves the saved name empty. */
+    private val NAME_COLUMNS = listOf("display_name", "given_name", "nickname", "wa_name")
+
+    /** Contact id and name, from the name columns this database has; null when it has none. */
+    fun contactsSql(columns: Set<String>): String? {
+        val have = NAME_COLUMNS.filter { it in columns }
+        if (have.isEmpty() || "jid" !in columns) return null
+        return "SELECT jid, COALESCE(" + have.joinToString(", ") { "NULLIF(TRIM($it), '')" } + ", NULL) FROM wa_contacts WHERE jid IS NOT NULL"
+    }
+
+    /** Names of verified businesses. */
+    const val BUSINESS_SQL = "SELECT jid, verified_name FROM wa_vnames WHERE jid IS NOT NULL AND TRIM(verified_name) <> ''"
 
     /** [sure] is false when only a number is known, so a name found another way is better. */
     class Who(val chat: String, val isGroup: Boolean, val sender: String, val sure: Boolean)

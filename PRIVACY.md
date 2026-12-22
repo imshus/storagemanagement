@@ -16,6 +16,7 @@ These are read and processed on your phone only. They are never uploaded.
 - **WhatsApp notifications** (only in the build with the notification reader, and only after you turn on Notification access). The app reads the chat name, the sender's name and the kind of file ("Photo", "Voice message", a document's name) from WhatsApp notifications, to show who sent each new file. Message text is never saved. Notifications from other apps are ignored.
 - **Exported WhatsApp chats** that you share to the app. The app reads which file each person sent. Only the file name, chat name and sender are kept; the chat text is dropped after reading.
 - **Your WhatsApp backup** (only if you enter its 64-digit key). The app opens the encrypted backup WhatsApp saves on your phone, reads the file name, chat name, sender and contact name for each file, and deletes the opened copy right after. Only file name, chat and sender are kept. Messages are not saved. The key is stored encrypted on your phone, is never sent anywhere, and you can remove it in the app.
+- **Contacts** (optional, only after you allow it). The app reads contact names and phone numbers to show a person's name instead of a number in the WhatsApp lists. They are not saved by the app and never uploaded.
 - **The trash folder** (`SiftTrash`), the app's local database and its settings.
 
 You can delete all of this by clearing the app's storage or uninstalling it. Files in `SiftTrash` are deleted after 7 days, or when you empty the trash.
@@ -38,17 +39,18 @@ To sort photos and documents, the server sends the reduced photo or the masked d
 
 - It does not sell or share your data with advertisers. There are no ads and no analytics or tracking libraries.
 - It does not upload your audio, call recordings, WhatsApp files, WhatsApp messages or contacts.
-- It never deletes photos taken with the phone's camera, and the automatic clean never moves photos the AI recognises as ID cards, documents or personal photos.
+- It never deletes photos taken with the phone's camera, and the automatic clean never moves photos the AI recognises as ID cards or documents. It moves personal photos only from WhatsApp chats where you switch on auto delete.
 
 ## Automatic clean
 
-The automatic clean is on from the start, and the app says so the first time it opens. Every night it moves wishes, religious images, memes and forwards, festival greetings, food photos and nature photos to the trash. They can be restored for 7 days and are then deleted for good. Audio and document kinds are cleaned only if you switch them on. You can switch off any kind, change how often it runs, or turn it off on the Home screen.
+The automatic clean is on from the start, and the app says so the first time it opens. Every night it moves wishes, religious images, memes and forwards, festival greetings, food photos and nature photos to the trash. They can be restored for 7 days and are then deleted for good. Audio and document kinds, and files received in a WhatsApp chat, are cleaned only if you switch them on. Which chats you switch on is kept on your phone only. You can switch off any kind, change how often it runs, or turn it off on the Home screen.
 
 ## Permissions
 
 - **All files access:** to find photos, documents, audio and WhatsApp files in every folder and to move the ones you choose to the trash.
 - **Photos and audio:** to list them through Android's media store.
 - **Notification access** (optional, notification-reader build only): to read WhatsApp notifications as described above.
+- **Contacts** (optional): to show saved names instead of phone numbers in the WhatsApp lists.
 - **Alarms & reminders:** to run the scheduled clean at the time you set.
 - **Notifications:** to tell you when a clean has run.
 - **Internet:** to reach the Sift server.
