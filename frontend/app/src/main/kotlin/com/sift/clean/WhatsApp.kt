@@ -13,9 +13,9 @@ import java.io.File
 import java.util.Locale
 
 /**
- * Who sent each WhatsApp file. WhatsApp keeps no sender inside its media files and its chat
- * database is encrypted (readable only with root), so Sift reads WhatsApp's notifications
- * instead ("Rahul: 📷 Photo", "Family: Mom: 📄 bill.pdf") and links each new file in the
+ * Who sent each WhatsApp file. WhatsApp keeps no sender inside its media files. Names come from
+ * WhatsApp's own encrypted backup when the user gives its key (see WaBackup), from an exported
+ * chat, or from WhatsApp's notifications: Sift reads those ("Rahul: 📷 Photo", "Family: Mom: 📄 bill.pdf") and links each new file in the
  * WhatsApp folders to the chat (person or group) and sender whose notification came at the
  * same time for the same kind of file (documents also by file name).
  *
@@ -46,7 +46,11 @@ object WhatsApp {
         val known: Boolean get() = chat != null
     }
 
+    /** This APK has the notification reader ("usb" build); the "share" build does not. */
+    val hasReader: Boolean get() = BuildConfig.WA_READER
+
     fun accessOn(ctx: Context): Boolean {
+        if (!hasReader) return false
         val list = Settings.Secure.getString(ctx.contentResolver, "enabled_notification_listeners") ?: return false
         return list.split(':').any { it.startsWith(ctx.packageName + "/") }
     }
@@ -58,40 +62,29 @@ object WhatsApp {
         val n = sbn.notification ?: return
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
         val x = n.extras ?: return
-        val title = cleanTitle(x.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: return)
-        val conv = x.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.let { cleanTitle(it) }
-        val isGroupFlag = Build.VERSION.SDK_INT >= 28 && x.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false)
+        val title = x.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: return
+        val conv = x.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()
+        val groupFlag = Build.VERSION.SDK_INT >= 28 && x.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false)
         val store = LabelStore.get(ctx)
         @Suppress("DEPRECATION")
         val messages = x.getParcelableArray(Notification.EXTRA_MESSAGES)
         if (!messages.isNullOrEmpty()) {
-            val group = isGroupFlag || conv != null
-            val chat = conv ?: title
             for (m in messages) {
                 val b = m as? Bundle ?: continue
                 val text = b.getCharSequence("text")?.toString() ?: continue
-                val at = b.getLong("time", sbn.postTime)
-                val sender = senderOf(b) ?: if (group) "" else chat
-                save(store, at, chat, group, sender, text)
+                save(store, b.getLong("time", sbn.postTime), WaTitle.who(title, conv, groupFlag, senderOf(b)), text)
             }
             return
         }
         // Older layout: "Group: Sender" in the title, or "Sender: 📷 Photo" in the text.
         val text = x.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: return
-        var chat = title
-        var sender = title
-        var body = text
-        var group = isGroupFlag
-        if (title.contains(": ")) {
-            chat = title.substringBefore(": ")
-            sender = title.substringAfter(": ")
-            group = true
-        } else if (Regex("^[^:📷🎥🎤🎵📄]{1,40}: ").containsMatchIn(text) && kindOf(text.substringAfter(": ")) != null) {
-            sender = text.substringBefore(": ")
-            body = text.substringAfter(": ")
-            group = true
+        val inText = Regex("^[^:📷🎥🎤🎵📄]{1,40}: ").containsMatchIn(text) && kindOf(text.substringAfter(": ")) != null
+        if (inText) {
+            val chat = WaTitle.clean(conv ?: title)
+            save(store, sbn.postTime, WaTitle.Who(chat, true, WaTitle.person(text.substringBefore(": "))), text.substringAfter(": "))
+        } else {
+            save(store, sbn.postTime, WaTitle.who(title, conv, groupFlag, null), text)
         }
-        save(store, sbn.postTime, chat, group, sender, body)
     }
 
     private fun senderOf(b: Bundle): String? {
@@ -102,14 +95,11 @@ object WhatsApp {
         return b.getCharSequence("sender")?.toString()
     }
 
-    /** "Family (5 messages)" -> "Family". */
-    private fun cleanTitle(t: String) = t.replace(Regex("""\s*\(\d+ (messages|new messages)\)\s*$"""), "").trim()
-
-    private fun save(store: LabelStore, at: Long, chat: String, group: Boolean, sender: String, text: String) {
+    private fun save(store: LabelStore, at: Long, who: WaTitle.Who, text: String) {
         val kind = kindOf(text) ?: return // not a file: nothing is kept
         val doc = if (kind == "document") text.removePrefix("📄").trim().substringBefore(" • ").substringBefore(" (").trim() else ""
         val count = Regex("""(\d+) (photos|videos|files|documents|voice messages)""").find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 1
-        store.addWaEvent(Event(at, chat.take(100), group, sender.take(100), kind, doc.take(200), count.coerceIn(1, 100)))
+        store.addWaEvent(Event(at, who.chat.take(100), who.isGroup, who.sender.take(100), kind, doc.take(200), count.coerceIn(1, 100)))
     }
 
     /** The kind of file a message is about, from WhatsApp's emoji (same in every language), else null. */
@@ -155,7 +145,7 @@ object WhatsApp {
      * Links new files first (outside the main thread).
      */
     /** Every file in the WhatsApp media folders: file, kind, sent by you. */
-    private fun allMedia(): List<Triple<File, String, Boolean>> {
+    internal fun allMedia(): List<Triple<File, String, Boolean>> {
         val raw = ArrayList<Triple<File, String, Boolean>>()
         for (root in mediaRoots()) {
             for (dir in root.listFiles() ?: emptyArray()) {
@@ -177,7 +167,7 @@ object WhatsApp {
         val links = store.waFiles()
         return raw.map { (f, kind, sent) ->
             val l = links[f.path]
-            WaFile(f.path, f.length(), f.lastModified(), kind, sent, l?.chat, l?.isGroup ?: false, l?.sender)
+            WaFile(f.path, f.length(), f.lastModified(), kind, sent, l?.chat?.let { WaTitle.clean(it) }, l?.isGroup ?: false, l?.sender)
         }.sortedByDescending { it.modified }
     }
 

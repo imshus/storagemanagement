@@ -126,7 +126,7 @@ object Engine {
             labeled++
             tops[x.label.top] = (tops[x.label.top] ?: 0) + 1
             if (Rules.PROTECTED.any { (x.label.scores[it] ?: 0.0) >= Rules.PROTECT_AT }) protectedCount++
-            if (!store.isKept(x.hash) && Rules.match(x.label, rules) != null) wouldMove++
+            if (!store.isKept(x.hash) && Rules.match(x.label, rules, Rules.folderKind(im.path)) != null) wouldMove++
         }
         val sb = StringBuilder("AI SUMMARY: ${imgs.size} images, $labeled labeled, ${imgs.size - labeled} not labeled yet\n")
         tops.entries.sortedByDescending { it.value }.forEach { sb.append("  ${it.key}: ${it.value}\n") }
@@ -154,16 +154,21 @@ object Engine {
         val isProtected: Boolean,
         val kept: Boolean,
         val scores: Map<String, Double> = emptyMap(),
+        /** CAMERA or SCREENSHOT when the folder says so, else null. */
+        val folder: String? = null,
+        /** False for camera photos and screenshots the AI has not read yet. */
+        val labeled: Boolean = true,
     ) {
         val name: String get() = File(path).name
+        val isCamera: Boolean get() = folder == Rules.CAMERA
 
         /** The rule kind that would send this photo to trash, or null to keep it. */
         fun matches(rules: List<Rules.Rule>): String? =
-            if (isProtected || kept) null else Rules.match(LabelStore.Label(group, caption, scores), rules)
+            if (isProtected || kept || !labeled) null else Rules.match(LabelStore.Label(group, caption, scores), rules, folder)
 
         /** True when this photo would be cleaned if [kind] were switched on at [minConf] (its main kind only). */
         fun wouldClean(kind: String, minConf: Double): Boolean =
-            !isProtected && !kept && group == kind && (scores[kind] ?: 0.0) >= maxOf(minConf, Rules.MIN_CONF_FLOOR)
+            labeled && !isProtected && !kept && group == kind && (scores[kind] ?: 0.0) >= maxOf(minConf, Rules.MIN_CONF_FLOOR)
     }
 
     class Review(
@@ -175,10 +180,13 @@ object Engine {
         /** Protected kind -> number of images kept safe. */
         val protectedCounts: Map<String, Int>,
     ) {
-        val labeled: Int get() = all.size
+        val labeled: Int get() = all.count { it.labeled }
     }
 
-    /** Every labeled image in the gallery with its AI kind, confidence, caption and text. */
+    /**
+     * Every labeled image in the gallery with its kind, confidence, caption and text, plus every
+     * camera photo and screenshot (known by folder) even when the AI has not read it.
+     */
     fun catalog(ctx: Context): Pair<Int, List<Pick>> {
         val store = LabelStore.get(ctx)
         val imgs = Gallery.list(ctx)
@@ -188,13 +196,19 @@ object Engine {
         val trashPath = trashRoot.absolutePath
         val out = ArrayList<Pick>()
         for (im in imgs) {
-            val h = hashes[im.id]?.takeIf { it.first == im.size && it.second == im.modified }?.third ?: continue
-            val l = labels[h] ?: continue
             if (im.path.isBlank() || im.path.startsWith(trashPath)) continue
-            val s = l.scores
+            val folder = Rules.folderKind(im.path)
+            val h = hashes[im.id]?.takeIf { it.first == im.size && it.second == im.modified }?.third ?: ""
+            val l = labels[h]
+            if (l == null) {
+                if (folder != null) out.add(Pick(im.id, im.path, im.size, h, folder, 1.0, "", "", folder == Rules.CAMERA, h in kept, emptyMap(), folder, labeled = false))
+                continue
+            }
+            val s = if (folder == Rules.SCREENSHOT) l.scores + (Rules.SCREENSHOT to 1.0) else l.scores
             val prot = Rules.PROTECTED.filter { (s[it] ?: 0.0) >= Rules.PROTECT_AT }.maxByOrNull { s[it] ?: 0.0 }
-            val group = prot ?: Rules.TRASHABLE.keys.maxByOrNull { s[it] ?: 0.0 } ?: "other"
-            out.add(Pick(im.id, im.path, im.size, h, group, s[group] ?: 0.0, l.caption, l.ocr, prot != null, h in kept, s))
+            val group = folder ?: prot ?: Rules.TRASHABLE.keys.maxByOrNull { s[it] ?: 0.0 } ?: "other"
+            val conf = if (folder != null) 1.0 else s[group] ?: 0.0
+            out.add(Pick(im.id, im.path, im.size, h, group, conf, l.caption, l.ocr, prot != null || folder == Rules.CAMERA, h in kept, s, folder))
         }
         return imgs.size to out
     }
@@ -227,7 +241,8 @@ object Engine {
     fun moveOther(ctx: Context, files: List<Pair<File, String>>): Pair<Int, Int> = moveFiles(ctx, files)
 
     /** Moves the chosen images to SiftTrash/<day> (kept TRASH_DAYS days, restorable). */
-    fun moveToTrash(ctx: Context, picks: List<Pick>): String {
+    fun moveToTrash(ctx: Context, chosen: List<Pick>): String {
+        val picks = chosen.filter { !it.isCamera }
         val r = moveFiles(ctx, picks.map { File(it.path) to it.group })
         ServerSync.report(
             ctx, "trash", r.first, picks.sumOf { it.size }, r.second,
@@ -237,7 +252,8 @@ object Engine {
     }
 
     /** Deletes the chosen images for good. Cannot be undone. */
-    fun deleteForever(ctx: Context, picks: List<Pick>): String {
+    fun deleteForever(ctx: Context, chosen: List<Pick>): String {
+        val picks = chosen.filter { !it.isCamera }
         var deleted = 0
         var failed = 0
         var bytes = 0L
@@ -333,6 +349,7 @@ object Engine {
         val back = ArrayList<String>()
         val done = HashSet<String>()
         val keptHashes = ArrayList<String>()
+        val keptPaths = ArrayList<String>()
         for (t in items) {
             val orig = File(t.orig)
             if (!t.file.isFile || orig.exists()) { failed++; continue }
@@ -343,12 +360,14 @@ object Engine {
                 back.add(orig.path)
                 done.add(t.file.path)
                 if (h != null) { store.keep(h); keptHashes.add(h) }
+                if (t.kind in Audio.KINDS || t.kind in Docs.KINDS) keptPaths.add(orig.path)
             } else {
                 failed++
             }
         }
         dropFromManifests(items.map { it.day }.toSet(), done)
         if (back.isNotEmpty()) MediaScannerConnection.scanFile(ctx, back.toTypedArray(), null, null)
+        Rules.keepFiles(ctx, keptPaths)
         ServerSync.report(ctx, "restore", restored, failed = failed, hashes = keptHashes)
         return "RESTORE: $restored photos back in the gallery, failed=$failed (restored photos are never moved again)"
     }
@@ -394,6 +413,7 @@ object Engine {
         val gone = ArrayList<String>()
         for ((src, kind) in files) {
             if (src.canonicalPath.startsWith(trashPath)) continue
+            if (Rules.folderKind(src.path) == Rules.CAMERA) continue // camera photos and videos are never moved
             if (!src.isFile || !ensureTrashDir(dayDir)) { failed++; continue }
             val dest = freeName(File(dayDir, src.name))
             if (src.renameTo(dest)) {
@@ -431,14 +451,14 @@ object Engine {
                 val x = labelFor(store, im)
                 if (x == null) { unlabeled++; continue }
                 if (store.isKept(x.hash)) continue
-                val cat = Rules.match(x.label, rules) ?: continue
+                val cat = Rules.match(x.label, rules, Rules.folderKind(im.path)) ?: continue
                 if (im.path.isBlank()) continue
                 val src = File(im.path)
                 if (src.canonicalPath.startsWith(trashPath)) continue
                 matched++
                 byRule[cat] = (byRule[cat] ?: 0) + 1
                 if (samples.size < 15) {
-                    samples.add(String.format(Locale.US, "%s %.2f %s | %s", cat, x.label.scores[cat] ?: 0.0, im.path, x.label.caption))
+                    samples.add(String.format(Locale.US, "%s %.2f %s | %s", cat, x.label.scores[cat] ?: 1.0, im.path, x.label.caption))
                 }
                 if (!dry) toMove.add(src to cat)
             }
@@ -459,6 +479,38 @@ object Engine {
         for (s in samples) sb.append("\n  ").append(s)
         sb.append("\n  purgedOldTrash=$purged")
         return sb.toString()
+    }
+
+    /** The scheduled clean: photos by the AI rules, then the audio and document kinds switched on. */
+    fun cleanAll(ctx: Context): String = cleanByRules(ctx) + "\n" + cleanFiles(ctx)
+
+    /**
+     * Moves audio and documents of the kinds switched on to SiftTrash. Documents need an AI kind
+     * already on the phone (nothing is uploaded here); important ones always stay.
+     */
+    private fun cleanFiles(ctx: Context): String {
+        val on = Rules.fileKinds(ctx)
+        if (on.isEmpty()) return "FILES CLEAN: no audio or document kinds switched on"
+        val dry = Rules.dryRun(ctx)
+        val kept = Rules.keptFiles(ctx)
+        val now = System.currentTimeMillis()
+        val toMove = ArrayList<Pair<File, String>>()
+        if (Audio.KINDS.keys.any { it in on }) {
+            for (c in Audio.scan(ctx).clips) {
+                if (Rules.mayMoveFile(c.kind, on, false, now - c.modified, c.path in kept)) toMove.add(File(c.path) to c.kind)
+            }
+        }
+        if (Docs.KINDS.keys.any { it in on }) {
+            for (d in Docs.items(ctx, Docs.scan(ctx))) {
+                val label = d.label ?: continue
+                if (Rules.mayMoveFile(d.kind, on, label.important, now - d.doc.modified, d.doc.path in kept)) toMove.add(d.doc.file to d.kind)
+            }
+        }
+        val byKind = toMove.groupingBy { it.second }.eachCount()
+        if (dry) return "FILES CLEAN (TEST MODE, nothing moved): would move ${toMove.size} $byKind"
+        val (moved, failed) = if (toMove.isEmpty()) 0 to 0 else moveFiles(ctx, toMove)
+        if (moved > 0) ServerSync.report(ctx, "clean_run", moved, failed = failed)
+        return "FILES CLEAN: moved=$moved failed=$failed $byKind"
     }
 
     /** Moves everything from the last clean day back to where it was, and never moves it again. */

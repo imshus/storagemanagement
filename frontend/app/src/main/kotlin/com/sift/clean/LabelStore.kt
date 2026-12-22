@@ -216,6 +216,18 @@ class LabelStore private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "sift
     }
 
     /** path -> linked file (chat, group or not, sender). */
+    /** Many links at once, in one write. */
+    fun putWaFiles(files: Collection<WhatsApp.WaFile>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            for (w in files) putWaFile(w.path, w.kind, w.modified, w.chat ?: continue, w.isGroup, w.sender ?: continue)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun waFiles(): Map<String, WhatsApp.WaFile> {
         val out = HashMap<String, WhatsApp.WaFile>()
         readableDatabase.rawQuery("SELECT path, kind, modified, chat, is_group, sender FROM wa_files", null).use { c ->

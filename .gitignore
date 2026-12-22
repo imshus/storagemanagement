@@ -15,3 +15,9 @@ frontend/app/build/
 frontend/.idea/
 *.apk
 *.iml
+
+# Play upload key and its passwords: never commit (back them up somewhere safe)
+frontend/keystore.properties
+*.jks
+*.keystore
+*.aab

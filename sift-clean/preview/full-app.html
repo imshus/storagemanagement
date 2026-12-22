@@ -1,0 +1,621 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sift Clean: full app UI</title>
+<style>
+  :root { --bg:#F6F7F9; --card:#fff; --ink:#0F172A; --muted:#64748B; --line:#E7EAF0; --accent:#2563EB; --soft:#EFF4FF; --good:#16A34A; --bad:#DC2626; --warn:#B45309; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:#E6E8EC; font-family:Roboto,"Segoe UI",system-ui,sans-serif; color:var(--ink); display:flex; flex-direction:column; align-items:center; padding:16px 10px 30px; }
+  .note { font-size:12px; color:var(--muted); margin-bottom:10px; text-align:center; max-width:390px; }
+  .jump { display:flex; flex-wrap:wrap; gap:6px; justify-content:center; max-width:560px; margin-bottom:14px; }
+  .jump button { border:1px solid #CBD2DC; background:#fff; border-radius:999px; padding:5px 11px; font:12px inherit; font-family:inherit; cursor:pointer; color:var(--ink); }
+  .phone { width:390px; max-width:100%; height:800px; background:var(--bg); border-radius:34px; border:10px solid #0B0B0C; overflow:hidden; display:flex; flex-direction:column; box-shadow:0 14px 44px rgba(0,0,0,.2); position:relative; }
+  .status { display:flex; justify-content:space-between; font-size:12px; padding:8px 20px 0; }
+  header { padding:14px 20px 8px; display:flex; align-items:center; gap:10px; min-height:52px; }
+  header h1 { font-size:22px; flex:1; }
+  header.sub h1 { font-size:18px; }
+  .back { border:0; background:none; font-size:22px; cursor:pointer; color:var(--ink); line-height:1; }
+  main { flex:1; overflow-y:auto; padding:6px 16px 16px; }
+  .view { display:none; } .view.on { display:block; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:18px; padding:16px; margin-bottom:12px; }
+  .hero { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .hero small { opacity:.85; font-size:13px; }
+  .hero .big { font-size:34px; font-weight:700; margin:2px 0; }
+  .hero button { width:100%; margin-top:14px; padding:13px; border:0; border-radius:12px; background:#fff; color:var(--accent); font:700 15px inherit; font-family:inherit; cursor:pointer; }
+  h2 { font-size:13px; color:var(--muted); margin:16px 4px 8px; font-weight:500; display:flex; justify-content:space-between; align-items:center; }
+  h2 .order { color:var(--accent); font-weight:600; cursor:pointer; background:none; border:0; font:600 12px inherit; font-family:inherit; }
+  .list { padding:4px 16px; }
+  .row { display:flex; align-items:center; gap:12px; padding:12px 0; }
+  .row + .row { border-top:1px solid var(--line); }
+  .row .t { flex:1; min-width:0; } .row .t b { display:block; font-weight:500; font-size:15px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .row .t span { font-size:12px; color:var(--muted); display:block; }
+  #wcfiles .row .t b, #dlist .row .t b { white-space:normal; font-size:14px; }
+  .row.tap { cursor:pointer; } .row .go { color:#94A3B8; font-size:18px; }
+  .ok { color:var(--good); font-size:13px; } .allow { color:var(--accent); font-size:13px; font-weight:700; }
+  .sw { width:44px; height:26px; border-radius:13px; background:#CBD5E1; border:0; position:relative; cursor:pointer; flex:none; }
+  .sw::after { content:""; position:absolute; width:20px; height:20px; border-radius:50%; background:#fff; top:3px; left:3px; transition:left .15s; }
+  .sw[aria-checked="true"] { background:var(--accent); } .sw[aria-checked="true"]::after { left:21px; }
+  .chips { display:flex; gap:8px; flex-wrap:wrap; }
+  .chips.scroll { flex-wrap:nowrap; overflow-x:auto; padding-bottom:4px; margin-bottom:10px; }
+  .chip { border:1px solid var(--line); background:#fff; border-radius:999px; padding:8px 14px; font-size:13px; font-family:inherit; cursor:pointer; color:var(--ink); white-space:nowrap; }
+  .chip.on { background:var(--soft); border-color:var(--accent); color:var(--accent); font-weight:600; }
+  .grid { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-bottom:12px; }
+  .thumb { aspect-ratio:1; border-radius:12px; display:flex; align-items:flex-end; padding:6px; font-size:11px; color:#fff; position:relative; cursor:pointer; text-shadow:0 1px 2px rgba(0,0,0,.4); }
+  .thumb .ck { position:absolute; top:6px; right:6px; width:20px; height:20px; border-radius:50%; border:2px solid #fff; background:rgba(0,0,0,.15); }
+  .thumb.sel .ck { background:var(--accent); } .thumb.sel .ck::after { content:"✓"; color:#fff; font-size:12px; position:absolute; left:3px; top:-1px; }
+  .thumb.sel { outline:3px solid var(--accent); outline-offset:-3px; }
+  .btn { width:100%; padding:12px; border-radius:12px; border:1px solid var(--line); background:#fff; font:600 14px inherit; font-family:inherit; color:var(--ink); cursor:pointer; }
+  .btn.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .btn.red { color:var(--bad); }
+  .two { display:flex; gap:8px; margin-bottom:8px; } .two > * { flex:1; }
+  .muted { font-size:12px; color:var(--muted); }
+  .status-line { font-size:12px; color:var(--muted); margin:6px 4px 10px; }
+  nav { display:flex; background:#fff; border-top:1px solid var(--line); }
+  nav button { flex:1; border:0; background:none; padding:12px 0 14px; font-size:13px; font-family:inherit; color:var(--muted); cursor:pointer; }
+  nav button.on { color:var(--accent); font-weight:700; }
+  .search { width:100%; padding:12px 14px; border:1px solid var(--line); border-radius:12px; font:inherit; font-size:14px; background:#fff; color:var(--ink); margin-bottom:10px; outline:none; }
+  .search:focus { border-color:var(--accent); }
+  .tools { display:flex; gap:8px; align-items:center; margin-bottom:10px; }
+  .tools select { flex:1; padding:9px 10px; border:1px solid var(--line); border-radius:10px; font:inherit; font-size:13px; background:#fff; color:var(--ink); }
+  .tools .link { border:0; background:none; color:var(--accent); font:600 13px inherit; font-family:inherit; cursor:pointer; white-space:nowrap; }
+  .sum small { font-size:13px; color:var(--muted); } .big2 { font-size:22px; font-weight:700; margin-top:2px; }
+  .num { font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .meta { text-align:right; font-size:12px; color:var(--muted); white-space:nowrap; } .meta b { display:block; font-weight:600; font-size:14px; color:var(--ink); }
+  .rank { width:30px; height:30px; border-radius:50%; background:var(--soft); color:var(--accent); display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:700; flex:none; }
+  .ico { width:40px; height:40px; border-radius:12px; background:var(--soft); color:var(--accent); display:flex; align-items:center; justify-content:center; font-size:11px; font-weight:700; flex:none; }
+  .ico.pic { width:64px; height:64px; font-size:18px; cursor:pointer; }
+  .ico.grp { background:#ECFDF5; color:#047857; } .ico.kind { background:#F1F5F9; color:#475569; }
+  .tag { display:inline-block; font-size:10px; font-weight:700; padding:2px 6px; border-radius:6px; margin-right:4px; }
+  .tag.imp { background:#FEF3C7; color:var(--warn); } .tag.pri { background:#FCE7F3; color:#BE185D; } .tag.del { background:#DCFCE7; color:#15803D; } .tag.new { background:#F1F5F9; color:#475569; }
+  .box { border:1px solid var(--line); background:#fff; border-radius:14px; padding:12px 14px; font-size:13px; margin-bottom:10px; cursor:pointer; display:flex; gap:10px; align-items:center; }
+  .box.on { border-color:#BBF7D0; background:#F0FDF4; color:#166534; }
+  .box b { font-weight:600; }
+  .none { text-align:center; color:var(--muted); font-size:14px; padding:18px 0; }
+  .bar { display:none; background:#fff; border-top:1px solid var(--line); padding:10px 14px; gap:8px; align-items:center; }
+  .bar.on { display:flex; }
+  .bar span { flex:1; font-size:13px; font-weight:600; }
+  .bar .btn { width:auto; padding:9px 12px; font-size:13px; }
+  .custom { margin-top:8px; } .custom[hidden] { display:none; }
+  .custom label { display:flex; justify-content:space-between; align-items:center; padding:10px 0; font-size:14px; border-bottom:1px solid var(--line); }
+  .custom input { font:inherit; border:1px solid var(--line); border-radius:8px; padding:6px 8px; width:160px; color:var(--ink); }
+  .log { background:#0F172A; color:#E2E8F0; border-radius:14px; padding:12px; font:11px/1.6 ui-monospace,Consolas,monospace; white-space:pre-wrap; margin-bottom:10px; min-height:360px; }
+  .steps { font-size:14px; line-height:1.7; padding-left:20px; margin:6px 0 12px; }
+  .result b.n { font-size:28px; display:block; }
+  .modal { display:none; position:absolute; inset:0; background:rgba(15,23,42,.45); align-items:flex-end; z-index:5; }
+  .modal.on { display:flex; }
+  .sheet { background:#fff; width:100%; border-radius:22px 22px 0 0; padding:20px 18px 18px; max-height:85%; overflow:auto; }
+  .sheet h3 { font-size:17px; margin-bottom:8px; }
+  .sheet p { font-size:14px; color:#334155; line-height:1.5; margin-bottom:6px; }
+  .sheet .kv { display:flex; justify-content:space-between; font-size:13px; padding:7px 0; border-bottom:1px solid var(--line); gap:12px; }
+  .sheet .kv span:first-child { color:var(--muted); }
+  .sheet .acts { display:flex; gap:8px; margin-top:14px; } .sheet .acts .btn { flex:1; }
+  .preview { height:150px; border-radius:14px; margin-bottom:12px; display:flex; align-items:flex-end; padding:10px; color:#fff; font-size:13px; }
+  .toast { position:absolute; left:50%; bottom:80px; transform:translateX(-50%); background:#1E293B; color:#fff; font-size:13px; padding:10px 14px; border-radius:10px; opacity:0; transition:opacity .2s; pointer-events:none; max-width:80%; text-align:center; z-index:9; }
+  .toast.on { opacity:1; }
+  .play { width:34px; height:34px; border-radius:50%; border:0; background:var(--soft); color:var(--accent); cursor:pointer; flex:none; font-size:12px; }
+</style>
+</head>
+<body>
+<div class="note">Sift Clean 2.5: every screen of the Android app, with sample data. Click around like on the phone, or jump to a screen:</div>
+<div class="jump" id="jump"></div>
+
+<div class="phone">
+  <div class="status"><span>9:41</span><span>5G &nbsp;100%</span></div>
+  <header id="hdr"><button class="back" id="hback" aria-label="Back" hidden>&#8592;</button><h1 id="htitle">Sift</h1></header>
+
+  <main id="main">
+    <!-- ================= HOME ================= -->
+    <section class="view on" id="home">
+      <div class="card hero">
+        <small>Ready to clean</small>
+        <div class="big">214 photos</div>
+        <small id="next">Next run: tonight, 2:00 AM</small>
+        <button data-go="photos" data-arg="ready">Review before cleaning</button>
+      </div>
+
+      <h2>Photos (switch on = auto delete)</h2>
+      <div class="card list" id="rules"></div>
+
+      <h2>Never deleted</h2>
+      <div class="card list" id="keep"></div>
+
+      <h2>How often</h2>
+      <div class="card">
+        <div class="chips" data-group id="freq">
+          <button class="chip">Off</button>
+          <button class="chip on">Daily</button>
+          <button class="chip">Every 3 days</button>
+          <button class="chip">Weekly</button>
+          <button class="chip">Custom</button>
+        </div>
+        <div class="custom" id="custom" hidden>
+          <label>Date<input type="date" id="cdate"></label>
+          <label>Time<input type="time" id="ctime" value="02:00"></label>
+          <label>Repeat every (days)<input type="number" id="cdays" min="0" value="3"></label>
+          <button class="btn primary" id="save" style="margin-top:12px">Save</button>
+        </div>
+      </div>
+
+      <h2>Scan</h2>
+      <div class="card">
+        <div class="status-line" style="margin-top:0">Last scan: today 9:12 AM  •  4,812 photos, 3,960 sorted by the AI</div>
+        <div class="two"><button class="btn primary" data-toast="Scan started…">Scan photos</button><button class="btn primary" data-toast="Scanning audio…">Scan audio</button></div>
+        <button class="btn primary" style="margin-bottom:8px" data-toast="Starting document scan…">Scan documents (AI)</button>
+        <div class="two" style="margin-bottom:0"><button class="btn" data-go="photos" data-arg="all">All photos</button><button class="btn" data-toast="Saved to Downloads/SiftClean">Save as CSV</button></div>
+      </div>
+
+      <h2>Audio (switch on = auto delete) <button class="order" data-order>Most first ↓</button></h2>
+      <div class="card list" id="homeAudio"></div>
+
+      <h2>Documents (switch on = auto delete) <button class="order" data-order>Most first ↓</button></h2>
+      <div class="card list" id="homeDocs"></div>
+
+      <h2>WhatsApp</h2>
+      <div class="status-line">1,284 WhatsApp files  •  2.3 GB  •  sender known for 454</div>
+      <div class="card list" id="homeWa"></div>
+    </section>
+
+    <!-- ================= PHOTOS / REVIEW ================= -->
+    <section class="view" id="photos">
+      <input class="search" type="search" placeholder="Search file name, caption or text in the photo">
+      <div class="chips scroll" data-group id="pchips"></div>
+      <div class="tools"><span class="muted" id="pcount" style="flex:1"></span><button class="link" id="pall">Select all shown</button><button class="link" id="pnone">Clear selection</button></div>
+      <div class="grid" id="pgrid"></div>
+    </section>
+
+    <!-- ================= AUDIO TAB (call recordings by person) ================= -->
+    <section class="view" id="audio">
+      <input class="search" id="asearch" type="search" placeholder="Search name" autocomplete="off">
+      <div class="card sum"><small>Call recordings</small><div class="big2" id="asum"></div></div>
+      <div class="chips" data-group id="asort" style="margin-bottom:12px">
+        <button class="chip on" data-sort="count">Most recordings</button>
+        <button class="chip" data-sort="size">Largest</button>
+      </div>
+      <div class="card list" id="alist"></div>
+      <button class="btn" data-go="allaudio" data-arg="call_recording">All audio, name folders and more</button>
+    </section>
+
+    <section class="view" id="adetail">
+      <div class="card sum"><div class="big2" id="adsum"></div><div class="muted" id="adnum"></div></div>
+      <div class="card list" id="drec"></div>
+    </section>
+
+    <!-- ================= ALL AUDIO (AudioActivity) ================= -->
+    <section class="view" id="allaudio">
+      <input class="search" type="search" placeholder="Search name, number or file">
+      <div class="chips scroll" data-group id="akinds"></div>
+      <div class="tools">
+        <select aria-label="Sort"><option>Most recordings first</option><option>Fewest recordings first</option><option>Longest total first</option><option>Latest call first</option></select>
+        <button class="link" data-toast="Saved to Downloads/SiftClean/call-recordings.csv">Save details (CSV)</button>
+      </div>
+      <div class="card" id="callbar">
+        <div class="two" style="margin-bottom:6px"><button class="btn primary" data-modal="mfold">Move into name folders</button><button class="btn" data-modal="mback">Put back</button></div>
+        <div class="muted">Moves each recording into Call Recordings/&lt;Name&gt;/ on the phone. The name comes from the file name.</div>
+      </div>
+      <div class="card list" id="aalist"></div>
+    </section>
+
+    <!-- ================= DOCUMENTS ================= -->
+    <section class="view" id="docs">
+      <div class="status-line" style="margin-top:0">212 documents  •  1.4 GB  •  188 sorted by the AI</div>
+      <button class="btn primary" style="margin-bottom:10px" data-toast="Starting…">Sort with AI</button>
+      <input class="search" type="search" placeholder="Search title, summary or file name">
+      <div class="chips scroll" data-group id="dchips"></div>
+      <div class="tools">
+        <select aria-label="Sort"><option>Newest first</option><option>Oldest first</option><option>Biggest first</option><option>Smallest first</option><option>Name A to Z</option><option>Name Z to A</option><option>Safe to delete first</option></select>
+        <button class="link" data-selall="dlist">Select all shown</button>
+      </div>
+      <div class="card list" id="dlist"></div>
+    </section>
+
+    <!-- ================= WHATSAPP ================= -->
+    <section class="view" id="wa">
+      <div class="box on" data-modal="access"><span>✓</span><div><b>Name new files automatically</b> is on. Sift reads WhatsApp notifications for who sent each new file.</div></div>
+      <button class="btn primary" style="margin-bottom:8px" data-go="wabackup">Names from WhatsApp backup</button>
+      <button class="btn" style="margin-bottom:10px" data-go="chatimport">Add names from a chat</button>
+      <input class="search" type="search" placeholder="Search person, group or file name">
+      <div class="tools" id="wsort"><select aria-label="Sort"><option>Most files first</option><option>Fewest files first</option><option>Latest file first</option><option>Name A to Z</option></select></div>
+      <div class="card list" id="walist"></div>
+    </section>
+
+    <section class="view" id="wachat">
+      <div class="card sum"><small id="wctype"></small><div class="big2" id="wcsum"></div></div>
+      <div class="tools">
+        <select aria-label="Sort"><option>Newest first</option><option>Oldest first</option><option>Biggest first</option><option>Smallest first</option></select>
+        <button class="link" data-selall="wcfiles">Select all</button>
+      </div>
+      <div class="card list" id="wcfiles"></div>
+    </section>
+
+    <!-- ================= WHATSAPP BACKUP ================= -->
+    <section class="view" id="wabackup">
+      <div class="card">
+        <b style="font-size:16px">Names from WhatsApp backup</b>
+        <p class="muted">WhatsApp saves your chats on this phone every night. With your key, Sift reads from that backup who sent each file, in every chat and group, old files too. Only file name, chat and sender are kept. No messages are saved, and nothing is uploaded.</p>
+      </div>
+      <div class="card" id="bkSetup">
+        <ol class="steps">
+          <li>WhatsApp › Settings › Chats › Chat backup › <b>End-to-end encrypted backup</b> › Turn on</li>
+          <li>Choose the <b>64-digit key</b>, not a password or passkey</li>
+          <li>Write the key down. If you lose it, nobody can restore that backup</li>
+          <li>Tap <b>Back up</b> and wait until it finishes</li>
+          <li>Type the key here</li>
+        </ol>
+        <input class="search" id="bkKey" placeholder="64-digit key (preview: do not type your real key)" autocomplete="off" readonly>
+        <button class="btn primary" id="bkSave">Check and save the key</button>
+      </div>
+      <div class="card" id="bkReady" hidden>
+        <b>✓ On</b><p class="muted">New backups are read automatically.<br>Last read: 22 Dec, 9:10 AM<br>WhatsApp: 3,412 files named, from 86 chats</p>
+        <button class="btn primary" style="margin-bottom:8px" data-toast="Reading the backup…">Read the backup now</button>
+        <button class="btn" id="bkForget">Remove the key from Sift</button>
+      </div>
+    </section>
+
+    <!-- ================= CHAT IMPORT ================= -->
+    <section class="view" id="chatimport">
+      <div class="card">
+        <b style="font-size:16px">Add names from a WhatsApp chat</b>
+        <ol class="steps">
+          <li>Open the chat in WhatsApp</li>
+          <li>⋮ › More › Export chat</li>
+          <li>Choose <b>Include media</b></li>
+          <li>Share it to <b>Sift Clean</b></li>
+        </ol>
+        <div class="muted">Only file names and senders are kept. The chat text is not saved, and nothing goes to the server.</div>
+      </div>
+      <div class="two"><button class="btn primary" data-toast="Opening WhatsApp…">Open WhatsApp to export a chat</button></div>
+      <button class="btn" style="margin-bottom:12px" id="pickChat">Choose an exported chat file</button>
+      <div class="card result" id="importResult" hidden>
+        <small class="muted">Family (group)</small>
+        <b class="n">146 files named</b>
+        <div class="list" style="padding:0">
+          <div class="row"><div class="t"><b>Mom</b></div><span class="num">58</span></div>
+          <div class="row"><div class="t"><b>Papa</b></div><span class="num">41</span></div>
+          <div class="row"><div class="t"><b>You</b></div><span class="num">29</span></div>
+          <div class="row"><div class="t"><b>Riya</b></div><span class="num">18</span></div>
+        </div>
+        <div class="muted" style="margin:8px 0 12px">12 files are no longer on the phone. Done. The chat text was not saved; only file names and senders.</div>
+        <button class="btn primary" data-go="wachat" data-arg="Family">See this chat's files</button>
+      </div>
+    </section>
+
+    <!-- ================= TRASH ================= -->
+    <section class="view" id="trash">
+      <h2 style="margin-top:4px">Removed in the last 7 days  •  18 files, 46 MB</h2>
+      <div class="grid" id="tgrid"></div>
+      <button class="btn" style="margin-bottom:8px" data-modal="restoreall">Restore all</button>
+      <button class="btn red" data-modal="emptytrash">Delete all forever</button>
+      <div class="muted" style="margin:10px 4px">Files in the trash are deleted for good after 7 days.</div>
+    </section>
+
+    <!-- ================= SETTINGS ================= -->
+    <section class="view" id="settings">
+      <h2 style="margin-top:4px">Permissions</h2>
+      <div class="card list">
+        <div class="row"><div class="t"><b>All files access</b></div><span class="ok">✓ On</span></div>
+        <div class="row"><div class="t"><b>Battery unrestricted</b></div><span class="ok">✓ On</span></div>
+        <div class="row"><div class="t"><b>Notifications, photos and audio</b></div><span class="ok">✓ On</span></div>
+        <div class="row"><div class="t"><b>WhatsApp: name new files</b><span>Notification access (USB version only)</span></div><span class="ok">✓ On</span></div>
+        <div class="row"><div class="t"><b>Alarms &amp; reminders (exact time)</b></div><span class="allow">Allow</span></div>
+      </div>
+      <h2>Cleaning</h2>
+      <div class="card list">
+        <div class="row tap" data-modal="conf"><div class="t"><b>Minimum AI confidence</b><span>Only photos the AI is at least this sure about</span></div><span class="num" id="confv">85%</span></div>
+        <div class="row"><div class="t"><b>Test mode</b><span>The scheduled clean only logs what it would remove</span></div><button class="sw" role="switch" aria-checked="false" aria-label="Test mode"></button></div>
+      </div>
+      <h2>Privacy</h2>
+      <button class="btn" data-toast="Opens the privacy policy page">Privacy policy</button>
+      <div class="muted" style="padding:8px 4px 0">Device ID: 6f3a91c2-8d4e-4b7a-a1f0-2c9e5d7b3a18<br>Give this ID when asking for this phone's data to be deleted from the server.</div>
+      <h2>Advanced</h2>
+      <button class="btn" style="margin-bottom:8px" data-go="dev">Developer tools</button>
+      <button class="btn red" data-modal="forcestop">Force stop app</button>
+    </section>
+
+    <!-- ================= DEVELOPER TOOLS ================= -->
+    <section class="view" id="dev">
+      <pre class="log" id="log"></pre>
+      <div class="two"><button class="btn" id="refresh">Refresh</button><button class="btn" data-toast="Share sheet opens">Share</button><button class="btn" id="clear">Clear</button></div>
+      <div class="two"><button class="btn" data-toast="Clean started">Run clean now</button><button class="btn" data-toast="Gallery info added to the log">Gallery info</button></div>
+    </section>
+  </main>
+
+  <!-- bottom action bar for selections -->
+  <div class="bar" id="selbar"><span id="selcount"></span><button class="btn" data-modal="trashsel">Move to trash</button><button class="btn red" data-modal="delsel">Delete forever</button></div>
+
+  <nav id="nav">
+    <button class="on" data-tab="home">Home</button>
+    <button data-tab="audio">Audio</button>
+    <button data-tab="trash">Trash</button>
+    <button data-tab="settings">Settings</button>
+  </nav>
+
+  <div class="modal" id="modal"><div class="sheet" id="sheet"></div></div>
+  <div class="toast" id="toast"></div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const fmt = mb => mb >= 1024 ? (mb / 1024).toFixed(1) + ' GB' : mb >= 1 ? Math.round(mb) + ' MB' : Math.round(mb * 1024) + ' KB';
+const hue = s => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
+const grad = s => `linear-gradient(135deg,hsl(${hue(s)},55%,55%),hsl(${(hue(s) + 40) % 360},60%,40%))`;
+let seed = 11; const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
+
+/* ---------- navigation ---------- */
+const titles = { home:'Sift', audio:'Sift', trash:'Sift', settings:'Sift', photos:'Review before cleaning', adetail:'', allaudio:'Audio',
+  docs:'Documents', wa:'WhatsApp', wachat:'', chatimport:'Add names from a chat', wabackup:'WhatsApp backup', dev:'Logs' };
+const tabs = ['home', 'audio', 'trash', 'settings'];
+let stack = ['home'], autoPick = null;
+function render(id, title) {
+  $$('.view').forEach(v => v.classList.toggle('on', v.id === id));
+  const isTab = tabs.includes(id);
+  $('#hback').hidden = isTab; $('#hdr').classList.toggle('sub', !isTab);
+  $('#htitle').textContent = title ?? titles[id];
+  $('#nav').style.display = isTab ? 'flex' : 'none';
+  if (isTab) $$('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === id));
+  $('#main').scrollTo({ top: 0 });
+  updateBar();
+}
+function go(id, arg) {
+  const t = open[id] ? open[id](arg) : undefined;
+  stack.push(id); stack.titles = stack.titles || {}; stack.titles[stack.length - 1] = t;
+  stack.args = stack.args || {}; stack.args[stack.length - 1] = arg;
+  render(id, t);
+}
+function back() {
+  if (stack.length > 1) stack.pop();
+  const id = stack[stack.length - 1];
+  if (id === 'wa') open.wa(stack.args[stack.length - 1]);
+  render(id, stack.titles && stack.titles[stack.length - 1]);
+}
+function tab(id) { stack = ['home']; if (id !== 'home') stack.push(id); render(id); }
+$('#hback').onclick = back;
+$$('#nav button').forEach(b => b.onclick = () => tab(b.dataset.tab));
+document.addEventListener('click', e => {
+  const au = e.target.closest('[data-auto]'); if (au) { if (au.getAttribute('aria-checked') === 'true') au.setAttribute('aria-checked', 'false'); else { autoPick = au; modal('auto', au.dataset.auto); } return; }
+  const g = e.target.closest('[data-go]'); if (g) { go(g.dataset.go, g.dataset.arg); return; }
+  const m = e.target.closest('[data-modal]'); if (m) { modal(m.dataset.modal); return; }
+  const t = e.target.closest('[data-toast]'); if (t) { toast(t.dataset.toast); return; }
+  const o = e.target.closest('[data-order]'); if (o) { o.textContent = o.textContent.includes('Most') ? 'Least first ↑' : 'Most first ↓'; const list = o.parentElement.nextElementSibling.classList.contains('status-line') ? o.parentElement.nextElementSibling.nextElementSibling : o.parentElement.nextElementSibling; const rows = [...list.children].filter(r => r.dataset.arg), tail = [...list.children].filter(r => !r.dataset.arg); rows.reverse().concat(tail).forEach(r => list.appendChild(r)); return; }
+  const a = e.target.closest('[data-selall]'); if (a) { $$('#' + a.dataset.selall + ' .sw').forEach(s => s.setAttribute('aria-checked', 'true')); updateBar(); return; }
+  const s = e.target.closest('.sw'); if (s) { e.stopPropagation(); s.setAttribute('aria-checked', s.getAttribute('aria-checked') !== 'true'); updateBar(); }
+});
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 1800); }
+document.addEventListener('click', e => {
+  const c = e.target.closest('[data-group] .chip'); if (!c) return;
+  c.parentElement.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === c));
+});
+
+/* ---------- selection bar ---------- */
+function selected() {
+  const v = $('.view.on'); if (!v) return 0;
+  return v.querySelectorAll('.list .sw[aria-checked="true"]').length + v.querySelectorAll('.thumb.sel').length;
+}
+function updateBar() {
+  const v = $('.view.on'), n = selected();
+  const can = v && ['photos', 'adetail', 'allaudio', 'docs', 'wachat', 'audio'].includes(v.id);
+  $('#selbar').classList.toggle('on', can && n > 0);
+  const what = v && (v.id === 'photos' ? 'photo' : v.id === 'docs' ? 'document' : v.id === 'wachat' ? 'file' : 'recording');
+  $('#selcount').textContent = `${n} ${what}${n === 1 ? '' : 's'} picked`;
+}
+
+/* ---------- home ---------- */
+const rules = [['Wishes / good morning', 72, true], ['God / religious', 24, true], ['Memes / forwards', 41, true], ['Festival greetings', 25, true],
+  ['Food photos', 19, true], ['Nature photos', 33, true], ['Screenshots', 76, false], ['Other', 12, false]];
+const autoSw = name => `<button class="sw" role="switch" aria-checked="false" aria-label="Auto delete ${name}" data-auto="${name}"></button>`;
+const ruleRow = r => `<div class="row"><div class="t"><b>${r[0]}</b><span>${r[1]} photos</span></div><button class="sw" role="switch" aria-checked="${r[2]}" aria-label="${r[0]}"></button></div>`;
+$('#rules').innerHTML = rules.map(ruleRow).join('');
+$('#keep').innerHTML = `<div class="row tap" data-go="photos" data-arg="camera"><div class="t"><b>Camera</b><span>2,148 photos  •  never deleted</span></div><span class="ok">Always kept</span></div>` +
+  `<div class="row"><div class="t"><b>Also kept</b><span>ID cards, documents and personal photos</span></div></div>`;
+const audioKinds = [['call_recording', 'Call recordings', 345, 2578], ['whatsapp_voice', 'WhatsApp voice notes', 612, 820], ['voice_recording', 'Voice recordings', 38, 210],
+  ['music', 'Music', 154, 690], ['whatsapp_audio', 'WhatsApp audio', 47, 96], ['ringtone', 'Ringtones and alerts', 21, 4], ['other_audio', 'Other audio', 9, 12]];
+$('#homeAudio').innerHTML = audioKinds.map(k => `<div class="row tap" data-go="${k[0] === 'call_recording' ? 'audio' : 'allaudio'}" data-arg="${k[0]}"><div class="t"><b>${k[1]}</b><span>${k[2]} files  •  ${fmt(k[3])}</span></div>${autoSw(k[1])}</div>`).join('');
+const docKinds = [['ID proofs', 14, 'id'], ['Bank and money', 31, 'bank'], ['Bills and receipts', 42, 'bill'], ['Tax papers', 6, 'tax'], ['Medical', 11, 'med'],
+  ['Certificates and marksheets', 9, 'cert'], ['Study material', 28, 'study'], ['Tickets and travel', 17, 'travel'], ['Forwards and ads', 30, 'junk'], ['Not sorted yet', 24, 'new']];
+$('#homeDocs').innerHTML = docKinds.map(k => `<div class="row tap" data-go="docs" data-arg="${k[0]}"><div class="t"><b>${k[0]}</b><span>${k[1]} files</span></div>${k[2] === 'new' ? '<span class="go">›</span>' : autoSw(k[0])}</div>`).join('');
+const chats = [['Family', 'group', 146, 512], ['Rahul', 'person', 88, 240], ['Office Team', 'group', 74, 380], ['Mom', 'person', 61, 120], ['College Friends', 'group', 52, 300],
+  ['Priya', 'person', 33, 64]];
+const chatLabel = c => c[0];
+const waFolders = [['Groups', 'group', 'groups'], ['People', 'person', 'people']].map(([name, type, word]) => {
+  const l = chats.filter(c => c[1] === type);
+  return { name, type, word, l, files: l.reduce((n, c) => n + c[2], 0), mb: l.reduce((n, c) => n + c[3], 0) };
+});
+$('#homeWa').innerHTML = waFolders.map(f => `<div class="row tap" data-go="wa" data-arg="${f.type}"><div class="t"><b>${f.name}</b><span>${f.l.length} ${f.word}  •  ${f.files} files</span></div><span class="go">›</span></div>`).join('') +
+  `<div class="row tap" data-go="wabackup"><div class="t"><b>Names from WhatsApp backup</b><span>All chats and old files, automatically. Set up once</span></div><span class="go">›</span></div>` +
+  `<div class="row tap" data-go="chatimport"><div class="t"><b>Add names from a chat</b><span>WhatsApp › chat › ⋮ › More › Export chat › Include media › Sift Clean</span></div><span class="go">›</span></div>`;
+
+const custom = $('#custom'), cdate = $('#cdate'), next = $('#next');
+const pad = n => String(n).padStart(2, '0'); const tm = new Date(); tm.setDate(tm.getDate() + 1);
+cdate.value = `${tm.getFullYear()}-${pad(tm.getMonth() + 1)}-${pad(tm.getDate())}`;
+$$('#freq .chip').forEach(c => c.addEventListener('click', () => {
+  custom.hidden = c.textContent !== 'Custom';
+  if (custom.hidden) { next.textContent = 'Next run: tonight, 2:00 AM'; toast('Scheduled. For the exact time, allow Alarms & reminders in Settings.'); }
+}));
+$('#save').onclick = () => {
+  const when = new Date(`${cdate.value}T${$('#ctime').value}`);
+  next.textContent = isNaN(when) || when <= new Date() ? 'Pick a future date and time' : 'Next run: ' + when.toLocaleString('en-US', { month:'short', day:'numeric', hour:'numeric', minute:'2-digit' });
+  $('#main').scrollTo({ top: 0, behavior: 'smooth' });
+};
+
+/* ---------- photos ---------- */
+const photoKinds = ['Wishes', 'Festival', 'Meme', 'Screenshot', 'Religious', 'Food', 'Nature'];
+const readyKinds = photoKinds.filter(k => k !== 'Screenshot');
+const open = {};
+open.photos = arg => {
+  const ready = arg === 'ready';
+  const cam = arg === 'camera';
+  const chips = cam ? ['Camera 2,148'] : ready ? ['All 214', 'Wishes 72', 'Memes 41', 'Nature 33', 'Festival 25', 'Religious 24', 'Food 19'] : ['All 4,812', 'Camera', 'Wishes', 'Festival', 'Memes', 'Screenshots', 'Personal', 'ID cards', 'Not sorted'];
+  $('#pchips').innerHTML = chips.map((c, i) => `<button class="chip${i ? '' : ' on'}">${c}</button>`).join('');
+  seed = ready ? 5 : 9;
+  $('#pgrid').innerHTML = Array.from({ length: 24 }, (_, i) => {
+    const k = cam ? 'Camera' : ready ? readyKinds[Math.floor(rnd() * readyKinds.length)] : photoKinds[Math.floor(rnd() * photoKinds.length)];
+    return `<div class="thumb${ready ? ' sel' : ''}" style="background:${grad(k + i)}" data-k="${k}">${cam ? '' : '<span class="ck"></span>'}${k}</div>`;
+  }).join('');
+  $('#pcount').textContent = cam ? '2,148 photos  •  always kept' : ready ? '214 photos ready to clean' : '4,812 photos';
+  $$('#pgrid .thumb').forEach(t => {
+    let timer;
+    t.onclick = e => { if (cam) { toast('Camera photos are always kept. Sift never deletes them.'); return; } if (e.target.classList.contains('ck') || $$('#pgrid .thumb.sel').length) { t.classList.toggle('sel'); updateBar(); } else modal('photo', t.dataset.k); };
+  });
+  return ready ? 'Review before cleaning' : cam ? 'Camera' : 'All photos';
+};
+$('#pall').onclick = () => { $$('#pgrid .thumb').forEach(t => { if (t.dataset.k !== 'Camera') t.classList.add('sel'); }); updateBar(); };
+$('#pnone').onclick = () => { $$('#pgrid .thumb').forEach(t => t.classList.remove('sel')); updateBar(); };
+
+/* ---------- audio tab ---------- */
+const calls = [['Aarav', 86, 412, '+91 98200 11223'], ['Meera', 64, 640, '+91 99300 44556'], ['Kabir', 51, 236, '+91 98111 77889'], ['Ishita', 47, 520, '+91 90040 22334'],
+  ['Rohan', 33, 118, '+91 98765 10101'], ['Ananya', 29, 305, '+91 97020 55667'], ['Vikram', 18, 96, '+91 99870 33445'], ['Saanvi', 12, 210, '+91 98330 99887'], ['Unknown caller', 5, 41, '']];
+let sortKey = 'count', query = '';
+function renderCalls() {
+  const key = sortKey === 'size' ? 2 : 1;
+  const rows = calls.filter(r => r[0].toLowerCase().includes(query)).sort((a, b) => b[key] - a[key]);
+  $('#alist').innerHTML = rows.length ? rows.map((r, i) =>
+    `<div class="row tap" data-name="${r[0]}"><span class="rank">${i + 1}</span><div class="t"><b>${r[0]}</b></div>` +
+    `<div class="meta"><b>${fmt(r[2])}</b>${r[1]} recordings</div><button class="sw" role="switch" aria-checked="false" aria-label="Pick all of ${r[0]}"></button></div>`).join('')
+    : '<div class="none">No match</div>';
+  $$('#alist .row').forEach(r => r.addEventListener('click', e => { if (!e.target.closest('.sw')) go('adetail', r.dataset.name); }));
+}
+$('#asum').textContent = calls.reduce((n, r) => n + r[1], 0) + ' recordings, ' + fmt(calls.reduce((n, r) => n + r[2], 0));
+$('#asearch').addEventListener('input', e => { query = e.target.value.trim().toLowerCase(); renderCalls(); });
+$$('#asort .chip').forEach(c => c.addEventListener('click', () => { sortKey = c.dataset.sort; renderCalls(); }));
+renderCalls();
+open.adetail = name => {
+  const c = calls.find(x => x[0] === name);
+  $('#adsum').textContent = c[1] + ' recordings, ' + fmt(c[2]);
+  $('#adnum').textContent = c[3] || 'Number not known';
+  seed = name.length * 7 + c[1]; const d = new Date(2026, 11, 20, 18, 40); let out = '';
+  for (let i = 0; i < Math.min(c[1], 40); i++) {
+    const dur = Math.round(40 + rnd() * 900), mb = c[2] / c[1] * (0.6 + rnd() * 0.8), inc = rnd() > 0.45;
+    out += `<div class="row"><button class="play" aria-label="Play">▶</button><div class="t"><b>${d.toLocaleString('en-US', { month:'short', day:'numeric', hour:'numeric', minute:'2-digit' })}</b>` +
+      `<span class="num">${Math.floor(dur / 60)}:${pad(dur % 60)}  •  ${inc ? 'Incoming' : 'Outgoing'}</span></div><div class="meta"><b>${fmt(mb)}</b></div>` +
+      `<button class="sw" role="switch" aria-checked="false" aria-label="Select recording"></button></div>`;
+    d.setMinutes(d.getMinutes() - Math.round(300 + rnd() * 2200));
+  }
+  $('#drec').innerHTML = out;
+  $$('#drec .play').forEach(p => p.onclick = () => toast('Playing in the phone\'s music app'));
+  return name;
+};
+
+/* ---------- all audio ---------- */
+open.allaudio = kind => {
+  $('#akinds').innerHTML = audioKinds.map(k => `<button class="chip${k[0] === (kind || 'call_recording') ? ' on' : ''}">${k[1]} ${k[2]}</button>`).join('');
+  $('#callbar').style.display = (kind || 'call_recording') === 'call_recording' ? 'block' : 'none';
+  const isCall = (kind || 'call_recording') === 'call_recording';
+  $('#aalist').innerHTML = isCall
+    ? calls.map(c => `<div class="row tap"><div class="ico">${c[0].slice(0, 2).toUpperCase()}</div><div class="t"><b>${c[0]}</b><span>${c[3] || 'No number'}  •  last call Dec 19</span></div><div class="meta"><b>${fmt(c[2])}</b>${c[1]} files</div><span class="go">›</span></div>`).join('')
+    : Array.from({ length: 12 }, (_, i) => `<div class="row"><div class="ico kind">♪</div><div class="t"><b>${kind === 'music' ? 'Track ' + (i + 1) + '.mp3' : 'AUD-2026121' + i + '-WA00' + (10 + i) + '.opus'}</b><span>Dec ${20 - i}  •  ${1 + (i % 4)}:${pad(i * 7 % 60)}</span></div><div class="meta"><b>${fmt(0.3 + i * 0.4)}</b></div><button class="sw" role="switch" aria-checked="false" aria-label="Select"></button></div>`).join('');
+  return 'Audio';
+};
+$('#akinds').addEventListener('click', e => { const c = e.target.closest('.chip'); if (c) { const k = audioKinds.find(k => c.textContent.startsWith(k[1])); stack.pop(); go('allaudio', k[0]); } });
+
+/* ---------- documents ---------- */
+const docs = [['Aadhaar card', 'ID', 'Aadhaar of Shudh… (number masked)', 'imp pri', 1.2, 'Dec 2'], ['HDFC statement Nov 2026', 'Bank', 'Monthly account statement, 6 pages', 'imp pri', 0.9, 'Dec 5'],
+  ['Electricity bill Nov', 'Bill', 'MSEDCL bill ₹1,240, paid', 'del', 0.3, 'Dec 8'], ['Form 16 FY 2025-26', 'Tax', 'Salary TDS certificate', 'imp', 0.4, 'Jun 14'],
+  ['Blood test report', 'Medical', 'CBC and sugar, normal', 'imp pri', 0.6, 'Nov 21'], ['Pune–Delhi train ticket', 'Ticket', 'PNR 482…, travel done', 'del', 0.1, 'Oct 30'],
+  ['Good morning PDF', 'Forward', 'Forwarded greeting', 'del', 2.3, 'Dec 18'], ['Physics notes ch 4', 'Study', 'Handwritten scan, 12 pages', '', 6.5, 'Sep 3'],
+  ['Offer of loan 7% EMI', 'Forward', 'Advertisement', 'del', 0.5, 'Dec 11'], ['scan_0045.pdf', 'Document', 'Not sorted by the AI yet', 'new', 1.8, 'Dec 19']];
+open.docs = kind => {
+  $('#dchips').innerHTML = ['All 212', ...docKinds.map(k => k[0] + ' ' + k[1])].map((c, i) => `<button class="chip${(kind ? c.startsWith(kind) : !i) ? ' on' : ''}">${c}</button>`).join('');
+  $('#dlist').innerHTML = docs.map((d, i) => `<div class="row tap" data-i="${i}"><div class="ico">${d[1].slice(0, 4).toUpperCase()}</div><div class="t"><b>${d[0]}</b><span>${d[2]}</span>` +
+    `<span>${d[3].split(' ').filter(Boolean).map(t => `<i class="tag ${t}">${{ imp:'Important', pri:'Private', del:'Can delete', new:'Not sorted yet' }[t]}</i>`).join('')}</span></div>` +
+    `<div class="meta"><b>${fmt(d[4])}</b>${d[5]}</div><button class="sw" role="switch" aria-checked="false" aria-label="Select"></button></div>`).join('');
+  $$('#dlist .row').forEach(r => r.addEventListener('click', e => { if (!e.target.closest('.sw')) modal('doc', +r.dataset.i); }));
+  return 'Documents';
+};
+
+/* ---------- whatsapp ---------- */
+open.wa = type => {
+  $('#wsort').style.display = type ? '' : 'none';
+  if (!type) {
+    $('#walist').innerHTML = waFolders.map(f => `<div class="row tap" data-go="wa" data-arg="${f.type}"><div class="ico${f.type === 'group' ? ' grp' : ''}">${f.l.length}</div><div class="t"><b>${f.name}</b><span>${f.l.map(c => c[0]).join(', ')}</span></div><div class="meta"><b>${fmt(f.mb)}</b>${f.files} files</div><span class="go">›</span></div>`).join('');
+    return 'WhatsApp';
+  }
+  $('#walist').innerHTML = chats.filter(c => c[1] === type).map(c => {
+    const kind = c[1], ico = kind === 'group' ? `<div class="ico grp">GRP</div>` : kind === 'kind' || kind === 'sent' ? `<div class="ico kind">${kind === 'sent' ? 'YOU' : c[0].slice(2, 5).toUpperCase()}</div>` : `<div class="ico">${c[0].slice(0, 2).toUpperCase()}</div>`;
+    const sub = kind === 'group' ? 'Group' : kind === 'person' ? 'Person' : kind === 'sent' ? 'Files you sent' : 'Sender not known';
+    return `<div class="row tap" data-type="${kind}" data-go="wachat" data-arg="${c[0]}">${ico}<div class="t"><b>${chatLabel(c)}</b><span>${sub}  •  ${c[2]} files</span></div><div class="meta"><b>${fmt(c[3])}</b></div><span class="go">›</span></div>`;
+  }).join('');
+  return type === 'group' ? 'WhatsApp groups' : 'WhatsApp people';
+};
+open.wachat = name => {
+  const c = chats.find(x => x[0] === name) || chats[0];
+  $('#wctype').textContent = c[1] === 'group' ? 'Group' : c[1] === 'person' ? 'Person' : c[1] === 'sent' ? 'Sent by you' : 'Sender not known';
+  $('#wcsum').textContent = `${c[2]} files, ${fmt(c[3])}`;
+  const people = c[1] === 'group' ? ['Mom', 'Papa', 'Riya', 'you'] : [c[0], 'you'];
+  const kinds = ['Photo', 'Video', 'Voice note', 'Document', 'Photo'];
+  seed = name.length + 3;
+  $('#wcfiles').innerHTML = Array.from({ length: 14 }, (_, i) => {
+    const k = c[1] === 'kind' ? c[0].slice(2) : kinds[Math.floor(rnd() * kinds.length)];
+    const who = people[Math.floor(rnd() * people.length)];
+    const from = c[1] === 'kind' ? 'Received' : c[1] === 'sent' ? 'Sent by you' : who === 'you' ? (c[1] === 'group' ? `Sent by you in ${c[0]}` : `Sent by you to ${c[0]}`) : (c[1] === 'group' ? `Sent by ${who} in ${c[0]}` : `From ${who}`);
+    const thumb = k === 'Photo' || k === 'Video' ? `<div class="ico pic" style="background:${grad(k + i)};color:#fff" data-pic="${from}">${k === 'Video' ? '▶' : ''}</div>` : `<div class="ico kind">${k === 'Voice note' ? 'VOICE' : 'PDF'}</div>`;
+    return `<div class="row">${thumb}<div class="t"><b>${from}</b><span>${k}  •  Dec ${20 - i}, ${(i % 12) + 1}:${pad(i * 13 % 60)} ${i % 2 ? 'PM' : 'AM'}</span></div><div class="meta"><b>${fmt(k === 'Video' ? 8 + i : k === 'Voice note' ? 0.2 : 0.3 + rnd())}</b></div><button class="sw" role="switch" aria-checked="false" aria-label="Select"></button></div>`;
+  }).join('');
+  return chatLabel(c);
+};
+
+$('#wcfiles').addEventListener('click', e => { const p = e.target.closest('[data-pic]'); if (p) modal('wapic', { bg: p.style.background, from: p.dataset.pic }); });
+
+/* ---------- chat import ---------- */
+$('#pickChat').onclick = () => { toast('Reading the chat…'); setTimeout(() => { $('#importResult').hidden = false; $('#importResult').scrollIntoView({ behavior:'smooth' }); }, 700); };
+
+/* ---------- WhatsApp backup ---------- */
+const bk = on => { $('#bkSetup').hidden = on; $('#bkReady').hidden = !on; };
+$('#bkSave').onclick = () => { toast('Checking the key…'); setTimeout(() => bk(true), 700); };
+$('#bkForget').onclick = () => bk(false);
+
+/* ---------- trash ---------- */
+const tk = ['Wishes', 'Wishes', 'Festival', 'Meme', 'Wishes', 'Call', 'Festival', 'WhatsApp', 'Screenshot', 'Wishes', 'Voice', 'Document'];
+$('#tgrid').innerHTML = tk.map((k, i) => `<div class="thumb" style="background:${grad(k + i)}" data-k="${k}">${k}<br>${6 - (i % 7)}d left</div>`).join('');
+$$('#tgrid .thumb').forEach(t => t.onclick = () => modal('trashitem', t.dataset.k));
+
+/* ---------- dev ---------- */
+const logLines = ['[12-20 02:00:01] ALARM fired. screenOn=false locked=true', '[12-20 02:00:03] clean: found=214 moved=214 failed=0 purgedOldTrash=12',
+  '[12-20 09:12:40] scan: photos=4812 new=36 sent=36 labelled=36', '[12-20 09:13:02] documents: found=212 sorted=188 skipped=24', '[12-20 11:04:17] wa: Family • Mom • image', '[12-20 11:04:18] wa: matched IMG-20261220-WA0012.jpg → Mom (Family)'];
+open.dev = () => { $('#log').textContent = logLines.join('\n'); return 'Logs'; };
+$('#refresh').onclick = () => { $('#log').textContent = logLines.join('\n'); toast('Refreshed'); };
+$('#clear').onclick = () => { $('#log').textContent = ''; };
+
+/* ---------- dialogs ---------- */
+function modal(kind, arg) {
+  const n = selected(), sh = $('#sheet');
+  const acts = (...b) => `<div class="acts">${b.map(([t, cls]) => `<button class="btn ${cls || ''}" data-close="${t}">${t}</button>`).join('')}</div>`;
+  const d = {
+    photo: () => `<div class="preview" style="background:${grad(arg)}">${arg}</div><h3>${arg}</h3><div class="kv"><span>Folder</span><span>WhatsApp Images</span></div><div class="kv"><span>AI says</span><span>${arg}, 94% sure</span></div><div class="kv"><span>Caption</span><span>Good morning card with flowers</span></div><div class="kv"><span>Size</span><span>182 KB</span></div>${acts(['Open photo'], ['Close'])}`,
+    auto: () => `<h3>Auto delete: ${arg}?</h3><p>Every automatic clean moves all files of this kind that are more than 1 day old to the trash, old ones too. You can restore them for 7 days; then they are deleted for good.</p>${docKinds.some(k => k[0] === arg) ? '<p>Documents the AI marked Important always stay.</p>' : ''}${acts(['Cancel'], ['Turn on auto delete', 'primary'])}`,
+    wapic: () => `<div class="preview" style="background:${arg.bg};height:420px">${arg.from}</div>${acts(['Close'])}`,
+    doc: () => { const x = docs[arg]; return `<h3>${x[0]}</h3><p>${x[2]}</p><div class="kv"><span>Kind</span><span>${x[1]}</span></div><div class="kv"><span>Language</span><span>English</span></div><div class="kv"><span>Important record</span><span>${x[3].includes('imp') ? 'Yes' : 'No'}</span></div><div class="kv"><span>Private details inside</span><span>${x[3].includes('pri') ? 'Yes' : 'No'}</span></div><div class="kv"><span>Safe to delete</span><span>${x[3].includes('del') ? 'Yes' : 'No'}</span></div><div class="kv"><span>Size</span><span>${fmt(x[4])}</span></div><div class="kv"><span>Date</span><span>${x[5]}, 2026</span></div>${acts(['Open'], ['Close'])}`; },
+    trashsel: () => `<h3>Move ${n} to trash?</h3><p>They stay in the trash for 7 days, and you can restore them from the Trash tab.</p>${acts(['Cancel'], ['Move to trash', 'primary'])}`,
+    delsel: () => `<h3>Delete ${n} forever?</h3><p>This cannot be undone.</p>${acts(['Cancel'], ['Delete forever', 'red'])}`,
+    restoreall: () => `<h3>Restore all 18 files?</h3><p>They go back to the folders they came from.</p>${acts(['Cancel'], ['Restore all', 'primary'])}`,
+    emptytrash: () => `<h3>Delete all 18 files forever?</h3><p>This cannot be undone.</p>${acts(['Cancel'], ['Delete forever', 'red'])}`,
+    trashitem: () => `<div class="preview" style="background:${grad(arg)}">${arg}</div><h3>${arg}</h3><p>Removed Dec 18. Deleted for good in 5 days.</p>${acts(['Cancel'], ['Delete forever', 'red'], ['Restore', 'primary'])}`,
+    mfold: () => `<h3>Move into name folders?</h3><p>338 recordings go into Call Recordings/&lt;Name&gt;/ (for example Call Recordings/Aarav/). Your phone's recorder may not see them there. You can put them back any time.</p>${acts(['Cancel'], ['Move', 'primary'])}`,
+    mback: () => `<h3>Put back?</h3><p>Moves every recording out of its name folder, back to Call Recordings/.</p>${acts(['Cancel'], ['Put back', 'primary'])}`,
+    access: () => `<h3>Name new files automatically</h3><p>Sift reads WhatsApp notifications ("Rahul: 📷 Photo") to know who sent each new file. Message text is never saved, and nothing goes to the server.</p><p class="muted">If Android says "Restricted setting", open App info › ⋮ › Allow restricted settings first.</p>${acts(['Not now'], ['App info'], ['Turn on', 'primary'])}`,
+    conf: () => `<h3>Minimum AI confidence</h3>${[70, 75, 80, 85, 90, 95].map(p => `<div class="kv" style="cursor:pointer" data-conf="${p}"><span>${p}%</span><span>${p === 85 ? '●' : '○'}</span></div>`).join('')}${acts(['Cancel'])}`,
+    forcestop: () => `<h3>Force stop Sift?</h3><p>Stops scans and closes the app. The scheduled clean still runs at its time.</p>${acts(['Cancel'], ['Force stop', 'red'])}`,
+  }[kind];
+  if (!d) return;
+  sh.innerHTML = d(); $('#modal').classList.add('on');
+}
+$('#modal').addEventListener('click', e => {
+  const c = e.target.closest('[data-conf]'); if (c) { $('#confv').textContent = c.dataset.conf + '%'; $('#modal').classList.remove('on'); return; }
+  const b = e.target.closest('[data-close]');
+  if (e.target === $('#modal') || b) {
+    $('#modal').classList.remove('on');
+    if (b && b.dataset.close === 'Turn on auto delete') { autoPick.setAttribute('aria-checked', 'true'); return; }
+    if (b && !['Cancel', 'Close', 'Not now'].includes(b.dataset.close)) toast(b.dataset.close + ': preview only, nothing changes');
+  }
+});
+
+/* ---------- jump bar ---------- */
+const jumps = [['Home', () => tab('home')], ['Review', () => { tab('home'); go('photos', 'ready'); }], ['All photos', () => { tab('home'); go('photos', 'all'); }],
+  ['Audio tab', () => tab('audio')], ['Person recordings', () => { tab('audio'); go('adetail', 'Aarav'); }], ['All audio', () => { tab('audio'); go('allaudio', 'call_recording'); }],
+  ['Documents', () => { tab('home'); go('docs'); }], ['WhatsApp', () => { tab('home'); go('wa'); }], ['WhatsApp groups', () => { tab('home'); go('wa'); go('wa', 'group'); }], ['WhatsApp people', () => { tab('home'); go('wa'); go('wa', 'person'); }], ['WhatsApp chat', () => { tab('home'); go('wa'); go('wa', 'group'); go('wachat', 'Family'); }],
+  ['WhatsApp backup', () => { tab('home'); go('wabackup'); }], ['Chat import', () => { tab('home'); go('chatimport'); }], ['Trash', () => tab('trash')], ['Settings', () => tab('settings')], ['Logs', () => { tab('settings'); go('dev'); }]];
+$('#jump').innerHTML = jumps.map((j, i) => `<button data-j="${i}">${j[0]}</button>`).join('');
+$$('#jump button').forEach(b => b.onclick = () => jumps[b.dataset.j][1]());
+</script>
+</body>
+</html>

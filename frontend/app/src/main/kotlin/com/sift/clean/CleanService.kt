@@ -44,7 +44,7 @@ class CleanService : Service() {
                 } catch (e: Exception) {
                     CleanLog.add("FAIL sync (cleaning with the labels already on the phone): ${e.javaClass.simpleName} ${e.message}")
                 }
-                CleanLog.add(Engine.cleanByRules(this))
+                CleanLog.add(Engine.cleanAll(this))
             } catch (e: Exception) {
                 CleanLog.add("FAIL clean: ${e.javaClass.simpleName} ${e.message}")
             } finally {

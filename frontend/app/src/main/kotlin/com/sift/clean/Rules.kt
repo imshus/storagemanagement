@@ -3,6 +3,7 @@ package com.sift.clean
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 
 /** Which AI categories get moved to trash, and the safety limits around that. */
 object Rules {
@@ -18,15 +19,22 @@ object Rules {
         "other" to "Other",
     )
 
+    /** Cleaned automatically unless the user switches a kind off. */
+    val AUTO = listOf("wishes_greeting", "god_religious", "meme_forward", "festival", "food", "nature")
+
+    /** Photos taken with the phone's camera (by folder, not by the AI). Sift never removes them. */
+    const val CAMERA = "camera"
+    const val SCREENSHOT = "screenshot"
+
     /** If the AI thinks an image might be one of these, it is never moved, whatever the rules say. */
     val PROTECTED = listOf("id_card", "document", "person_photo")
-    val PROTECTED_NAMES = mapOf("id_card" to "ID cards", "document" to "Documents", "person_photo" to "Personal photos")
+    val PROTECTED_NAMES = mapOf(CAMERA to "Camera", "id_card" to "ID cards", "document" to "Documents", "person_photo" to "Personal photos")
     const val PROTECT_AT = 0.5
 
     /** No rule can move an image the AI is less sure about than this. */
     const val MIN_CONF_FLOOR = 0.7
 
-    private val DEFAULT = listOf(Rule("wishes_greeting", 0.9), Rule("god_religious", 0.9))
+    private val DEFAULT = AUTO.map { Rule(it, 0.9) }
 
     data class Rule(val category: String, val minConf: Double)
 
@@ -41,8 +49,68 @@ object Rules {
         prefs(ctx).edit().putString("rules_json", toJson(rules).toString()).apply()
     }
 
-    /** Dry run is on until the user has checked the AI's choices in the log. */
-    fun dryRun(ctx: Context): Boolean = prefs(ctx).getBoolean("dry_run", true)
+    /**
+     * Once per phone: switches the AUTO kinds on, test mode off, and a daily clean at 2:00 AM when
+     * nothing is scheduled. Kinds the user already cleans stay on. Returns true the first time.
+     */
+    fun setUpAuto(ctx: Context): Boolean {
+        val p = prefs(ctx)
+        if (p.getBoolean("auto_clean_set", false)) return false
+        val conf = load(ctx).firstOrNull()?.minConf ?: 0.9
+        val kinds = TRASHABLE.keys.filter { k -> k in AUTO || load(ctx).any { it.category == k } }
+        save(ctx, kinds.map { Rule(it, conf) })
+        setDryRun(ctx, false)
+        if (Scheduler.freq(ctx) == Scheduler.Freq.OFF) Scheduler.plan(ctx, Scheduler.Freq.DAILY)
+        p.edit().putBoolean("auto_clean_set", true).apply()
+        return true
+    }
+
+    // ------------------------------------------------ audio and documents
+
+    /** Files newer than this are left for the next clean, so nothing goes the day it arrives. */
+    const val FILE_MIN_AGE_MS = 24L * 3600 * 1000
+
+    /** Audio and document kinds the user switched on for the automatic clean. None at first. */
+    fun fileKinds(ctx: Context): Set<String> = prefs(ctx).getStringSet("auto_file_kinds", null)?.toSet() ?: emptySet()
+
+    fun setFileKind(ctx: Context, kind: String, on: Boolean) {
+        val now = fileKinds(ctx)
+        prefs(ctx).edit().putStringSet("auto_file_kinds", if (on) now + kind else now - kind).apply()
+    }
+
+    /** Audio and documents restored from the trash: never moved again by the automatic clean. */
+    fun keptFiles(ctx: Context): Set<String> = prefs(ctx).getStringSet("kept_files", null)?.toSet() ?: emptySet()
+
+    fun keepFiles(ctx: Context, paths: Collection<String>) {
+        if (paths.isNotEmpty()) prefs(ctx).edit().putStringSet("kept_files", keptFiles(ctx) + paths).apply()
+    }
+
+    /** May the automatic clean move this audio file or document? Important documents always stay. */
+    fun mayMoveFile(kind: String, on: Set<String>, important: Boolean, ageMs: Long, kept: Boolean): Boolean =
+        kind in on && !important && !kept && ageMs >= FILE_MIN_AGE_MS
+
+    /** CAMERA or SCREENSHOT from where the file is saved, else null (the AI decides). */
+    fun folderKind(path: String): String? {
+        val parts = path.lowercase(Locale.ROOT).split('/').filter { it.isNotEmpty() }
+        if (parts.isEmpty()) return null
+        val dirs = parts.dropLast(1)
+        val dcim = dirs.indexOf("dcim")
+        val sub = if (dcim >= 0) dirs.getOrNull(dcim + 1) else null
+        val camera = "camera" in dirs || (dcim >= 0 && (sub == null || sub.startsWith("camera") || sub == "opencamera" || CAMERA_ROLL.matches(sub)))
+        val shot = parts.last().startsWith("screenshot") || dirs.any { it.contains("screenshot") || it == "screen captures" }
+        return when {
+            "camera" in dirs -> CAMERA
+            shot -> SCREENSHOT
+            camera -> CAMERA
+            else -> null
+        }
+    }
+
+    /** DCIM/100ANDRO, DCIM/100MEDIA, DCIM/101APPLE ... */
+    private val CAMERA_ROLL = Regex("""\d{3}[a-z0-9_]+""")
+
+    /** On only when the user turns it on in Settings. */
+    fun dryRun(ctx: Context): Boolean = prefs(ctx).getBoolean("dry_run", false)
 
     fun setDryRun(ctx: Context, on: Boolean) {
         prefs(ctx).edit().putBoolean("dry_run", on).apply()
@@ -77,8 +145,10 @@ object Rules {
      * Each photo has one main kind, so it is counted (and cleaned) under one switch only:
      * the counts on Home add up to "Ready to clean".
      */
-    fun match(label: LabelStore.Label, rules: List<Rule>): String? {
+    fun match(label: LabelStore.Label, rules: List<Rule>, folder: String? = null): String? {
+        if (folder == CAMERA) return null
         if (PROTECTED.any { (label.scores[it] ?: 0.0) >= PROTECT_AT }) return null
+        if (folder == SCREENSHOT) return if (rules.any { it.category == SCREENSHOT }) SCREENSHOT else null
         val kind = mainKind(label.scores)
         val rule = rules.firstOrNull { it.category == kind } ?: return null
         return if ((label.scores[kind] ?: 0.0) >= maxOf(rule.minConf, MIN_CONF_FLOOR)) kind else null

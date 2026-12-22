@@ -5,13 +5,20 @@ The phone side of Sift. Native Kotlin, no external dependencies. It talks to the
 ## Build
 1. Open **this `frontend` folder** in Android Studio (or use the command line below).
 2. Create `local.properties` here with your SDK path: `sdk.dir=C\:/path/to/Android/Sdk`
-3. `./gradlew assembleDebug` (Windows: `gradlew.bat assembleDebug`)
-4. APK: `app/build/outputs/apk/debug/app-debug.apk`
+3. Two APKs from the same code (flavors in `app/build.gradle.kts`):
+   - `gradlew.bat assembleUsbDebug`: **usb**, with the WhatsApp notification reader. `app/build/outputs/apk/usb/debug/app-usb-debug.apk`
+   - `gradlew.bat assembleShareDebug`: **share**, without it. `app/build/outputs/apk/share/debug/app-share-debug.apk`
+4. Google Play bundle: `gradlew.bat bundleUsbRelease` gives `app/build/outputs/bundle/usbRelease/app-usb-release.aab`, signed with the upload key from `keystore.properties` (git-ignored, next to `sift-upload.jks`; keep a backup of both). Without that file, release builds use the debug key, which Play does not accept.
 
-Requires JDK 17+ and Android SDK 36. Min SDK 26, target SDK 35.
+Requires JDK 17+ and Android SDK 36. Min SDK 26, target SDK 36.
 
 ## Install note
-This app asks for All files access, so Google Play Protect may block the install. Turn off "Scan apps with Play Protect" on the test device, or install with `adb install`.
+Google Play Protect blocks installing an APK that has a notification listener when it is opened from WhatsApp, Files or a browser ("App blocked to protect your device"; India fraud protection). So:
+- **usb** APK: install over USB with `adb install -r`. Turn on Notification access in Settings, or from the PC: `adb shell cmd notification allow_listener com.sift.clean/com.sift.clean.WaListener`.
+- **share** APK: installs from WhatsApp or Files. WhatsApp names come from chat import.
+- **Google Play** (Internal testing or later): installs from Play are not blocked, notification reader included. Privacy policy: [PRIVACY.md](../PRIVACY.md).
+
+The two APKs share one app ID: installing one replaces the other. Debug and release builds are signed with different keys, so Android will not install one over the other without uninstalling first (which deletes the app's data).
 
 ## What it does
 - Setup screen for the permissions it needs (all files, battery, notifications, gallery, exact alarms).
@@ -21,10 +28,11 @@ This app asks for All files access, so Google Play Protect may block the install
 - **Documents**: Scan documents (AI) on Home reads each document's words on the phone and the AI sorts it into a kind (bank, bills, ID, tax, medical, certificates, study, forwards...) with a title and summary; a list per kind, most files on top. Needs All files access.
 - **Call recordings by name**: Audio, then Call recordings, shows one folder per contact (or number), the one with the most recordings on top. A folder shows that person's numbers, how many recordings, total length, incoming and outgoing, first and last call, and **Save details (CSV)** to `Download/SiftClean/`. Files stay where they are.
 - **Sort**: Home's Audio, Documents and WhatsApp sections have a "Most first / Least first" toggle; the audio, document and WhatsApp lists have a Sort dropdown (newest, oldest, biggest, smallest, longest, shortest, name).
-- **WhatsApp: who sent it**: WhatsApp's files hold no sender (names like `IMG-20261220-WA0012.jpg`, photo details stripped) and its chat database is encrypted (root only), so names come from two places:
+- **WhatsApp: who sent it**: WhatsApp's files hold no sender (names like `IMG-20261220-WA0012.jpg`, photo details stripped) so names come from three places:
+  - **WhatsApp backup (all chats, old files too, automatic)**: the user turns on WhatsApp's End-to-end encrypted backup with a 64-digit key and types the key into Sift once. Sift then opens each new nightly `msgstore.db.crypt15` on the phone, reads file path, chat and sender (never message text), and deletes the opened copy. The key is kept encrypted by the Android Keystore; nothing is uploaded. WhatsApp does not support this officially, so an update can break it.
   - **Chat import (no permission, old files too)**: in WhatsApp, chat, ⋮, More, Export chat, Include media, then Sift Clean (or "Add names from a chat" in the app, to pick a saved export). Each line such as `20/12/26, 10:15 am - Rahul: IMG-20261220-WA0012.jpg (file attached)` gives a file and its sender; group chats show who sent each file. Only file name, chat and sender are kept, on the phone; the chat text is not saved or uploaded. A chat exported without media has no file names.
   - **Notification access (new files)**: Sift reads WhatsApp notifications ("Rahul: 📷 Photo", group "Family", sender "Mom") and links each new file to that chat and sender (same kind within 5 minutes; documents also by name). New files only; open or muted chats show no notification. **Install over USB (adb):** Play Protect blocks installing an APK that has a notification listener from WhatsApp, Files or a browser (India fraud protection). If Android 13 says "Restricted setting": App info, ⋮, Allow restricted settings; or turn it on from a PC with `adb shell cmd notification allow_listener com.sift.clean/com.sift.clean.WaListener`.
-  - Without names, files are grouped by kind (photos, videos, voice notes, documents, stickers) and "Sent by you".
+  - Two folders, **Groups** and **People**: tap one to see all of them, then a name to see its files, with the pictures themselves (tap a picture to see it full screen). Files with no name yet are counted, not listed; they stay on the phone.
 - **Audio tab** (bottom bar, as in `sift-clean/preview`): call recordings by person. Search by name, total recordings and size, "Most recordings" / "Largest" chips, a ranked row per person (size, count) with a switch that picks all their recordings; tap a person for each recording (date, length, size) with its own switch; tap a recording to play it. Picked recordings go to the trash or are deleted from the bar at the bottom, after a confirmation.
 - **Call recordings into real folders**: Audio, Call recordings, **Move into name folders** moves each person's recordings into `Call Recordings/<Name>/` (name from the file name); **Put back** undoes it. Recordings with no name or number stay. The Phone app's own recording list may stop showing moved files.
 - Everything is logged to `clean.log` and can be shared from the Log card.
@@ -35,9 +43,9 @@ This app asks for All files access, so Google Play Protect may block the install
 3. Tap **Scan new photos** (Wi-Fi or mobile data). Progress goes to the Log. It can be stopped and re-run; photos already labeled (on the phone or in MongoDB) are never sent again.
 4. **AI list** shows how many photos of each kind the AI found, and how many have text in them (OCR). **Open photo list** shows every labeled photo with thumbnail, kind, confidence, caption and the text read from it; search it, tick photos, then **Move to trash** or **Delete forever**. **Save list as CSV file** writes it all to `Download/SiftClean/`.
 5. **Review & delete** suggests kinds to remove at the confidence set in Clean rules; tick kinds, or tap **List** to pick single photos. Deleting asks first: trash (restorable 7 days) or forever.
-6. **Clean rules** + **Schedule** do the same automatically. **Dry run is on by default**: **Run clean now** only logs what would move. **Restore last clean** moves the last day's files back; restored images are never moved again.
+6. **Clean rules** + **Schedule** do the same automatically. **The automatic clean is on by default** (`Rules.setUpAuto`, once per phone): wishes, religious, memes, festival, food and nature photos go to the trash daily at 2:00 AM. A notice with **Turn off** is shown the first time. Every photo, audio and document kind on Home has its own auto delete switch; audio and document kinds start off, skip files less than 1 day old, and never move documents marked Important or not sorted by the AI. With **Test mode** on (Settings), a clean only logs what would move. **Restore last clean** moves the last day's files back; restored images are never moved again.
 
-Safety rails on the phone: if the AI gives an image 50% or more for ID card, document or personal photo, it is never moved, whatever the rules say. Images with no AI label are never moved.
+Safety rails on the phone: photos in the camera folder (`DCIM/Camera`, `DCIM/100ANDRO` and similar) are the **Camera** kind and are never moved or deleted, not even by hand. Photos in a Screenshots folder are always **Screenshots**, whatever the AI says. if the AI gives an image 50% or more for ID card, document or personal photo, it is never moved, whatever the rules say. Images with no AI label are never moved.
 
 ## Documents: when the AI is used
 
@@ -87,7 +95,9 @@ The AI is used only when you tap a button, and only for documents it has never r
 - `Ui.kt`: design colours, the switch, chips layout and trash tiles (design: `../sift-clean/preview/index.html`).
 - `ServerSync.kt`: sends settings (What to clean, How often, confidence, test mode), the photo list after a scan, and the clean history to the backend; restores settings after a reinstall. History waits on the phone when offline.
 - `LabelStore.kt`: on-phone SQLite cache of hashes, labels and restored images.
-- `Rules.kt`: clean rules and the safety limits.
+- `Rules.kt`: clean rules, the automatic kinds, Camera and Screenshots by folder, and the safety limits.
+- `WaCrypt.kt`: opens a `.crypt15` backup with its key, in pieces, and the queries that turn it into names (plain Kotlin). `WaBackup.kt`: stores the key, reads new backups (also a job every 6 hours). `WaBackupActivity.kt`: the set-up screen.
+- `WaTitle.kt`: chat, sender and "group or person" from a WhatsApp notification (plain Kotlin).
 - `Engine.kt`: AI clean, restore, trash purge (7 days), and the old test mode.
 - `Gallery.kt`: MediaStore listing, thumbnails, SHA-256 and the speed test.
 - `CleanLog.kt`: simple file log.

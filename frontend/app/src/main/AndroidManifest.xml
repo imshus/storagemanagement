@@ -4,7 +4,8 @@
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
-    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <!-- Not USE_EXACT_ALARM: Google Play allows that only for alarm and calendar apps. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -25,6 +26,7 @@
 
     <application
         android:allowBackup="false"
+        android:enableOnBackInvokedCallback="false"
         android:label="Sift Clean"
         android:requestLegacyExternalStorage="true"
         android:networkSecurityConfig="@xml/network_security_config"
@@ -55,6 +57,17 @@
             android:name=".WhatsAppActivity"
             android:exported="false" />
 
+        <!-- The key of the user's WhatsApp backup, and the job that reads each new backup. -->
+        <activity
+            android:name=".WaBackupActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <service
+            android:name=".WaBackupJob"
+            android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <!-- WhatsApp: Export chat > Include media > Sift Clean. Reads who sent each file. -->
         <activity
             android:name=".ChatImportActivity"
@@ -74,18 +87,8 @@
             </intent-filter>
         </activity>
 
-        <!-- Reads WhatsApp notifications (only after the user turns on Notification access) to know
-             which chat and sender each new WhatsApp file came from. Play Protect blocks installing an
-             APK with a notification listener from WhatsApp, Files or a browser: install over USB (adb). -->
-        <service
-            android:name=".WaListener"
-            android:exported="true"
-            android:label="Sift Clean: who sent WhatsApp files"
-            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
-            <intent-filter>
-                <action android:name="android.service.notification.NotificationListenerService" />
-            </intent-filter>
-        </service>
+        <!-- The WhatsApp notification reader (WaListener) is only in the "usb" APK: see
+             src/usb/AndroidManifest.xml and the flavors in build.gradle.kts. -->
 
         <receiver
             android:name=".AlarmReceiver"

@@ -2,17 +2,24 @@ package com.sift.clean
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.Dialog
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
+import android.media.ThumbnailUtils
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
+import android.util.LruCache
+import android.util.Size
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -22,6 +29,7 @@ import android.widget.BaseAdapter
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.Spinner
@@ -30,6 +38,7 @@ import android.widget.Toast
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
 
 /**
  * WhatsApp files by chat: one row per person or group (most files on top), and inside each the
@@ -40,22 +49,15 @@ class WhatsAppActivity : Activity() {
 
     companion object {
         const val EXTRA_CHAT = "chat"
-        const val SENT = "\u0000sent"
-        const val UNKNOWN = "\u0000unknown"
-        /** Files with no known sender are grouped by kind: KIND + "image" and so on. */
-        const val KIND = "\u0000kind:"
+        /** Opens one folder: GROUPS or PEOPLE. */
+        const val EXTRA_SHOW = "show"
+        const val GROUPS = 1
+        const val PEOPLE = 2
     }
 
     class Chat(val key: String, val files: List<WhatsApp.WaFile>) {
         val isGroup: Boolean = files.any { it.isGroup }
-        val name: String = when {
-            key == SENT -> "Sent by you"
-            key == UNKNOWN -> "Sender not known"
-            key.startsWith(KIND) -> WhatsApp.KINDS[key.removePrefix(KIND)] ?: "Other"
-            else -> key
-        }
-        val special: Boolean get() = key.startsWith("\u0000")
-        val byKind: Boolean get() = key.startsWith(KIND)
+        val name: String get() = key
         val bytes: Long = files.sumOf { it.size }
         val last: Long = files.maxOfOrNull { it.modified } ?: 0L
     }
@@ -77,6 +79,12 @@ class WhatsAppActivity : Activity() {
     private lateinit var search: EditText
     private lateinit var sortSpinner: Spinner
     private lateinit var chatBar: LinearLayout
+    private lateinit var showBar: LinearLayout
+    /** 0 = the two folders, else the open folder (GROUPS or PEOPLE). */
+    private var show = 0
+    private lateinit var heading: TextView
+    /** The two folders are on screen (searching lists matching groups and people instead). */
+    private val atFolders: Boolean get() = chat == null && show == 0 && search.text.isBlank()
     private lateinit var chatInfo: TextView
     private lateinit var list: ListView
     private lateinit var emptyText: TextView
@@ -85,10 +93,17 @@ class WhatsAppActivity : Activity() {
     private lateinit var foreverBtn: Button
     private val chatAdapter = ChatAdapter()
     private val fileAdapter = FileAdapter()
+    private val folderAdapter = FolderAdapter()
+
+    private val pool = Executors.newFixedThreadPool(3)
+    private val cache = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap) = value.byteCount
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         chat = intent.getStringExtra(EXTRA_CHAT)
+        show = intent.getIntExtra(EXTRA_SHOW, 0)
         val prefs = getSharedPreferences("clean", Context.MODE_PRIVATE)
         chatSort = prefs.getInt("wa_chat_sort", 0).coerceIn(0, chatSorts.size - 1)
         fileSort = prefs.getInt("wa_file_sort", 0).coerceIn(0, fileSorts.size - 1)
@@ -102,12 +117,15 @@ class WhatsAppActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(14), dp(16), dp(6))
         }
-        head.addView(text("WhatsApp", 22f, Ui.INK, bold = true))
+        heading = text("WhatsApp", 22f, Ui.INK, bold = true).also { head.addView(it) }
         status = text("Reading WhatsApp folders…", 13f, Ui.MUTED).also { head.addView(it) }
 
-        head.addView(button("Add names from a chat", true) {
-            startActivity(Intent(this, ChatImportActivity::class.java))
+        head.addView(button("Names from WhatsApp backup", true) {
+            startActivity(Intent(this, WaBackupActivity::class.java))
         }, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(8) })
+        head.addView(button("Add names from a chat", false) {
+            startActivity(Intent(this, ChatImportActivity::class.java))
+        }, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(6) })
         // Names new files by itself once Notification access is on.
         accessBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -131,6 +149,9 @@ class WhatsAppActivity : Activity() {
             })
         }
         head.addView(search, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(8) })
+        showBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        showBar.addView(button("‹ Groups and People", false) { openFolder(0) }, weight())
+        head.addView(showBar, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(4) })
         sortSpinner = Spinner(this)
         head.addView(sortSpinner, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(4) })
         chatBar = LinearLayout(this).apply {
@@ -141,7 +162,7 @@ class WhatsAppActivity : Activity() {
         }
         chatInfo = text("", 13f, Ui.INK).also { chatBar.addView(it) }
         val chatBtns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        chatBtns.addView(button("‹ All chats", false) { closeChat() }, weight())
+        chatBtns.addView(button("‹ Back", false) { closeChat() }, weight())
         chatBtns.addView(button("Select all", false) { shown.forEach { selected.add(it.path) }; selectionChanged() }, weight())
         chatBar.addView(chatBtns)
         head.addView(chatBar, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(6) })
@@ -155,8 +176,13 @@ class WhatsAppActivity : Activity() {
         root.addView(emptyText, LinearLayout.LayoutParams(MATCH, WRAP))
         list = ListView(this).apply {
             divider = null
-            setOnItemClickListener { _, _, pos, _ -> if (chat == null) openChat(shownChats[pos]) else toggle(shown[pos]) }
-            setOnItemLongClickListener { _, _, pos, _ -> if (chat == null) openChat(shownChats[pos]) else details(shown[pos]); true }
+            setOnItemClickListener { _, _, pos, _ ->
+                if (atFolders) openFolder(pos + 1) else if (chat == null) openChat(shownChats[pos]) else toggle(shown[pos])
+            }
+            setOnItemLongClickListener { _, _, pos, _ ->
+                if (atFolders) openFolder(pos + 1) else if (chat == null) openChat(shownChats[pos]) else details(shown[pos])
+                true
+            }
         }
         root.addView(list, LinearLayout.LayoutParams(MATCH, 0, 1f))
 
@@ -175,6 +201,7 @@ class WhatsAppActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        accessBox.visibility = if (WhatsApp.hasReader) View.VISIBLE else View.GONE
         val on = WhatsApp.accessOn(this)
         accessText.text = if (on) "✓ New files get their sender automatically (Notification access is on)."
         else "Name new files automatically: turn on Notification access for Sift (tap here)."
@@ -205,7 +232,63 @@ class WhatsAppActivity : Activity() {
 
     @Deprecated("Back closes an open chat first")
     override fun onBackPressed() {
-        if (chat != null && !intent.hasExtra(EXTRA_CHAT)) closeChat() else super.onBackPressed()
+        when {
+            chat != null && !intent.hasExtra(EXTRA_CHAT) -> closeChat()
+            chat == null && show != 0 && !intent.hasExtra(EXTRA_SHOW) -> openFolder(0)
+            else -> super.onBackPressed()
+        }
+    }
+
+    override fun onDestroy() {
+        pool.shutdownNow()
+        super.onDestroy()
+    }
+
+    // ----------------------------------------------------------- pictures
+
+    private fun hasPicture(w: WhatsApp.WaFile) = w.kind == "image" || w.kind == "video" || w.kind == "sticker"
+
+    /**
+     * A small picture of the file, at most [px] on its long side. Read from the file itself, so it
+     * also works for WhatsApp folders that are hidden from the gallery.
+     */
+    private fun picture(w: WhatsApp.WaFile, px: Int): Bitmap? = try {
+        if (w.kind == "video") {
+            if (Build.VERSION.SDK_INT >= 29) ThumbnailUtils.createVideoThumbnail(w.file, Size(px, px), null)
+            else @Suppress("DEPRECATION") ThumbnailUtils.createVideoThumbnail(w.path, MediaStore.Video.Thumbnails.MINI_KIND)
+        } else if (Build.VERSION.SDK_INT >= 29 && w.kind == "image") {
+            ThumbnailUtils.createImageThumbnail(w.file, Size(px, px), null)
+        } else {
+            val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(w.path, o)
+            var s = 1
+            while (maxOf(o.outWidth, o.outHeight) / (s * 2) >= px) s *= 2
+            BitmapFactory.decodeFile(w.path, BitmapFactory.Options().apply { inSampleSize = s })
+        }
+    } catch (_: Exception) {
+        null
+    }
+
+    /** The photo on the whole screen; tap to close. Other files open in their own app. */
+    private fun view(w: WhatsApp.WaFile) {
+        if (w.kind != "image" && w.kind != "sticker") { open(w); return }
+        val img = ImageView(this).apply {
+            setBackgroundColor(Color.BLACK)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            contentDescription = fromText(w)
+        }
+        val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        img.setOnClickListener { dialog.dismiss() }
+        dialog.setContentView(img)
+        dialog.show()
+        val px = maxOf(resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels)
+        pool.execute {
+            val b = picture(w, px)
+            runOnUiThread {
+                if (b != null) img.setImageBitmap(b)
+                else if (dialog.isShowing) { dialog.dismiss(); toast("This photo could not be read") }
+            }
+        }
     }
 
     // --------------------------------------------------------------- data
@@ -220,9 +303,17 @@ class WhatsAppActivity : Activity() {
     private fun show(files: List<WhatsApp.WaFile>) {
         all = files
         selected.retainAll(all.map { it.path }.toSet())
-        chats = all.groupBy { w -> w.chat ?: if (w.sent) SENT else KIND + w.kind }.map { (k, v) -> Chat(k, v) }
+        // Only people and groups are listed; files with no name yet are just counted.
+        chats = all.filter { it.known }.groupBy { it.chat!! }.map { (k, v) -> Chat(k, v) }
         if (chat != null && chats.none { it.key == chat }) chat = if (intent.hasExtra(EXTRA_CHAT)) chat else null
         applyFilter()
+    }
+
+    private fun openFolder(which: Int) {
+        show = which
+        search.setText("")
+        applyFilter()
+        list.setSelection(0)
     }
 
     private fun openChat(c: Chat) {
@@ -254,17 +345,14 @@ class WhatsAppActivity : Activity() {
         }
     }
 
-    /** Big to small by default: the chat with the most files on top; "Sent by you" and "not known" last. */
+    /** Big to small by default: the chat with the most files on top. */
     private fun sortChats(l: List<Chat>): List<Chat> {
-        val (special, real) = l.partition { it.special }
-        val sorted = when (chatSort) {
-            1 -> real.sortedWith(compareBy<Chat> { it.files.size }.thenBy { it.name.lowercase(Locale.ROOT) })
-            2 -> real.sortedByDescending { it.last }
-            3 -> real.sortedBy { it.name.lowercase(Locale.ROOT) }
-            else -> real.sortedWith(compareByDescending<Chat> { it.files.size }.thenBy { it.name.lowercase(Locale.ROOT) })
+        return when (chatSort) {
+            1 -> l.sortedWith(compareBy<Chat> { it.files.size }.thenBy { it.name.lowercase(Locale.ROOT) })
+            2 -> l.sortedByDescending { it.last }
+            3 -> l.sortedBy { it.name.lowercase(Locale.ROOT) }
+            else -> l.sortedWith(compareByDescending<Chat> { it.files.size }.thenBy { it.name.lowercase(Locale.ROOT) })
         }
-        val (kindsOnly, rest) = special.partition { it.byKind }
-        return sorted + kindsOnly.sortedByDescending { it.files.size } + rest.sortedBy { it.key }
     }
 
     private fun sortFiles(l: List<WhatsApp.WaFile>) = when (fileSort) {
@@ -280,6 +368,8 @@ class WhatsAppActivity : Activity() {
         val open = chats.firstOrNull { it.key == chat }
         if (chat == null) {
             shownChats = sortChats(chats.filter { c ->
+                show == 0 || c.isGroup == (show == 1)
+            }.filter { c ->
                 q.isEmpty() || c.name.lowercase(Locale.ROOT).contains(q) || c.files.any { (it.sender ?: "").lowercase(Locale.ROOT).contains(q) }
             })
             shown = emptyList()
@@ -288,16 +378,22 @@ class WhatsAppActivity : Activity() {
                 q.isEmpty() || w.name.lowercase(Locale.ROOT).contains(q) || (w.sender ?: "").lowercase(Locale.ROOT).contains(q)
             })
         }
+        heading.text = when (show) { GROUPS -> "WhatsApp groups"; PEOPLE -> "WhatsApp people"; else -> "WhatsApp" }
+        showBar.visibility = if (chat == null && show != 0) View.VISIBLE else View.GONE
+        sortSpinner.visibility = if (atFolders) View.GONE else View.VISIBLE
         chatBar.visibility = if (chat != null) View.VISIBLE else View.GONE
         bottom.visibility = if (chat != null) View.VISIBLE else View.GONE
         if (open != null) chatInfo.text = chatText(open)
-        val want = if (chat == null) chatAdapter else fileAdapter
+        val want = if (atFolders) folderAdapter else if (chat == null) chatAdapter else fileAdapter
         if (list.adapter !== want) list.adapter = want
-        val empty = if (chat == null) shownChats.isEmpty() else shown.isEmpty()
+        val empty = if (atFolders) false else if (chat == null) shownChats.isEmpty() else shown.isEmpty()
         emptyText.visibility = if (empty) View.VISIBLE else View.GONE
         emptyText.text = when {
             q.isNotEmpty() -> "Nothing matches \"$q\"."
             all.isEmpty() -> "No WhatsApp files found. Allow 'All files access' in Settings."
+            chat == null && show == 1 -> "No groups yet. New group files get a name from notifications; for older ones tap Add names from a chat."
+            chat == null && show == 2 -> "No people yet. New files get a name from notifications; for older ones tap Add names from a chat."
+            chat == null -> "No names yet. New files get a name from notifications; for older ones tap Add names from a chat."
             else -> "No files here."
         }
         selectionChanged()
@@ -305,7 +401,7 @@ class WhatsAppActivity : Activity() {
 
     private fun chatText(c: Chat): String {
         val sb = StringBuilder(c.name)
-        if (!c.special) sb.append(if (c.isGroup) "  (group)" else "  (person)")
+        sb.append(if (c.isGroup) "  (group)" else "  (person)")
         sb.append('\n').append(Ui.count(c.files.size, "file")).append("  •  ").append(Ui.size(c.bytes))
         val kinds = c.files.groupingBy { it.kind }.eachCount().entries.sortedByDescending { it.value }
         sb.append('\n').append(kinds.joinToString(", ") { "${it.value} ${WhatsApp.KINDS[it.key]?.lowercase(Locale.ROOT)}" })
@@ -313,7 +409,6 @@ class WhatsAppActivity : Activity() {
             val senders = c.files.mapNotNull { it.sender?.takeIf { s -> s.isNotBlank() } }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }
             if (senders.isNotEmpty()) sb.append("\nSent by: ").append(senders.take(6).joinToString(", ") { "${it.key} (${it.value})" })
         }
-        if (c.byKind) sb.append("\nWho sent these is not known yet: export their chat from WhatsApp and share it to Sift (Add names from a chat).")
         return sb.toString()
     }
 
@@ -326,7 +421,7 @@ class WhatsAppActivity : Activity() {
         val sel = all.filter { it.path in selected }
         val known = all.count { it.known }
         status.text = if (chat == null)
-            "${Ui.count(all.size, "file")}  •  ${Ui.size(all.sumOf { it.size })}" + (if (known > 0) "  •  sender known for $known" else "")
+            "${Ui.count(chats.count { it.isGroup }, "group")}  •  ${chats.count { !it.isGroup }} people  •  ${Ui.count(known, "file")}" + (if (all.size > known) "  •  ${all.size - known} more have no name yet" else "")
         else "${Ui.count(shown.size, "file")}  •  ${Ui.size(shown.sumOf { it.size })}  •  selected ${sel.size} (${Ui.size(sel.sumOf { it.size })})"
         trashBtn.text = "Move to trash (${sel.size})"
         foreverBtn.text = "Delete forever (${sel.size})"
@@ -335,6 +430,7 @@ class WhatsAppActivity : Activity() {
         foreverBtn.isEnabled = on
         trashBtn.alpha = if (on) 1f else 0.5f
         foreverBtn.alpha = if (on) 1f else 0.5f
+        folderAdapter.notifyDataSetChanged()
         chatAdapter.notifyDataSetChanged()
         fileAdapter.notifyDataSetChanged()
     }
@@ -405,7 +501,29 @@ class WhatsAppActivity : Activity() {
 
     // --------------------------------------------------------------- rows
 
-    private class Holder(val check: CheckBox, val badge: TextView, val title: TextView, val sub: TextView, val third: TextView)
+    private class Holder(val check: CheckBox, val badge: TextView, val img: ImageView, val title: TextView, val sub: TextView, val third: TextView) {
+        /** The file this row shows now: a picture that loads late for another file is dropped. */
+        var path = ""
+    }
+
+    /** The two folders: Groups, then People. */
+    private inner class FolderAdapter : BaseAdapter() {
+        override fun getCount() = 2
+        override fun getItem(position: Int) = position
+        override fun getItemId(position: Int) = position.toLong()
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+            val row = convertView ?: makeRow(chatRow = true)
+            val h = row.tag as Holder
+            val groups = position + 1 == GROUPS
+            val inside = chats.filter { it.isGroup == groups }
+            h.badge.text = inside.size.toString()
+            h.badge.background = Ui.shape(this@WhatsAppActivity, if (groups) Color.parseColor("#16A34A") else Ui.ACCENT, 12)
+            h.title.text = if (groups) "Groups" else "People"
+            h.sub.text = "${Ui.count(inside.sumOf { it.files.size }, "file")}  •  ${Ui.size(inside.sumOf { it.bytes })}"
+            h.third.text = if (inside.isEmpty()) "No names yet" else sortChats(inside).take(3).joinToString(", ") { it.name }
+            return row
+        }
+    }
 
     private inner class ChatAdapter : BaseAdapter() {
         override fun getCount() = shownChats.size
@@ -416,9 +534,9 @@ class WhatsAppActivity : Activity() {
             val h = row.tag as Holder
             val c = shownChats[position]
             h.badge.text = c.files.size.toString()
-            h.badge.background = Ui.shape(this@WhatsAppActivity, if (c.special) Ui.MUTED else Color.parseColor("#16A34A"), 12)
+            h.badge.background = Ui.shape(this@WhatsAppActivity, Color.parseColor("#16A34A"), 12)
             h.title.text = c.name
-            h.sub.text = (if (c.byKind) "Received  •  " else if (c.special) "" else if (c.isGroup) "Group  •  " else "Person  •  ") +
+            h.sub.text = (if (c.isGroup) "Group  •  " else "Person  •  ") +
                 "${Ui.count(c.files.size, "file")}  •  ${Ui.size(c.bytes)}"
             val kinds = c.files.groupingBy { it.kind }.eachCount().entries.sortedByDescending { it.value }
             h.third.text = (if (c.last > 0) "Last ${whenText(c.last)}  •  " else "") +
@@ -439,11 +557,27 @@ class WhatsAppActivity : Activity() {
             h.badge.text = when (w.kind) { "image" -> "IMG"; "video" -> "VID"; "voice" -> "VOICE"; "audio" -> "AUD"; "document" -> "DOC"; else -> "STK" }
             h.badge.background = Ui.shape(this@WhatsAppActivity, Ui.ACCENT, 10)
             h.badge.setOnClickListener { details(w) }
-            h.title.text = w.name
-            h.sub.text = "${whenText(w.modified)}  •  ${Ui.size(w.size)}  •  ${WhatsApp.KINDS[w.kind]}"
-            h.third.text = fromText(w)
+            h.title.text = fromText(w)
+            h.sub.text = "${whenText(w.modified)}  •  ${Ui.size(w.size)}"
+            h.third.text = "${WhatsApp.KINDS[w.kind]}  •  ${w.name}"
+            h.path = w.path
+            showPicture(h, w, cache.get(w.path))
+            if (hasPicture(w) && cache.get(w.path) == null) pool.execute {
+                val b = picture(w, dp(72)) ?: return@execute
+                cache.put(w.path, b)
+                runOnUiThread { if (h.path == w.path) showPicture(h, w, b) }
+            }
             return row
         }
+    }
+
+    /** The picture when there is one; the kind label until it loads, and for files without a picture. */
+    private fun showPicture(h: Holder, w: WhatsApp.WaFile, b: Bitmap?) {
+        h.img.visibility = if (b != null) View.VISIBLE else View.GONE
+        h.badge.visibility = if (b != null) View.GONE else View.VISIBLE
+        h.img.setImageBitmap(b)
+        h.img.contentDescription = "Open ${WhatsApp.KINDS[w.kind]}"
+        h.img.setOnClickListener { view(w) }
     }
 
     private fun makeRow(chatRow: Boolean): View {
@@ -456,7 +590,15 @@ class WhatsAppActivity : Activity() {
         val check = CheckBox(this).apply { isClickable = false; isFocusable = false; visibility = if (chatRow) View.GONE else View.VISIBLE }
         r.addView(check)
         val badge = text("", if (chatRow) 15f else 10f, Color.WHITE, bold = true).apply { gravity = Gravity.CENTER; isFocusable = false }
-        r.addView(badge, LinearLayout.LayoutParams(dp(44), dp(44)).apply { leftMargin = dp(4); rightMargin = dp(12) })
+        val box = if (chatRow) dp(44) else dp(72)
+        r.addView(badge, LinearLayout.LayoutParams(box, box).apply { leftMargin = dp(4); rightMargin = dp(12) })
+        val img = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            setBackgroundColor(Ui.LINE)
+            isFocusable = false
+            visibility = View.GONE
+        }
+        r.addView(img, LinearLayout.LayoutParams(box, box).apply { leftMargin = dp(4); rightMargin = dp(12) })
         val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val title = text("", 15f, Ui.INK).apply { typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); setSingleLine(true) }
         val sub = text("", 12f, Ui.MUTED).apply { setSingleLine(true) }
@@ -466,7 +608,7 @@ class WhatsAppActivity : Activity() {
         texts.addView(third)
         r.addView(texts, LinearLayout.LayoutParams(0, WRAP, 1f))
         if (chatRow) r.addView(text("›", 22f, Ui.MUTED).apply { setPadding(dp(8), 0, dp(4), 0) })
-        r.tag = Holder(check, badge, title, sub, third)
+        r.tag = Holder(check, badge, img, title, sub, third)
         return r
     }
 

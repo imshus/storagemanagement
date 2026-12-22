@@ -117,7 +117,7 @@ class PhotosActivity : Activity() {
 
 
         val selBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        selBar.addView(button("Select all shown", false) { shown.forEach { selected.add(it.id) }; selectionChanged() }, weight())
+        selBar.addView(button("Select all shown", false) { shown.forEach { if (!it.isCamera) selected.add(it.id) }; selectionChanged() }, weight())
         selBar.addView(button("Clear selection", false) { selected.clear(); selectionChanged() }, weight())
         head.addView(selBar)
         root.addView(head)
@@ -167,7 +167,7 @@ class PhotosActivity : Activity() {
                 selected.retainAll(items.map { it.id }.toSet())
                 // Every kind stays listed (even with 0 photos) so the kind tapped on Home is the
                 // one selected; counts match what the list shows for that kind.
-                val kinds = (Rules.TRASHABLE.keys + Rules.PROTECTED).toList()
+                val kinds = listOf(Rules.CAMERA, Rules.SCREENSHOT) + (Rules.TRASHABLE.keys - Rules.SCREENSHOT) + Rules.PROTECTED
                 groups = listOf<String?>(null) + kinds
                 val names = listOf("All kinds (${items.size})") + kinds.map { k -> "${Engine.kindName(k)} (${items.count { inKind(it, k) }})" }
                 kindSpinner.onItemSelectedListener = null
@@ -210,6 +210,10 @@ class PhotosActivity : Activity() {
     private fun selectedPicks() = all.filter { it.id in selected }
 
     private fun toggle(p: Engine.Pick) {
+        if (p.isCamera) {
+            Toast.makeText(this, "Camera photos are always kept. Sift never deletes them.", Toast.LENGTH_SHORT).show()
+            return
+        }
         if (!selected.remove(p.id)) selected.add(p.id)
         selectionChanged()
     }
@@ -217,7 +221,7 @@ class PhotosActivity : Activity() {
     private fun selectionChanged() {
         val sel = selectedPicks()
         val total = status.tag as? String ?: "?"
-        status.text = (if (rulesMode) "${Ui.count(all.size, "photo")} the clean would remove" else "${String.format(Locale.US, "%,d", all.size)} of ${Ui.count(total.toIntOrNull() ?: 0, "photo")} labeled by the AI") + "  •  showing ${shown.size}  •  selected ${sel.size} (${mb(sel.sumOf { it.size })})"
+        status.text = (if (rulesMode) "${Ui.count(all.size, "photo")} the clean would remove" else "${String.format(Locale.US, "%,d", all.count { it.labeled })} of ${Ui.count(total.toIntOrNull() ?: 0, "photo")} labeled by the AI") + "  •  showing ${shown.size}  •  selected ${sel.size} (${mb(sel.sumOf { it.size })})"
         trashBtn.text = "Move to trash (${sel.size})"
         foreverBtn.text = "Delete forever (${sel.size})"
         val on = sel.isNotEmpty()
@@ -319,8 +323,11 @@ class PhotosActivity : Activity() {
             val p = shown[position]
             h.id = p.id
             h.check.isChecked = p.id in selected
+            h.check.visibility = if (p.isCamera) View.INVISIBLE else View.VISIBLE
             h.title.text = p.name
-            h.sub.text = String.format(Locale.US, "%s %.0f%%  •  %s%s", Engine.kindName(p.group), p.conf * 100, mb(p.size),
+            h.sub.text = String.format(Locale.US, "%s  •  %s%s",
+                if (p.isCamera) "Camera, always kept" else if (p.folder != null) Engine.kindName(p.group) else String.format(Locale.US, "%s %.0f%%", Engine.kindName(p.group), p.conf * 100),
+                mb(p.size),
                 if (p.caption.isNotBlank()) "\n${p.caption}" else "")
             h.sub.setTextColor(if (p.isProtected) good else muted)
             h.ocr.visibility = if (p.ocr.isBlank()) View.GONE else View.VISIBLE

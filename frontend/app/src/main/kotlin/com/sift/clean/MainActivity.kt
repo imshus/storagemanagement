@@ -44,6 +44,7 @@ import java.util.concurrent.Executors
  */
 class MainActivity : Activity() {
 
+    private val PRIVACY_URL = "https://github.com/imshus/storagemanagement/blob/main/PRIVACY.md"
     private enum class Tab { HOME, AUDIO, TRASH, SETTINGS, DEV }
     private val calls = CallsTab(this)
 
@@ -58,6 +59,7 @@ class MainActivity : Activity() {
     private lateinit var heroNext: TextView
     private lateinit var heroBtn: Button
     private val kindCounts = LinkedHashMap<String, TextView>()
+    private lateinit var cameraCount: TextView
     private val kindToggles = LinkedHashMap<String, Toggle>()
     private val chips = LinkedHashMap<Scheduler.Freq, TextView>()
     private lateinit var customBox: LinearLayout
@@ -75,7 +77,8 @@ class MainActivity : Activity() {
     private lateinit var docList: LinearLayout
     private lateinit var waText: TextView
     private lateinit var waList: LinearLayout
-    private var waChats: List<Pair<String, Int>> = emptyList()
+    /** Chat name, number of files, group or not. */
+    private var waChats: List<Triple<String, Int, Boolean>> = emptyList()
 
     // Trash
     private lateinit var trashGrid: LinearLayout
@@ -101,6 +104,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         CleanLog.init(this)
+        val autoNow = Rules.setUpAuto(this)
 
         val frame = FrameLayout(this).apply { setBackgroundColor(Ui.BG); fitsSystemWindows = true }
         val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -154,12 +158,40 @@ class MainActivity : Activity() {
                     ServerSync.pullOrPushSettings(this)
                     p.edit().putBoolean("settings_synced", true).apply()
                 }
+                if (autoNow && !p.getBoolean("auto_declined", false)) {
+                    // Settings from the server may be older than the automatic clean: set it again, then save it there.
+                    p.edit().remove("auto_clean_set").apply()
+                    Rules.setUpAuto(this)
+                    ServerSync.pushSettings(this)
+                }
                 ServerSync.flush(this)
                 runOnUiThread { showRules(); showSchedule() }
             } catch (e: Exception) {
                 CleanLog.add("server not reachable yet (${e.javaClass.simpleName}: ${e.message}); will retry on scan")
             }
         }.start()
+        if (autoNow) autoNotice()
+    }
+
+    /** Shown once: what the automatic clean does, with a way out. */
+    private fun autoNotice() {
+        AlertDialog.Builder(this)
+            .setTitle("Automatic clean is on")
+            .setMessage(
+                "Sift moves these photos to the trash by itself:\n\n" +
+                    Rules.AUTO.joinToString("\n") { "•  ${Rules.TRASHABLE[it]}" } +
+                    "\n\nThey stay in the trash for 7 days, where you can restore them, and are then deleted for good. " +
+                    "Camera photos, ID cards, documents and personal photos are never moved.",
+            )
+            .setPositiveButton("OK", null)
+            .setNegativeButton("Turn off") { _, _ ->
+                getSharedPreferences("clean", Context.MODE_PRIVATE).edit().putBoolean("auto_declined", true).apply()
+                Scheduler.plan(this, Scheduler.Freq.OFF)
+                CleanLog.add("automatic clean turned off")
+                showSchedule()
+                ServerSync.pushSettings(this)
+            }
+            .show()
     }
 
     override fun onResume() {
@@ -248,16 +280,21 @@ class MainActivity : Activity() {
         hero.addView(heroBtn, LinearLayout.LayoutParams(MATCH, dp(48)).apply { topMargin = dp(14) })
         body.addView(hero, cardParams())
 
-        // What to clean
-        body.addView(h2("What to clean"))
-        val kinds = listCard(body)
-        for ((cat, name) in Rules.TRASHABLE) {
+        // Every photo kind with its own switch; Camera has none because it is always kept
+        body.addView(h2("Photos (switch on = auto delete)"))
+        val auto = listCard(body)
+        body.addView(h2("Never deleted"))
+        val keep = listCard(body)
+        cameraCount = text("Never deleted", 12f, Ui.MUTED)
+        listRow(keep, "Camera", cameraCount, text("Always kept", 13f, Ui.GOOD, bold = true)) { openPhotos(group = Rules.CAMERA) }
+        for (cat in Rules.AUTO + (Rules.TRASHABLE.keys - Rules.AUTO.toSet())) {
+            val name = Rules.TRASHABLE[cat] ?: continue
             val count = text("", 12f, Ui.MUTED)
             val toggle = Toggle(this).apply {
                 contentDescription = name
                 onChange = { saveRules() }
             }
-            listRow(kinds, name, count, toggle) { openPhotos(group = cat, minPct = confPct()) }
+            listRow(auto, name, count, toggle) { openPhotos(group = cat, minPct = if (cat == Rules.SCREENSHOT) 0 else confPct()) }
             kindCounts[cat] = count
             kindToggles[cat] = toggle
         }
@@ -333,17 +370,17 @@ class MainActivity : Activity() {
         scan.addView(two)
 
         // Audio: one row per kind, most files on top
-        body.addView(sectionHead("Audio", "home_audio_desc") { showSavedAudio() })
+        body.addView(sectionHead("Audio (switch on = auto delete)", "home_audio_desc") { showSavedAudio() })
         audioList = listCard(body)
         renderAudioRows(emptyMap())
 
         // Documents: sorted by the AI from the words inside, one row per kind, most files on top
-        body.addView(sectionHead("Documents", "home_doc_desc") { showSavedDocs() })
+        body.addView(sectionHead("Documents (switch on = auto delete)", "home_doc_desc") { showSavedDocs() })
         docList = listCard(body)
         renderDocRows(emptyMap())
 
         // WhatsApp: which person or group sent each file (from WhatsApp notifications), most files on top
-        body.addView(sectionHead("WhatsApp", "home_wa_desc") { renderWaRows() })
+        body.addView(h2("WhatsApp"))
         waList = listCard(body)
         waText = text("", 12f, Ui.MUTED).apply { setPadding(0, dp(10), 0, dp(4)) }
         renderWaRows()
@@ -359,7 +396,7 @@ class MainActivity : Activity() {
     /** Recounts the hero and the per-kind numbers from the catalog (fast, in memory). */
     private fun showCounts() {
         val rules = Rules.load(this)
-        val labeled = catalog.size
+        val labeled = catalog.count { it.labeled }
         if (!loadedOnce) return
         if (labeled == 0) {
             heroSmall.text = "Scan your photos first"
@@ -374,11 +411,14 @@ class MainActivity : Activity() {
         val min = confPct() / 100.0
         for ((cat, tv) in kindCounts) {
             val n = catalog.count { it.wouldClean(cat, min) }
-            tv.text = Ui.count(n, "photo")
+            // Every screenshot is listed; the ones with an ID, document or person in them stay when it is switched on.
+            val all = if (cat == Rules.SCREENSHOT) catalog.count { it.group == cat } else n
+            tv.text = Ui.count(all, "photo") + (if (all > n) "  •  $n can be cleaned" else "")
         }
+        cameraCount.text = "${Ui.count(catalog.count { it.isCamera }, "photo")}  •  never deleted"
         val prog = scanProgress
         // Labeled photos that are still in the gallery (deleted photos keep their label on the phone).
-        scanText.text = "${fmt(catalog.size)} of ${Ui.count(galleryTotal, "photo")} scanned by the AI" +
+        scanText.text = "${fmt(labeled)} of ${Ui.count(galleryTotal, "photo")} scanned by the AI" +
             (if (prog != null) "\n$prog" else "")
     }
 
@@ -462,6 +502,7 @@ class MainActivity : Activity() {
             return
         }
         CleanLog.add("schedule: ${f.name}")
+        if (f != Scheduler.Freq.OFF && !Scheduler.canExact(this)) toast("Scheduled. For the exact time, allow Alarms & reminders in Settings.")
         showSchedule()
         ServerSync.pushSettings(this)
     }
@@ -477,6 +518,7 @@ class MainActivity : Activity() {
             show(Tab.SETTINGS)
             return
         }
+        if (!Scheduler.canExact(this)) toast("Scheduled. For the exact time, allow Alarms & reminders in Settings.")
         CleanLog.add("schedule: custom first=${whenText(customAt.timeInMillis)} repeat=$days days")
         showSchedule()
         ServerSync.pushSettings(this)
@@ -633,8 +675,7 @@ class MainActivity : Activity() {
         audioCounts.clear()
         for (kind in ordered(Audio.KINDS.keys, counts, "home_audio_desc")) {
             val count = text(p.getString("audio_$kind", null) ?: "Tap Scan audio", 12f, Ui.MUTED)
-            val open = text("›", 22f, Ui.MUTED).apply { setPadding(dp(8), 0, dp(4), 0) }
-            listRow(audioList, Audio.KINDS[kind] ?: kind, count, open) { openAudio(kind) }
+            listRow(audioList, Audio.KINDS[kind] ?: kind, count, fileToggle(kind)) { openAudio(kind) }
             audioCounts[kind] = count
         }
     }
@@ -714,18 +755,48 @@ class MainActivity : Activity() {
         if (p.contains("doc_n_${Docs.UNSORTED}")) renderDocRows((Docs.KINDS.keys + Docs.UNSORTED).associateWith { p.getInt("doc_n_$it", 0) })
     }
 
-    /** One row per document kind that has files, most files on top; "Not sorted yet" last. */
+    /** The auto delete switch of one audio or document kind. Switching on asks first. */
+    private fun fileToggle(kind: String): Toggle {
+        val name = Engine.kindName(kind)
+        val t = Toggle(this)
+        t.checked = kind in Rules.fileKinds(this)
+        t.onChange = { on ->
+            if (!on) {
+                Rules.setFileKind(this, kind, false)
+                CleanLog.add("auto delete off: $kind")
+            } else {
+                val off = Scheduler.freq(this) == Scheduler.Freq.OFF
+                AlertDialog.Builder(this)
+                    .setTitle("Auto delete: $name?")
+                    .setMessage(
+                        "Every automatic clean moves all files of this kind that are more than 1 day old to the trash, old ones too. " +
+                            "You can restore them for 7 days; then they are deleted for good." +
+                            (if (kind in Docs.KINDS) "\n\nDocuments the AI marked Important always stay." else "") +
+                            (if (off) "\n\nThe automatic clean is off now: choose a time under How often." else ""),
+                    )
+                    .setPositiveButton("Turn on") { _, _ ->
+                        Rules.setFileKind(this, kind, true)
+                        CleanLog.add("auto delete on: $kind")
+                    }
+                    .setNegativeButton("Cancel") { _, _ -> t.checked = false }
+                    .setOnCancelListener { t.checked = false }
+                    .show()
+            }
+        }
+        return t
+    }
+
+    /** One row per document kind, most files on top; "Not sorted yet" last. */
     private fun renderDocRows(counts: Map<String, Int>) {
         val p = getSharedPreferences("clean", Context.MODE_PRIVATE)
         docList.removeAllViews()
-        val kinds = ordered(Docs.KINDS.keys.filter { (counts[it] ?: 0) > 0 }, counts, "home_doc_desc")
+        val kinds = ordered(Docs.KINDS.keys, counts, "home_doc_desc")
         for (kind in kinds) {
-            val count = text(p.getString("doc_$kind", null) ?: "", 12f, Ui.MUTED)
-            val open = text("›", 22f, Ui.MUTED).apply { setPadding(dp(8), 0, dp(4), 0) }
-            listRow(docList, Docs.KINDS[kind] ?: kind, count, open) { openDocs(kind) }
+            val count = text(p.getString("doc_$kind", null) ?: "Tap Scan documents (AI)", 12f, Ui.MUTED)
+            listRow(docList, Docs.KINDS[kind] ?: kind, count, fileToggle(kind)) { openDocs(kind) }
         }
         val unsorted = counts[Docs.UNSORTED] ?: 0
-        if (unsorted > 0 || kinds.isEmpty()) {
+        if (unsorted > 0 || counts.isEmpty()) {
             val sub = text(if (counts.isEmpty()) "Tap Scan documents (AI)" else Ui.count(unsorted, "file") + " the AI has not read yet", 12f, Ui.MUTED)
             val open = text("›", 22f, Ui.MUTED).apply { setPadding(dp(8), 0, dp(4), 0) }
             listRow(docList, if (counts.isEmpty()) "All documents" else "Not sorted yet", sub, open) {
@@ -740,47 +811,53 @@ class MainActivity : Activity() {
         if (!allFiles()) return
         Thread {
             val files = try { WhatsApp.files(this) } catch (_: Exception) { null } ?: return@Thread
-            val named = files.filter { it.known && !it.sent }.groupingBy { it.chat!! }.eachCount().toList()
-            val kinds = files.filter { !it.known && !it.sent }.groupingBy { WhatsAppActivity.KIND + it.kind }.eachCount().toList()
-            val chats = named + kinds
+            val chats = files.filter { it.known }.groupBy { it.chat!! }.map { (c, l) -> Triple(c, l.size, l.any { it.isGroup }) }
             val known = files.count { it.known }
             runOnUiThread {
                 waChats = chats
                 waText.text = "${Ui.count(files.size, "WhatsApp file")}  •  ${Ui.size(files.sumOf { it.size })}" + (if (known > 0) "  •  sender known for ${fmt(known)}" else "")
                 renderWaRows()
             }
+            // A backup WhatsApp saved since the last time: read it, then show the new names.
+            if (WaBackup.hasKey(this)) {
+                WaBackup.schedule(this)
+                val r = try { WaBackup.runIfNew(applicationContext) } catch (e: Exception) { CleanLog.add("WHATSAPP BACKUP: ${e.javaClass.simpleName}"); null }
+                if (r != null && r.named > 0) runOnUiThread { if (!isDestroyed) loadWhatsApp() }
+            }
         }.start()
     }
 
-    /** Status, then one row per chat (person or group) with the most files on top, then "All chats". */
+    /** Status, then two folders: Groups and People. Each opens the full list. */
     private fun renderWaRows() {
         waList.removeAllViews()
         (waText.parent as? ViewGroup)?.removeView(waText)
         waList.addView(waText)
-        val desc = getSharedPreferences("clean", Context.MODE_PRIVATE).getBoolean("home_wa_desc", true)
-        val top = (if (desc) waChats.sortedByDescending { it.second } else waChats.sortedBy { it.second }).take(6)
-        for ((chat, n) in top) {
+        for ((name, which) in listOf("Groups" to WhatsAppActivity.GROUPS, "People" to WhatsAppActivity.PEOPLE)) {
+            val inside = waChats.filter { it.third == (which == WhatsAppActivity.GROUPS) }
             val open = text("›", 22f, Ui.MUTED).apply { setPadding(dp(8), 0, dp(4), 0) }
-            val label = if (chat.startsWith(WhatsAppActivity.KIND)) WhatsApp.KINDS[chat.removePrefix(WhatsAppActivity.KIND)] ?: "Other" else chat
-            listRow(waList, label, text(Ui.count(n, "file"), 12f, Ui.MUTED), open) { openWhatsApp(chat) }
+            val what = if (which == WhatsAppActivity.GROUPS) Ui.count(inside.size, "group") else "${inside.size} people"
+            val sub = if (inside.isEmpty()) "No names yet" else "$what  •  ${Ui.count(inside.sumOf { it.second }, "file")}"
+            listRow(waList, name, text(sub, 12f, Ui.MUTED), open) { openWhatsApp(which) }
         }
-        val open = text("›", 22f, Ui.MUTED).apply { setPadding(dp(8), 0, dp(4), 0) }
-        val sub = text(if (waChats.any { !it.first.startsWith(WhatsAppActivity.KIND) }) "By person or group, with who sent each file" else "By kind: photos, videos, voice notes, documents", 12f, Ui.MUTED)
-        listRow(waList, "All WhatsApp files", sub, open) { openWhatsApp(null) }
+        val bak = text("›", 22f, Ui.MUTED).apply { setPadding(dp(8), 0, dp(4), 0) }
+        val bakSub = if (WaBackup.hasKey(this)) "On: new backups are read automatically" else "All chats and old files, automatically. Set up once"
+        listRow(waList, "Names from WhatsApp backup", text(bakSub, 12f, Ui.MUTED), bak) {
+            startActivity(Intent(this, WaBackupActivity::class.java))
+        }
         val imp = text("›", 22f, Ui.MUTED).apply { setPadding(dp(8), 0, dp(4), 0) }
         listRow(waList, "Add names from a chat", text("WhatsApp › chat › ⋮ › More › Export chat › Include media › Sift Clean", 12f, Ui.MUTED), imp) {
             startActivity(Intent(this, ChatImportActivity::class.java))
         }
     }
 
-    private fun openWhatsApp(chat: String?) {
+    private fun openWhatsApp(folder: Int) {
         if (!allFiles()) {
             toast("Allow 'All files access' in Settings first")
             show(Tab.SETTINGS)
             return
         }
         val i = Intent(this, WhatsAppActivity::class.java)
-        if (chat != null) i.putExtra(WhatsAppActivity.EXTRA_CHAT, chat)
+        if (folder != 0) i.putExtra(WhatsAppActivity.EXTRA_SHOW, folder)
         startActivity(i)
     }
 
@@ -981,10 +1058,10 @@ class MainActivity : Activity() {
             startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
         }
         permRow(list, "Notifications, photos and audio", { notifOk() && galleryOk() && audioOk() }) { requestRuntimePerms() }
-        permRow(list, "WhatsApp: name new files (Notification access)", { WhatsApp.accessOn(this) }) {
-            try { startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } catch (_: Exception) { openWhatsApp(null) }
+        if (WhatsApp.hasReader) permRow(list, "WhatsApp: name new files (Notification access)", { WhatsApp.accessOn(this) }) {
+            try { startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } catch (_: Exception) { openWhatsApp(0) }
         }
-        permRow(list, "Exact alarms", { Scheduler.canExact(this) }) {
+        permRow(list, "Alarms & reminders (exact time)", { Scheduler.canExact(this) }) {
             if (Build.VERSION.SDK_INT >= 31) {
                 startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
             }
@@ -1004,6 +1081,16 @@ class MainActivity : Activity() {
             }
         }
         listRow(clean, "Test mode", text("The scheduled clean only logs what it would remove", 12f, Ui.MUTED), testToggle, null)
+
+        body.addView(h2("Privacy"))
+        body.addView(button("Privacy policy") {
+            try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(PRIVACY_URL))) } catch (_: Exception) { toast(PRIVACY_URL) }
+        })
+        val deviceId = getSharedPreferences("clean", Context.MODE_PRIVATE).getString("device_id", null)
+        body.addView(text(
+            "Device ID: ${deviceId ?: "not registered yet"}\nGive this ID when asking for this phone's data to be deleted from the server.",
+            12f, Ui.MUTED,
+        ).apply { setPadding(dp(4), dp(8), dp(4), 0); setTextIsSelectable(true) })
 
         body.addView(h2("Advanced"))
         body.addView(button("Developer tools") { show(Tab.DEV) })
@@ -1069,7 +1156,7 @@ class MainActivity : Activity() {
         actions.addView(button("Clear") { CleanLog.clear(); loadLog() }, weight())
         v.addView(actions)
         val more = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(8), 0, 0) }
-        more.addView(button("Run clean now") { runInBackground { Engine.cleanByRules(this).also { runOnUiThread { loadLog() } } } }, weight())
+        more.addView(button("Run clean now") { runInBackground { Engine.cleanAll(this).also { runOnUiThread { loadLog() } } } }, weight())
         more.addView(button("Gallery info") { runInBackground { Gallery.scanSummary(this).also { runOnUiThread { loadLog() } } } }, weight())
         v.addView(more)
         return v

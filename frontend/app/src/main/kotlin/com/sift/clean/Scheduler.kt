@@ -17,11 +17,15 @@ object Scheduler {
         return Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
     }
 
+    /**
+     * Sets the next clean. Exact when "Alarms & reminders" is allowed for Sift; otherwise an
+     * inexact alarm, which Android may run a little later (it still runs while the phone sleeps).
+     */
     fun arm(ctx: Context, delayMs: Long): Boolean {
-        if (!canExact(ctx)) return false
         val am = ctx.getSystemService(AlarmManager::class.java)
         val at = System.currentTimeMillis() + delayMs
-        am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi(ctx))
+        if (canExact(ctx)) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi(ctx))
+        else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi(ctx))
         ctx.getSharedPreferences("clean", Context.MODE_PRIVATE).edit().putLong("next_at", at).apply()
         return true
     }
@@ -54,7 +58,7 @@ object Scheduler {
 
     /**
      * Sets the schedule: first run at [firstAt], then every [repeatDays] days (0 = once).
-     * OFF cancels it. Returns false when exact alarms are not allowed.
+     * OFF cancels it. Exact when allowed, else a little later (see arm).
      */
     fun plan(ctx: Context, freq: Freq, firstAt: Long = nextNight(), repeatDays: Int = freq.days): Boolean {
         val p = ctx.getSharedPreferences("clean", Context.MODE_PRIVATE)
@@ -63,7 +67,6 @@ object Scheduler {
             p.edit().putString("freq", freq.name).putInt("repeat_min", 0).apply()
             return true
         }
-        if (!canExact(ctx)) return false
         p.edit().putString("freq", freq.name).putInt("repeat_min", repeatDays * 24 * 60).apply()
         return arm(ctx, (firstAt - System.currentTimeMillis()).coerceAtLeast(5_000))
     }
