@@ -136,7 +136,7 @@ object Ui {
         paint(wantsDark(act))
         built[act] = dark
         watch(act.application)
-        act.setTheme(if (dark) R.style.App_Dark else R.style.App_Light)
+        act.setTheme(if (dark) R.style.AppDark else R.style.AppLight)
         act.window.statusBarColor = BG
         act.window.navigationBarColor = CARD
         act.window.decorView.systemUiVisibility =

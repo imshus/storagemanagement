@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Light and dark from the design. The app picks one in Ui.start (Settings > Appearance). -->
-    <style name="App.Light" parent="@android:style/Theme.Material.Light.NoActionBar">
+    <style name="AppLight" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:colorAccent">#4F46E5</item>
         <item name="android:windowBackground">@color/start_bg</item>
     </style>
-    <style name="App.Dark" parent="@android:style/Theme.Material.NoActionBar">
+    <style name="AppDark" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:colorAccent">#8B85FF</item>
         <item name="android:windowBackground">@color/start_bg</item>
     </style>
     <!-- Shown for a moment while the app starts: follows the phone. -->
-    <style name="App" parent="@style/App.Light" />
+    <style name="App" parent="@style/AppLight" />
 </resources>

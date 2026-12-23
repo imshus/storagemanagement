@@ -62,15 +62,16 @@ object ServerSync {
         }.start()
     }
 
-    /** Right after (re)registering: take the server's saved settings, or give it ours. */
-    fun pullOrPushSettings(ctx: Context) {
+    /** Right after (re)registering: take the server's saved settings (true), or give it ours. */
+    fun pullOrPushSettings(ctx: Context): Boolean {
         val s = Backend.getSettings(ctx)
         if (s.optLong("updated_at", 0L) > 0L) {
             apply(ctx, s)
             CleanLog.add("settings restored from the server")
-        } else {
-            Backend.putSettings(ctx, localSettings(ctx))
+            return true
         }
+        Backend.putSettings(ctx, localSettings(ctx))
+        return false
     }
 
     /** Applies server settings on the phone: rules, confidence, test mode and the schedule. */

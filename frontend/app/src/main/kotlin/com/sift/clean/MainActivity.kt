@@ -155,7 +155,6 @@ class MainActivity : Activity() {
         if (snap != null) for (t in tabs.values) t.update()
         show()
         connect(autoNow)
-        if (autoNow) autoNotice()
     }
 
     override fun onSaveInstanceState(out: Bundle) {
@@ -353,42 +352,50 @@ class MainActivity : Activity() {
                 Backend.ensureConnected(app)
                 val p = prefs()
                 // Phones registered before settings sync existed send theirs once.
+                var restored = false
                 if (!p.getBoolean("settings_synced", false)) {
-                    ServerSync.pullOrPushSettings(app)
+                    restored = ServerSync.pullOrPushSettings(app)
                     p.edit().putBoolean("settings_synced", true).apply()
                 }
-                if (autoNow && !p.getBoolean("auto_declined", false)) {
-                    // Settings from the server may be older than the automatic clean: set it again, then save it there.
-                    p.edit().remove("auto_clean_set").apply()
-                    Rules.setUpAuto(app)
-                    ServerSync.pushSettings(app)
-                }
+                // Settings that came back from the server are the user's own: a kind switched off stays off.
+                if (autoNow && !restored) ServerSync.pushSettings(app)
                 ServerSync.flush(app)
                 runOnUiThread { if (!isDestroyed) { home.showSchedule(); home.showCats(); tabs[Page.SETTINGS]?.update(); replan() } }
             } catch (e: Exception) {
                 CleanLog.add("server not reachable yet (${e.javaClass.simpleName}: ${e.message}); will retry on scan")
             }
+            runOnUiThread { settled = true; autoNotice() }
         }.start()
     }
 
-    /** Shown once: what the automatic clean does, with a way out. */
+    /** The server has answered (or cannot be reached): the settings on this phone are final. */
+    private var settled = false
+    private var notice: AlertDialog? = null
+
+    /**
+     * Shown once, when the automatic clean is on: what it does, with a way out. Not before access is
+     * given: it would cover the Allow button on Home.
+     */
     private fun autoNotice() {
-        AlertDialog.Builder(this)
+        if (!settled || notice != null || isFinishing || isDestroyed || !allFiles() || !galleryOk()) return
+        val on = Rules.load(this).map { it.category }
+        if (on.isEmpty() || Scheduler.freq(this) == Scheduler.Freq.OFF || Rules.dryRun(this) || prefs().getBoolean("auto_seen", false)) return
+        notice = AlertDialog.Builder(this)
             .setTitle("Automatic clean is on")
             .setMessage(
                 "Swift moves these photos to the trash by itself:\n\n" +
-                    Rules.AUTO.joinToString("\n") { "•  ${Rules.TRASHABLE[it]}" } +
+                    on.joinToString("\n") { "•  ${Rules.TRASHABLE[it]}" } +
                     "\n\nThey stay in the trash for 7 days, where you can restore them, and are then deleted for good. " +
                     "Camera photos, ID cards, documents and personal photos are never moved.",
             )
             .setPositiveButton("OK", null)
             .setNegativeButton("Turn off") { _, _ ->
-                prefs().edit().putBoolean("auto_declined", true).apply()
                 Scheduler.plan(this, Scheduler.Freq.OFF)
                 CleanLog.add("automatic clean turned off")
                 home.showSchedule()
                 ServerSync.pushSettings(this)
             }
+            .setOnDismissListener { prefs().edit().putBoolean("auto_seen", true).apply() }
             .show()
     }
 
@@ -411,6 +418,12 @@ class MainActivity : Activity() {
         tabs[page]?.shown()
         showBell()
         refresh()
+        // Back from the All files access page: go on with the photos, which Android asks for separately.
+        if (prefs().getBoolean("ask_photos", false)) {
+            prefs().edit().remove("ask_photos").apply()
+            if (allFiles() && !galleryOk()) return requestRuntimePerms()
+        }
+        autoNotice()
     }
 
     // =============================================================== numbers
@@ -614,6 +627,7 @@ class MainActivity : Activity() {
 
     fun requestAllFiles() {
         if (Build.VERSION.SDK_INT >= 30) {
+            prefs().edit().putBoolean("ask_photos", true).apply()
             startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
         } else {
             requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE), 2)
@@ -631,23 +645,34 @@ class MainActivity : Activity() {
         requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), CONTACTS)
     }
 
-    fun requestRuntimePerms() = requestPermissions(
-        if (Build.VERSION.SDK_INT >= 33) {
-            arrayOf(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_AUDIO)
+    /** Photos first: without them nothing can be sorted. */
+    fun requestRuntimePerms() {
+        val all = if (Build.VERSION.SDK_INT >= 33) {
+            listOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
         } else {
-            arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
-        },
-        1,
-    )
+            listOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+        val missing = all.filter { !granted(it) }
+        if (missing.isEmpty()) return
+        // After "Don't allow" twice Android shows no question any more, and the button would do nothing: open App info.
+        if (prefs().getBoolean("runtime_asked", false) && !shouldShowRequestPermissionRationale(missing.first())) {
+            android.widget.Toast.makeText(this, "Open Permissions and allow photos, music and notifications", android.widget.Toast.LENGTH_LONG).show()
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            return
+        }
+        requestPermissions(missing.toTypedArray(), RUNTIME)
+    }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == CONTACTS && grantResults.isNotEmpty()) prefs().edit().putBoolean("contacts_asked", true).apply()
+        if (requestCode == RUNTIME && grantResults.isNotEmpty()) prefs().edit().putBoolean("runtime_asked", true).apply()
         tabs[page]?.shown()
         refresh()
     }
 
     companion object {
+        private const val RUNTIME = 1
         private const val CONTACTS = 9
         /** Kept while the app runs, so a rebuilt screen (light to dark) is filled at once. */
         private var lastSnap: Stock.Snapshot? = null
