@@ -25,7 +25,7 @@ The two APKs share one app ID: installing one replaces the other. Debug and rele
 - **Auto cleanup**: a switch per kind of photo, and **+ Auto** for rules such as "Videos older than 30 days" (call recordings, photos, videos, documents, and the same for WhatsApp). The sheet shows how many files would go before you add the rule. Always kept: camera files, files from the last 24 hours, files you sent, restored files, photos of people, ID cards, important papers, and photos or documents the AI has not read.
 - **Review next cleanup**: everything the next scheduled clean would move, as pictures. Move it now, or untick files: those are never cleaned again.
 - **Activity** (the bell): each scheduled clean with scanned, moved and size, and every move, restore, delete and schedule change. On the phone only.
-- **Settings**: System, Light or Dark, the permissions, minimum AI confidence, test mode, privacy policy, logs.
+- **Settings**: System, Light or Dark, the permissions (on Android 11 and newer, All files access also covers photos and audio), minimum AI confidence, test mode, privacy policy, logs.
 - Gallery scan (MediaStore, folder-wise counts) and a speed test (thumbnail + SHA-256 per image).
 - **AI cleaning** with the backend: the phone hashes every image, the LLM labels each new image once from a 512px thumbnail, and the clean rules move matching images to `/SiftTrash/<date>` (kept 7 days, restorable).
 - A schedule: an exact alarm starts a foreground service. With the backend connected it labels new photos, then applies the rules; without it, it moves files from `/SiftTest/in` (test mode). Works with the screen locked; re-armed after a reboot.

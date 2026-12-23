@@ -418,10 +418,10 @@ class MainActivity : Activity() {
         tabs[page]?.shown()
         showBell()
         refresh()
-        // Back from the All files access page: go on with the photos, which Android asks for separately.
-        if (prefs().getBoolean("ask_photos", false)) {
-            prefs().edit().remove("ask_photos").apply()
-            if (allFiles() && !galleryOk()) return requestRuntimePerms()
+        // Back from the All files access page: ask once for what is left (notifications).
+        if (prefs().getBoolean("ask_more", false)) {
+            prefs().edit().remove("ask_more").apply()
+            if (allFiles() && !notifOk() && !prefs().getBoolean("runtime_asked", false)) return requestRuntimePerms()
         }
         autoNotice()
     }
@@ -622,13 +622,19 @@ class MainActivity : Activity() {
 
     fun batteryOk() = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
     fun notifOk() = Build.VERSION.SDK_INT < 33 || granted(Manifest.permission.POST_NOTIFICATIONS)
-    fun galleryOk() = granted(if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE)
-    fun audioOk() = granted(if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE)
+    /** Android 11+: All files access covers photos and audio as well (MediaProvider.checkCallingPermissionGlobal). */
+    private fun filesCoverMedia() = Build.VERSION.SDK_INT >= 30 && allFiles()
+    fun galleryOk() = filesCoverMedia() || granted(if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE)
+    fun audioOk() = filesCoverMedia() || granted(if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE)
 
     fun requestAllFiles() {
         if (Build.VERSION.SDK_INT >= 30) {
-            prefs().edit().putBoolean("ask_photos", true).apply()
-            startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
+            prefs().edit().putBoolean("ask_more", true).apply()
+            // Some tablets have no page for one app, only the list of all apps.
+            for (i in listOf(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")), Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))) {
+                try { return startActivity(i) } catch (_: Exception) {}
+            }
+            toast("Open Settings, Special app access, All files access, Swift")
         } else {
             requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE), 2)
         }
@@ -645,18 +651,18 @@ class MainActivity : Activity() {
         requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), CONTACTS)
     }
 
-    /** Photos first: without them nothing can be sorted. */
+    /** Asks for what is still missing, photos first: without them nothing can be sorted. */
     fun requestRuntimePerms() {
-        val all = if (Build.VERSION.SDK_INT >= 33) {
-            listOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
-        } else {
-            listOf(Manifest.permission.READ_EXTERNAL_STORAGE)
-        }
-        val missing = all.filter { !granted(it) }
+        val new = Build.VERSION.SDK_INT >= 33
+        val missing = listOfNotNull(
+            (if (new) Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE).takeIf { !galleryOk() },
+            Manifest.permission.READ_MEDIA_AUDIO.takeIf { new && !audioOk() },
+            Manifest.permission.POST_NOTIFICATIONS.takeIf { new && !notifOk() },
+        )
         if (missing.isEmpty()) return
         // After "Don't allow" twice Android shows no question any more, and the button would do nothing: open App info.
         if (prefs().getBoolean("runtime_asked", false) && !shouldShowRequestPermissionRationale(missing.first())) {
-            android.widget.Toast.makeText(this, "Open Permissions and allow photos, music and notifications", android.widget.Toast.LENGTH_LONG).show()
+            android.widget.Toast.makeText(this, if (galleryOk()) "Turn on Notifications for Swift here" else "Open Permissions and allow photos, music and notifications", android.widget.Toast.LENGTH_LONG).show()
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
             return
         }

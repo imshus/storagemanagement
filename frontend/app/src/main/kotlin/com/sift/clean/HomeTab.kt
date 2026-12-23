@@ -182,12 +182,8 @@ class HomeTab(private val host: MainActivity) : Kit(host), Tab {
         access.removeAllViews()
         if (host.allFiles() && host.galleryOk()) return
         val c = card(access)
-        val files = host.allFiles()
-        c.addView(text(if (files) "One more step: photos" else "Allow access to see your storage", 15f, weight = 700))
-        c.addView(
-            text(if (files) "Step 2 of 2: Android asks for photos separately. Tap Allow, then Allow again." else "Step 1 of 2: tap Allow, then turn on All files access for Swift.", 13f, Ui.MUTED),
-            lp(t = 2, b = 12),
-        )
+        c.addView(text("Allow access to see your storage", 15f, weight = 700))
+        c.addView(text("Tap Allow, then turn on All files access for Swift. It covers photos, videos and audio.", 13f, Ui.MUTED), lp(t = 2, b = 12))
         c.addView(button("Allow", Style.PRIMARY) { if (!host.allFiles()) host.requestAllFiles() else host.requestRuntimePerms() })
     }
 
