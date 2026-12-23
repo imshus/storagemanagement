@@ -60,6 +60,7 @@ class DocumentsActivity : Activity() {
     private val adapter = DocAdapter()
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        Ui.start(this)
         super.onCreate(savedInstanceState)
         wantKind = intent.getStringExtra(EXTRA_KIND)
 
@@ -73,7 +74,7 @@ class DocumentsActivity : Activity() {
             setPadding(dp(16), dp(14), dp(16), dp(6))
         }
         val titleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        titleRow.addView(text("Documents", 22f, Ui.INK, bold = true), LinearLayout.LayoutParams(0, WRAP, 1f))
+        titleRow.addView(Ui.header(this, text("Documents", 24f, Ui.INK, bold = true)), LinearLayout.LayoutParams(0, WRAP, 1f))
         sortBtn = button("Sort with AI", true) { sortNow() }
         titleRow.addView(sortBtn)
         head.addView(titleRow)
@@ -82,7 +83,7 @@ class DocumentsActivity : Activity() {
             hint = "Search title, summary or file name"
             textSize = 14f
             setSingleLine(true)
-            background = Ui.shape(this@DocumentsActivity, Color.WHITE, 8, Ui.LINE)
+            background = Ui.shape(this@DocumentsActivity, Ui.CARD, 14, Ui.LINE)
             setPadding(dp(10), dp(8), dp(10), dp(8))
             addTextChangedListener(object : TextWatcher {
                 override fun afterTextChanged(s: Editable?) = applyFilter()
@@ -93,14 +94,14 @@ class DocumentsActivity : Activity() {
         head.addView(search, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(8) })
         kindSpinner = Spinner(this)
         head.addView(kindSpinner, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(4) })
-        sortMode = getSharedPreferences("clean", Context.MODE_PRIVATE).getInt("doc_sort", 0).coerceIn(0, sorts.size - 1)
+        sortMode = getSharedPreferences("clean", Context.MODE_PRIVATE).getInt("doc_order", 2).coerceIn(0, sorts.size - 1)
         sortSpinner = Spinner(this).apply {
             adapter = ArrayAdapter(this@DocumentsActivity, android.R.layout.simple_spinner_dropdown_item, sorts.map { "Sort: $it" })
             setSelection(sortMode, false)
             onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
                     sortMode = pos
-                    getSharedPreferences("clean", Context.MODE_PRIVATE).edit().putInt("doc_sort", pos).apply()
+                    getSharedPreferences("clean", Context.MODE_PRIVATE).edit().putInt("doc_order", pos).apply()
                     applyFilter()
                 }
                 override fun onNothingSelected(p: AdapterView<*>?) {}
@@ -130,11 +131,11 @@ class DocumentsActivity : Activity() {
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(dp(10), dp(8), dp(10), dp(12))
-            setBackgroundColor(Color.WHITE)
+            setBackgroundColor(Ui.CARD)
         }
         trashBtn = button("Move to trash", true) { confirmTrash() }.also { bottom.addView(it, weight()) }
         foreverBtn = button("Delete forever", true) { confirmForever() }.apply {
-            background = Ui.shape(this@DocumentsActivity, Ui.BAD, 12)
+            background = Ui.shape(this@DocumentsActivity, Ui.BAD_FILL, 16)
         }.also { bottom.addView(it, weight()) }
         root.addView(bottom)
 
@@ -155,12 +156,12 @@ class DocumentsActivity : Activity() {
     private fun show(items: List<Docs.Item>) {
         all = items
         selected.retainAll(all.map { it.doc.path }.toSet())
-        val counts = all.groupingBy { it.kind }.eachCount()
-        // Every kind, most files first; kinds with 0 files stay listed so the one tapped on Home is selected.
-        val ordered = Docs.KINDS.keys.sortedByDescending { counts[it] ?: 0 }
+        val sizes = all.groupBy { it.kind }.mapValues { (_, l) -> l.sumOf { it.doc.size } }
+        // Every kind, the most storage first; kinds with 0 files stay listed so the one tapped on Home is selected.
+        val ordered = Docs.KINDS.keys.sortedByDescending { sizes[it] ?: 0L }
         kinds = listOf<String?>(null) + ordered + Docs.UNSORTED
-        val labels = listOf("All documents (${all.size})") +
-            ordered.map { "${Docs.KINDS[it]} (${counts[it] ?: 0})" } + "Not sorted yet (${counts[Docs.UNSORTED] ?: 0})"
+        val labels = listOf("All documents (${Ui.size(all.sumOf { it.doc.size })})") +
+            ordered.map { "${Docs.KINDS[it]} (${Ui.size(sizes[it] ?: 0L)})" } + "Not sorted yet (${Ui.size(sizes[Docs.UNSORTED] ?: 0L)})"
         kindSpinner.onItemSelectedListener = null
         kindSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
         kindSpinner.setSelection(kinds.indexOf(wantKind).coerceAtLeast(0), false)
@@ -229,7 +230,7 @@ class DocumentsActivity : Activity() {
         trashBtn.alpha = if (on) 1f else 0.5f
         foreverBtn.alpha = if (on) 1f else 0.5f
         sortBtn.text = if (Docs.isRunning()) "Stop" else "Sort with AI"
-        sortBtn.background = Ui.shape(this, if (Docs.isRunning()) Ui.BAD else Ui.ACCENT, 12)
+        sortBtn.background = if (Docs.isRunning()) Ui.shape(this, Ui.BAD_FILL, 16) else Ui.primary(this)
         adapter.notifyDataSetChanged()
     }
 
@@ -402,7 +403,7 @@ class DocumentsActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(8), dp(8), dp(12), dp(8))
-                setBackgroundColor(Color.WHITE)
+                setBackgroundColor(Ui.CARD)
             }
             val check = CheckBox(this@DocumentsActivity).apply { isClickable = false; isFocusable = false }
             r.addView(check)
@@ -460,7 +461,7 @@ class DocumentsActivity : Activity() {
         isAllCaps = false
         typeface = Typeface.DEFAULT_BOLD
         setTextColor(if (primary) Color.WHITE else Ui.INK)
-        background = if (primary) Ui.shape(this@DocumentsActivity, Ui.ACCENT, 12) else Ui.shape(this@DocumentsActivity, Color.WHITE, 12, Ui.LINE)
+        background = if (primary) Ui.primary(this@DocumentsActivity) else Ui.shape(this@DocumentsActivity, Ui.CARD, 16, Ui.LINE)
         stateListAnimator = null
         setOnClickListener { action() }
     }

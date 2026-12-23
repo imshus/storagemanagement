@@ -314,8 +314,8 @@ object Audio {
     /** Moves the clips to SiftTrash/<day> (restorable from the Trash tab for 7 days). */
     fun moveToTrash(ctx: Context, clips: List<Clip>): String {
         val r = Engine.moveAudio(ctx, clips.map { File(it.path) to it.kind })
-        ServerSync.report(ctx, "trash", r.first, clips.sumOf { it.size }, r.second)
-        return "AUDIO: moved ${r.first} files to SiftTrash (restorable for 7 days), failed=${r.second}"
+        ServerSync.report(ctx, "trash", r.moved, r.bytes, r.failed, what = if (clips.all { it.kind == "call_recording" }) "Call recordings" else "Audio")
+        return "AUDIO: moved ${r.moved} files to SiftTrash (restorable for 7 days), failed=${r.failed}"
     }
 
     /** Deletes the clips for good. */

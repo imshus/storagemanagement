@@ -46,12 +46,12 @@ class PhotosActivity : Activity() {
         const val EXTRA_RULES = "rules"
     }
 
-    private val ink = Ui.INK
-    private val muted = Ui.MUTED
-    private val line = Ui.LINE
-    private val accent = Ui.ACCENT
-    private val bad = Ui.BAD
-    private val good = Ui.GOOD
+    private val ink get() = Ui.INK
+    private val muted get() = Ui.MUTED
+    private val line get() = Ui.LINE
+    private val accent get() = Ui.ACCENT
+    private val bad get() = Ui.BAD
+    private val good get() = Ui.GOOD
     private var rulesMode = false
 
     private var all: List<Engine.Pick> = emptyList()
@@ -81,6 +81,7 @@ class PhotosActivity : Activity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        Ui.start(this)
         super.onCreate(savedInstanceState)
         wantGroup = intent.getStringExtra(EXTRA_GROUP)
         minPct = intent.getIntExtra(EXTRA_MIN_PCT, 0)
@@ -95,14 +96,14 @@ class PhotosActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(14), dp(16), dp(6))
         }
-        head.addView(text(if (rulesMode) "Ready to clean" else "All photos", 22f, ink, bold = true))
+        head.addView(Ui.header(this, text(if (rulesMode) "Ready to clean" else "All photos", 24f, ink, bold = true)))
         status = text("Loading…", 13f, muted).also { head.addView(it) }
 
         search = EditText(this).apply {
             hint = "Search file name, caption or text in the photo"
             textSize = 14f
             setSingleLine(true)
-            background = shape(Color.WHITE, 8, line)
+            background = shape(Ui.CARD, 14, line)
             setPadding(dp(10), dp(8), dp(10), dp(8))
             addTextChangedListener(object : TextWatcher {
                 override fun afterTextChanged(s: Editable?) = applyFilter()
@@ -133,11 +134,11 @@ class PhotosActivity : Activity() {
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(dp(10), dp(8), dp(10), dp(12))
-            setBackgroundColor(Color.WHITE)
+            setBackgroundColor(Ui.CARD)
         }
         trashBtn = button("Move to trash", true) { confirmTrash() }.also { bottom.addView(it, weight()) }
         foreverBtn = button("Delete forever", true) { confirmForever() }.apply {
-            background = shape(bad, 12, null)
+            background = shape(Ui.BAD_FILL, 16, null)
         }.also { bottom.addView(it, weight()) }
         root.addView(bottom)
 
@@ -166,10 +167,12 @@ class PhotosActivity : Activity() {
                 all = items
                 selected.retainAll(items.map { it.id }.toSet())
                 // Every kind stays listed (even with 0 photos) so the kind tapped on Home is the
-                // one selected; counts match what the list shows for that kind.
-                val kinds = listOf(Rules.CAMERA, Rules.SCREENSHOT) + (Rules.TRASHABLE.keys - Rules.SCREENSHOT) + Rules.PROTECTED
+                // one selected; sizes match what the list shows for that kind.
+                val sizes = (listOf(Rules.CAMERA, Rules.SCREENSHOT) + (Rules.TRASHABLE.keys - Rules.SCREENSHOT) + Rules.PROTECTED).distinct().associateWith { k -> items.filter { inKind(it, k) }.sumOf { it.size } }
+                // The kind that takes the most space first.
+                val kinds = sizes.keys.sortedByDescending { sizes[it] }
                 groups = listOf<String?>(null) + kinds
-                val names = listOf("All kinds (${items.size})") + kinds.map { k -> "${Engine.kindName(k)} (${items.count { inKind(it, k) }})" }
+                val names = listOf("All kinds (${Ui.size(items.sumOf { it.size })})") + kinds.map { k -> "${Engine.kindName(k)} (${Ui.size(sizes[k] ?: 0L)})" }
                 kindSpinner.onItemSelectedListener = null
                 kindSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, names)
                 kindSpinner.setSelection(groups.indexOf(wantGroup).coerceAtLeast(0), false)
@@ -202,7 +205,7 @@ class PhotosActivity : Activity() {
             (kind == null || inKind(p, kind)) &&
                 (q.isEmpty() || p.name.lowercase(Locale.ROOT).contains(q) ||
                     p.caption.lowercase(Locale.ROOT).contains(q) || p.ocr.lowercase(Locale.ROOT).contains(q))
-        }.let { l -> if (kind != null) l.sortedByDescending { it.scores[kind] ?: it.conf } else l }
+        }.sortedByDescending { it.size }
         adapter.notifyDataSetChanged()
         selectionChanged()
     }
@@ -211,7 +214,7 @@ class PhotosActivity : Activity() {
 
     private fun toggle(p: Engine.Pick) {
         if (p.isCamera) {
-            Toast.makeText(this, "Camera photos are always kept. Sift never deletes them.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Camera photos are always kept. Swift never deletes them.", Toast.LENGTH_SHORT).show()
             return
         }
         if (!selected.remove(p.id)) selected.add(p.id)
@@ -353,7 +356,7 @@ class PhotosActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(8), dp(6), dp(10), dp(6))
-                background = shape(Color.WHITE, 0, null)
+                background = shape(Ui.CARD, 0, null)
             }
             val check = CheckBox(this@PhotosActivity).apply { isClickable = false; isFocusable = false }
             r.addView(check)
@@ -416,7 +419,7 @@ class PhotosActivity : Activity() {
         text = label
         isAllCaps = false
         setTextColor(if (primary) Color.WHITE else ink)
-        background = if (primary) shape(accent, 12, null) else shape(Color.WHITE, 12, line)
+        background = if (primary) Ui.primary(this@PhotosActivity) else shape(Ui.CARD, 16, line)
         stateListAnimator = null
         setOnClickListener { action() }
     }

@@ -59,7 +59,7 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this).apply { setBackgroundColor(bgColor); addView(root) }
 
         // Header
-        root.addView(label("Sift Clean", 24f, ink, bold = true))
+        root.addView(label("Swift", 24f, ink, bold = true))
         subtitle = label("", 13f, muted).also { root.addView(it) }
         space(root, 16)
 

@@ -135,8 +135,11 @@ object ServerSync {
         kinds: Map<String, Int> = emptyMap(),
         hashes: Collection<String> = emptyList(),
         testMode: Boolean = false,
+        /** What the files are, for the Activity page on the phone only. */
+        what: String? = null,
     ) {
         if (count == 0 && failed == 0 && type != "clean_run") return
+        Feed.report(ctx, type, count, bytes, what)
         val e = JSONObject()
             .put("type", type)
             .put("at", System.currentTimeMillis())

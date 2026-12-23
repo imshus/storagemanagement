@@ -17,6 +17,7 @@ These are read and processed on your phone only. They are never uploaded.
 - **Exported WhatsApp chats** that you share to the app. The app reads which file each person sent. Only the file name, chat name and sender are kept; the chat text is dropped after reading.
 - **Your WhatsApp backup** (only if you enter its 64-digit key). The app opens the encrypted backup WhatsApp saves on your phone, reads the file name, chat name, sender and contact name for each file, and deletes the opened copy right after. Only file name, chat and sender are kept. Messages are not saved. The key is stored encrypted on your phone, is never sent anywhere, and you can remove it in the app.
 - **Contacts** (optional, only after you allow it). The app reads contact names and phone numbers to show a person's name instead of a number in the WhatsApp lists. They are not saved by the app and never uploaded.
+- **The size of each app** (optional, only after you allow Usage access). The app reads the names, kinds and sizes of installed apps to show what fills the phone. It does not read when or how you use them. The list is not saved and never uploaded.
 - **The trash folder** (`SiftTrash`), the app's local database and its settings.
 
 You can delete all of this by clearing the app's storage or uninstalling it. Files in `SiftTrash` are deleted after 7 days, or when you empty the trash.
@@ -38,7 +39,7 @@ To sort photos and documents, the server sends the reduced photo or the masked d
 ## What the app does not do
 
 - It does not sell or share your data with advertisers. There are no ads and no analytics or tracking libraries.
-- It does not upload your audio, call recordings, WhatsApp files, WhatsApp messages or contacts.
+- It does not upload your audio, call recordings, WhatsApp files, WhatsApp messages, contacts or the list of your apps.
 - It never deletes photos taken with the phone's camera, and the automatic clean never moves photos the AI recognises as ID cards or documents. It moves personal photos only from WhatsApp chats where you switch on auto delete.
 
 ## Automatic clean
@@ -51,6 +52,7 @@ The automatic clean is on from the start, and the app says so the first time it 
 - **Photos and audio:** to list them through Android's media store.
 - **Notification access** (optional, notification-reader build only): to read WhatsApp notifications as described above.
 - **Contacts** (optional): to show saved names instead of phone numbers in the WhatsApp lists.
+- **Usage access** (optional): to show how much space each app takes.
 - **Alarms & reminders:** to run the scheduled clean at the time you set.
 - **Notifications:** to tell you when a clean has run.
 - **Internet:** to reach the Sift server.

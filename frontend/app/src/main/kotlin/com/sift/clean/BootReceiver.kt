@@ -14,6 +14,7 @@ class BootReceiver : BroadcastReceiver() {
             CleanLog.add("BOOT: no saved schedule")
             return
         }
+        if (nextAt < System.currentTimeMillis()) ctx.getSharedPreferences("clean", Context.MODE_PRIVATE).edit().putBoolean("missed", true).apply()
         val delay = maxOf(nextAt - System.currentTimeMillis(), 15_000L)
         val ok = Scheduler.arm(ctx, delay)
         CleanLog.add("BOOT: alarm re-armed in ${delay / 1000}s, armed=$ok")

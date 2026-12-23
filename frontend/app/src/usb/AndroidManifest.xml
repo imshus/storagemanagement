@@ -7,7 +7,7 @@
         <service
             android:name=".WaListener"
             android:exported="true"
-            android:label="Sift Clean: who sent WhatsApp files"
+            android:label="Swift: who sent WhatsApp files"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />

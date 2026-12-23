@@ -268,11 +268,11 @@ object WhatsApp {
     /** What the automatic clean would do with the files of the chats in [on]. */
     class AutoPlan(val go: List<WaFile>, val counts: Map<WaAuto.Verdict, Int>)
 
-    fun autoPlan(ctx: Context, files: List<WaFile>, on: Set<String>): AutoPlan {
+    fun autoPlan(ctx: Context, files: List<WaFile>, on: Set<String>, catalog: List<Engine.Pick>? = null, docItems: List<Docs.Item>? = null): AutoPlan {
         val mine = files.filter { w -> w.chat != null && WaAuto.canSwitch(w.chat) && WaAuto.key(w.chat, w.isGroup) in on }
         if (mine.isEmpty()) return AutoPlan(emptyList(), emptyMap())
-        val photos = if (mine.any { it.kind == "image" }) Engine.catalog(ctx).second.associateBy { it.path } else emptyMap()
-        val docs = if (mine.any { it.kind == "document" }) Docs.items(ctx, Docs.scan(ctx)).associateBy { it.doc.path } else emptyMap()
+        val photos = if (mine.any { it.kind == "image" }) (catalog ?: Engine.catalog(ctx).second).associateBy { it.path } else emptyMap()
+        val docs = if (mine.any { it.kind == "document" }) (docItems ?: Docs.items(ctx, Docs.scan(ctx))).associateBy { it.doc.path } else emptyMap()
         val kept = Rules.keptFiles(ctx)
         val now = System.currentTimeMillis()
         val go = ArrayList<WaFile>()
@@ -299,8 +299,8 @@ object WhatsApp {
 
     fun moveToTrash(ctx: Context, files: List<WaFile>): String {
         val r = Engine.moveOther(ctx, files.map { it.file to "whatsapp_${it.kind}" })
-        ServerSync.report(ctx, "trash", r.first, files.sumOf { it.size }, r.second)
-        return "WHATSAPP: moved ${r.first} files to SiftTrash (restorable for 7 days), failed=${r.second}"
+        ServerSync.report(ctx, "trash", r.moved, r.bytes, r.failed, what = "WhatsApp files")
+        return "WHATSAPP: moved ${r.moved} files to SiftTrash (restorable for 7 days), failed=${r.failed}"
     }
 
     fun deleteForever(ctx: Context, files: List<WaFile>): String {

@@ -17,9 +17,9 @@ class CleanService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         CleanLog.init(this)
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel("clean", "Sift Clean", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel("clean", "Swift", NotificationManager.IMPORTANCE_LOW))
         val n = Notification.Builder(this, "clean")
-            .setContentTitle("Sift Clean is running")
+            .setContentTitle("Swift is running")
             .setSmallIcon(android.R.drawable.ic_menu_delete)
             .build()
         try {

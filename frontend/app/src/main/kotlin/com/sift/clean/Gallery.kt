@@ -27,6 +27,8 @@ object Gallery {
         val path: String,
         /** DATE_MODIFIED in seconds; with id and size it tells when a cached hash is stale. */
         val modified: Long,
+        /** DATE_ADDED in seconds: when the photo came to this phone (a copied photo keeps its old date in [modified]). */
+        val added: Long = modified,
     )
 
     fun uri(id: Long): Uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
@@ -41,6 +43,7 @@ object Gallery {
             MediaStore.Images.Media.HEIGHT,
             MediaStore.Images.Media.DATA,
             MediaStore.Images.Media.DATE_MODIFIED,
+            MediaStore.Images.Media.DATE_ADDED,
         )
         // RELATIVE_PATH exists from Android 10; on older versions it is derived from DATA.
         val hasRel = Build.VERSION.SDK_INT >= 29
@@ -51,11 +54,11 @@ object Gallery {
         )?.use { c ->
             while (c.moveToNext()) {
                 val path = c.getString(5) ?: ""
-                val rel = if (hasRel) c.getString(7) ?: "" else File(path).parent ?: ""
+                val rel = if (hasRel) c.getString(8) ?: "" else File(path).parent ?: ""
                 out.add(
                     Img(
                         c.getLong(0), c.getString(1) ?: "(none)", c.getLong(2),
-                        c.getInt(3), c.getInt(4), rel, path, c.getLong(6),
+                        c.getInt(3), c.getInt(4), rel, path, c.getLong(6), c.getLong(7),
                     ),
                 )
             }

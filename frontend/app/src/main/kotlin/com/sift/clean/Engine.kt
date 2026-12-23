@@ -229,26 +229,40 @@ object Engine {
         return Review(total, all, ordered, safe)
     }
 
+    /** Names for files moved by hand or by a "+ Auto" rule. */
+    private val FILE_KINDS = mapOf(
+        "photo" to "Photos", "video" to "Videos", "whatsapp_image" to "WhatsApp photos", "whatsapp_video" to "WhatsApp videos",
+        "installer" to "Installer files", "whatsapp_document" to "WhatsApp documents", "whatsapp_sticker" to "WhatsApp stickers",
+    )
+
     /** Display name of any AI kind. */
     fun kindName(cat: String): String =
-        Rules.TRASHABLE[cat] ?: Rules.PROTECTED_NAMES[cat] ?: Audio.KINDS[cat] ?: Docs.KINDS[cat]
-            ?: if (cat == Docs.UNSORTED) "Document" else cat
+        FILE_KINDS[cat] ?: Rules.TRASHABLE[cat] ?: Rules.PROTECTED_NAMES[cat] ?: Audio.KINDS[cat] ?: Docs.KINDS[cat]
+            ?: FileGroups.UNTAGGED[cat] ?: if (cat == Docs.UNSORTED) "Document" else cat
 
     /** Moves audio files to today's trash folder (same restore list as photos). */
-    fun moveAudio(ctx: Context, files: List<Pair<File, String>>): Pair<Int, Int> = moveFiles(ctx, files)
+    fun moveAudio(ctx: Context, files: List<Pair<File, String>>): Batch = moveFiles(ctx, files)
 
     /** Moves other files (documents) to today's trash folder (same restore list as photos). */
-    fun moveOther(ctx: Context, files: List<Pair<File, String>>): Pair<Int, Int> = moveFiles(ctx, files)
+    fun moveOther(ctx: Context, files: List<Pair<File, String>>): Batch = moveFiles(ctx, files)
+
+    /** Moves files chosen on the screen to the trash. The result can be undone with restoreItems. */
+    fun moveChosen(ctx: Context, files: List<Pair<File, String>>, what: String): Batch {
+        val b = moveFiles(ctx, files)
+        ServerSync.report(ctx, "trash", b.moved, b.bytes, b.failed, b.items.groupingBy { it.kind }.eachCount(), what = what)
+        CleanLog.add("TRASH: moved ${b.moved} ($what), failed=${b.failed}")
+        return b
+    }
 
     /** Moves the chosen images to SiftTrash/<day> (kept TRASH_DAYS days, restorable). */
     fun moveToTrash(ctx: Context, chosen: List<Pick>): String {
         val picks = chosen.filter { !it.isCamera }
         val r = moveFiles(ctx, picks.map { File(it.path) to it.group })
         ServerSync.report(
-            ctx, "trash", r.first, picks.sumOf { it.size }, r.second,
-            picks.groupingBy { it.group }.eachCount(),
+            ctx, "trash", r.moved, r.bytes, r.failed,
+            picks.groupingBy { it.group }.eachCount(), what = "Photos",
         )
-        return "DELETE: moved ${r.first} images to SiftTrash (restorable for $TRASH_DAYS days), failed=${r.second}"
+        return "DELETE: moved ${r.moved} images to SiftTrash (restorable for $TRASH_DAYS days), failed=${r.failed}"
     }
 
     /** Deletes the chosen images for good. Cannot be undone. */
@@ -322,7 +336,27 @@ object Engine {
     // ------------------------------------------------------------------ trash
 
     /** One photo in SiftTrash: where it came from, where it is now, the AI kind, the day it was moved. */
-    class TrashItem(val orig: String, val file: File, val kind: String, val day: String)
+    class TrashItem(val orig: String, val file: File, val kind: String, val day: String) {
+        /** Days until the clean deletes it for good. */
+        val daysLeft: Int get() = try {
+            val from = SimpleDateFormat("yyyyMMdd", Locale.US).parse(day)!!.time
+            (TRASH_DAYS - ((System.currentTimeMillis() - from) / (24L * 3600 * 1000)).toInt()).coerceIn(0, TRASH_DAYS)
+        } catch (_: Exception) { TRASH_DAYS }
+    }
+
+    /** What one move to the trash did. */
+    class Batch(val moved: Int, val failed: Int, val bytes: Long, val items: List<TrashItem>) {
+        operator fun component1() = moved
+        operator fun component2() = failed
+    }
+
+    /** Adds up one run of the scheduled clean, for the Activity page. */
+    class Tally {
+        var scanned = 0
+        var moved = 0
+        var bytes = 0L
+        fun add(b: Batch) { moved += b.moved; bytes += b.bytes }
+    }
 
     /** Every photo in SiftTrash that can still be restored, newest day first. */
     fun trashItems(): List<TrashItem> {
@@ -343,6 +377,12 @@ object Engine {
 
     /** Puts photos back where they were; restored photos are never moved again by the rules. */
     fun restore(ctx: Context, items: List<TrashItem>): String {
+        val (restored, failed) = restoreItems(ctx, items)
+        return "RESTORE: $restored photos back in the gallery, failed=$failed (restored photos are never moved again)"
+    }
+
+    /** Puts files back. With [keep] the automatic clean never moves them again; Undo right after a move leaves the rules as they were. */
+    fun restoreItems(ctx: Context, items: List<TrashItem>, keep: Boolean = true): Pair<Int, Int> {
         val store = LabelStore.get(ctx)
         var restored = 0
         var failed = 0
@@ -353,14 +393,14 @@ object Engine {
         for (t in items) {
             val orig = File(t.orig)
             if (!t.file.isFile || orig.exists()) { failed++; continue }
-            val h = try { t.file.inputStream().use { Gallery.sha256(it) } } catch (_: Exception) { null }
+            val h = if (!keep) null else try { t.file.inputStream().use { Gallery.sha256(it) } } catch (_: Exception) { null }
             orig.parentFile?.mkdirs()
             if (t.file.renameTo(orig)) {
                 restored++
                 back.add(orig.path)
                 done.add(t.file.path)
                 if (h != null) { store.keep(h); keptHashes.add(h) }
-                if (t.kind in Audio.KINDS || t.kind in Docs.KINDS || t.kind.startsWith("whatsapp_")) keptPaths.add(orig.path)
+                if (keep && t.kind !in Rules.TRASHABLE) keptPaths.add(orig.path)
             } else {
                 failed++
             }
@@ -368,8 +408,17 @@ object Engine {
         dropFromManifests(items.map { it.day }.toSet(), done)
         if (back.isNotEmpty()) MediaScannerConnection.scanFile(ctx, back.toTypedArray(), null, null)
         Rules.keepFiles(ctx, keptPaths)
-        ServerSync.report(ctx, "restore", restored, failed = failed, hashes = keptHashes)
-        return "RESTORE: $restored photos back in the gallery, failed=$failed (restored photos are never moved again)"
+        ServerSync.report(ctx, "restore", restored, failed = failed, hashes = keptHashes, what = items.map { kindName(it.kind) }.distinct().singleOrNull())
+        return restored to failed
+    }
+
+    /** Files unticked in "Review next cleanup": the automatic clean leaves them alone from now on. */
+    fun keep(ctx: Context, items: List<Stock.Item>) {
+        if (items.isEmpty()) return
+        val store = LabelStore.get(ctx)
+        for (i in items) if (i.hash.isNotEmpty()) store.keep(i.hash)
+        Rules.keepFiles(ctx, items.filter { it.hash.isEmpty() }.map { it.path })
+        CleanLog.add("KEEP: ${items.size} files unticked in the review stay")
     }
 
     /** Deletes photos in SiftTrash for good. */
@@ -403,12 +452,13 @@ object Engine {
     }
 
     /** Renames files into today's trash folder, writes the restore list, updates the gallery. */
-    private fun moveFiles(ctx: Context, files: List<Pair<File, String>>): Pair<Int, Int> {
+    private fun moveFiles(ctx: Context, files: List<Pair<File, String>>): Batch {
         val day = dayStamp()
         val dayDir = File(trashRoot, day)
         val trashPath = trashRoot.canonicalPath
-        var moved = 0
         var failed = 0
+        var bytes = 0L
+        val items = ArrayList<TrashItem>()
         val manifest = StringBuilder()
         val gone = ArrayList<String>()
         for ((src, kind) in files) {
@@ -417,7 +467,8 @@ object Engine {
             if (!src.isFile || !ensureTrashDir(dayDir)) { failed++; continue }
             val dest = freeName(File(dayDir, src.name))
             if (src.renameTo(dest)) {
-                moved++
+                bytes += dest.length()
+                items.add(TrashItem(src.path, dest, kind, day))
                 gone.add(src.path)
                 manifest.append(src.path).append('\t').append(dest.path).append('\t').append(kind).append('\n')
             } else {
@@ -430,11 +481,11 @@ object Engine {
         }
         // Tell MediaStore the moved files are gone from the gallery.
         if (gone.isNotEmpty()) MediaScannerConnection.scanFile(ctx, gone.toTypedArray(), null, null)
-        return moved to failed
+        return Batch(items.size, failed, bytes, items)
     }
 
     /** The scheduled AI job: move images matching the rules to SiftTrash/<day>, purge old days. */
-    fun cleanByRules(ctx: Context): String {
+    fun cleanByRules(ctx: Context, tally: Tally = Tally()): String {
         val rules = Rules.load(ctx)
         val dry = Rules.dryRun(ctx)
         val store = LabelStore.get(ctx)
@@ -463,7 +514,8 @@ object Engine {
                 if (!dry) toMove.add(src to cat)
             }
         }
-        val (moved, failed) = if (toMove.isEmpty()) 0 to 0 else moveFiles(ctx, toMove)
+        tally.scanned += imgs.size
+        val (moved, failed) = moveFiles(ctx, toMove).also { tally.add(it) }
         val purged = purgeTrash()
         if (rules.isNotEmpty()) {
             ServerSync.report(ctx, "clean_run", if (dry) matched else moved, failed = failed, kinds = byRule, testMode = dry)
@@ -481,18 +533,33 @@ object Engine {
         return sb.toString()
     }
 
-    /** The scheduled clean: photos by the AI rules, then the audio and document kinds and the WhatsApp chats switched on. */
-    fun cleanAll(ctx: Context): String = cleanByRules(ctx) + "\n" + cleanFiles(ctx) + "\n" + cleanChats(ctx)
+    /** The scheduled clean: photos by the AI rules, the audio and document kinds and WhatsApp chats switched on, then the "+ Auto" rules. */
+    fun cleanAll(ctx: Context, tally: Tally = Tally()): String =
+        cleanByRules(ctx, tally) + "\n" + cleanFiles(ctx, tally) + "\n" + cleanChats(ctx, tally) + "\n" + cleanAuto(ctx, tally)
+
+    /** The rules made with "+ Auto" (see AutoRules for what always stays). */
+    private fun cleanAuto(ctx: Context, tally: Tally): String {
+        val rules = Stock.rules(ctx).filter { it.on }
+        if (rules.isEmpty()) return "AUTO RULES: none switched on"
+        val s = Stock.load(ctx)
+        val pick = LinkedHashMap<String, Stock.Item>()
+        for (r in rules) for (i in Stock.going(s, r.type, r.days)) pick.putIfAbsent(i.path, i)
+        val head = rules.joinToString { "${it.type}>${it.days}d" }
+        if (Rules.dryRun(ctx)) return "AUTO RULES (TEST MODE, nothing moved): would move ${pick.size}, $head"
+        val b = moveFiles(ctx, pick.values.filter { it.file.isFile }.map { it.file to it.kind }).also { tally.add(it) }
+        if (b.moved > 0) ServerSync.report(ctx, "clean_run", b.moved, b.bytes, b.failed)
+        return "AUTO RULES: moved=${b.moved} failed=${b.failed}, $head"
+    }
 
     /** Moves files received in the WhatsApp chats switched on to SiftTrash (see WaAuto for what stays). */
-    private fun cleanChats(ctx: Context): String {
+    private fun cleanChats(ctx: Context, tally: Tally): String {
         val on = WhatsApp.autoOn(ctx)
         if (on.isEmpty()) return "CHATS CLEAN: no WhatsApp chats switched on"
         val plan = WhatsApp.autoPlan(ctx, WhatsApp.files(ctx), on)
         // Counts only: chat names do not go into the log.
         val head = "chats=${on.size} ${plan.counts}"
         if (Rules.dryRun(ctx)) return "CHATS CLEAN (TEST MODE, nothing moved): would move ${plan.go.size}, $head"
-        val (moved, failed) = if (plan.go.isEmpty()) 0 to 0 else moveFiles(ctx, plan.go.map { it.file to "whatsapp_${it.kind}" })
+        val (moved, failed) = moveFiles(ctx, plan.go.map { it.file to "whatsapp_${it.kind}" }).also { tally.add(it) }
         if (moved > 0) ServerSync.report(ctx, "clean_run", moved, failed = failed)
         return "CHATS CLEAN: moved=$moved failed=$failed, $head"
     }
@@ -501,7 +568,7 @@ object Engine {
      * Moves audio and documents of the kinds switched on to SiftTrash. Documents need an AI kind
      * already on the phone (nothing is uploaded here); important ones always stay.
      */
-    private fun cleanFiles(ctx: Context): String {
+    private fun cleanFiles(ctx: Context, tally: Tally): String {
         val on = Rules.fileKinds(ctx)
         if (on.isEmpty()) return "FILES CLEAN: no audio or document kinds switched on"
         val dry = Rules.dryRun(ctx)
@@ -521,7 +588,7 @@ object Engine {
         }
         val byKind = toMove.groupingBy { it.second }.eachCount()
         if (dry) return "FILES CLEAN (TEST MODE, nothing moved): would move ${toMove.size} $byKind"
-        val (moved, failed) = if (toMove.isEmpty()) 0 to 0 else moveFiles(ctx, toMove)
+        val (moved, failed) = moveFiles(ctx, toMove).also { tally.add(it) }
         if (moved > 0) ServerSync.report(ctx, "clean_run", moved, failed = failed)
         return "FILES CLEAN: moved=$moved failed=$failed $byKind"
     }

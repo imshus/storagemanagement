@@ -148,7 +148,7 @@ object WaBackup {
 
     /** Reads every backup the key opens. [force]: also one that was read before. Outside the main thread. */
     fun run(ctx: Context, force: Boolean, stop: () -> Boolean = { false }): Result? {
-        if (!allowed()) return if (force) Result(false, 0, "Sift needs 'All files access' (Settings tab) to find the backup.") else null
+        if (!allowed()) return if (force) Result(false, 0, "Swift needs 'All files access' (Settings) to find the backup.") else null
         if (!busy.compareAndSet(false, true)) return null
         val dir = File(ctx.noBackupFilesDir, "wa-open")
         try {
@@ -176,7 +176,7 @@ object WaBackup {
                     CleanLog.add("WHATSAPP BACKUP: stopped, will try again later")
                     return null
                 } catch (e: Exception) {
-                    val why = if (e is IOException) e.message else "this WhatsApp version stores its chats in a way Sift does not know (${e.javaClass.simpleName})"
+                    val why = if (e is IOException) e.message else "this WhatsApp version stores its chats in a way Swift does not know (${e.javaClass.simpleName})"
                     lines.add("${s.name}: could not read the backup: $why")
                     CleanLog.add("WHATSAPP BACKUP: ${s.name} failed: ${e.javaClass.simpleName}")
                 }

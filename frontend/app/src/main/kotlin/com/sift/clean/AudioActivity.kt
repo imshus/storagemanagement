@@ -89,7 +89,7 @@ class AudioActivity : Activity() {
     private val clipSorts = listOf(
         "Newest first", "Oldest first", "Biggest first", "Smallest first", "Longest first", "Shortest first", "Name A to Z", "Name Z to A",
     )
-    private val folderSorts = listOf("Most recordings first", "Fewest recordings first", "Longest total first", "Latest call first", "Name A to Z")
+    private val folderSorts = listOf("Largest first", "Smallest first", "Longest total first", "Latest call first", "Name A to Z")
     private val inFolderList: Boolean get() = wantKind == "call_recording" && folder == null
 
     private var player: MediaPlayer? = null
@@ -106,6 +106,7 @@ class AudioActivity : Activity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        Ui.start(this)
         super.onCreate(savedInstanceState)
         wantKind = intent.getStringExtra(EXTRA_KIND)
 
@@ -118,13 +119,13 @@ class AudioActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(14), dp(16), dp(6))
         }
-        head.addView(text("Audio", 22f, Ui.INK, bold = true))
+        head.addView(Ui.header(this, text("Audio", 24f, Ui.INK, bold = true)))
         status = text("Scanning audio…", 13f, Ui.MUTED).also { head.addView(it) }
         search = EditText(this).apply {
             hint = "Search name, number or file"
             textSize = 14f
             setSingleLine(true)
-            background = Ui.shape(this@AudioActivity, Color.WHITE, 8, Ui.LINE)
+            background = Ui.shape(this@AudioActivity, Ui.CARD, 14, Ui.LINE)
             setPadding(dp(10), dp(8), dp(10), dp(8))
             addTextChangedListener(object : TextWatcher {
                 override fun afterTextChanged(s: Editable?) = applyFilter()
@@ -136,13 +137,13 @@ class AudioActivity : Activity() {
         kindSpinner = Spinner(this)
         head.addView(kindSpinner, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(4) })
         val prefs = getSharedPreferences("clean", Context.MODE_PRIVATE)
-        sortMode = prefs.getInt("audio_sort", 0).coerceIn(0, clipSorts.size - 1)
-        folderSort = prefs.getInt("call_folder_sort", 0).coerceIn(0, folderSorts.size - 1)
+        sortMode = prefs.getInt("audio_order", 2).coerceIn(0, clipSorts.size - 1)
+        folderSort = prefs.getInt("call_folder_order", 0).coerceIn(0, folderSorts.size - 1)
         sortSpinner = Spinner(this)
         head.addView(sortSpinner, LinearLayout.LayoutParams(MATCH, WRAP))
         folderBar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = Ui.shape(this@AudioActivity, Ui.SOFT, 12)
+            background = Ui.shape(this@AudioActivity, Ui.SOFT, 16)
             setPadding(dp(12), dp(10), dp(12), dp(10))
             visibility = View.GONE
         }
@@ -155,7 +156,7 @@ class AudioActivity : Activity() {
         // Call recordings list: put each person's recordings into a real folder with their name
         callBar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = Ui.shape(this@AudioActivity, Ui.SOFT, 12)
+            background = Ui.shape(this@AudioActivity, Ui.SOFT, 16)
             setPadding(dp(12), dp(10), dp(12), dp(10))
             visibility = View.GONE
         }
@@ -207,11 +208,11 @@ class AudioActivity : Activity() {
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(dp(10), dp(8), dp(10), dp(12))
-            setBackgroundColor(Color.WHITE)
+            setBackgroundColor(Ui.CARD)
         }
         trashBtn = button("Move to trash", true) { confirmTrash() }.also { bottom.addView(it, weight()) }
         foreverBtn = button("Delete forever", true) { confirmForever() }.apply {
-            background = Ui.shape(this@AudioActivity, Ui.BAD, 12)
+            background = Ui.shape(this@AudioActivity, Ui.BAD_FILL, 16)
         }.also { bottom.addView(it, weight()) }
         root.addView(bottom)
 
@@ -259,7 +260,7 @@ class AudioActivity : Activity() {
         sortSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
                 val e = getSharedPreferences("clean", Context.MODE_PRIVATE).edit()
-                if (inFolderList) { folderSort = pos; e.putInt("call_folder_sort", pos) } else { sortMode = pos; e.putInt("audio_sort", pos) }
+                if (inFolderList) { folderSort = pos; e.putInt("call_folder_order", pos) } else { sortMode = pos; e.putInt("audio_order", pos) }
                 e.apply()
                 applyFilter()
             }
@@ -278,13 +279,13 @@ class AudioActivity : Activity() {
         else -> l.sortedByDescending { it.at }
     }
 
-    /** Big to small by default: the contact with the most recordings on top. */
+    /** By storage: the contact whose recordings take the most space on top. */
     private fun sortFolders(l: List<Folder>): List<Folder> = when (folderSort) {
-        1 -> l.sortedWith(compareBy<Folder> { it.clips.size }.thenBy { it.name.lowercase(Locale.ROOT) })
+        1 -> l.sortedWith(compareBy<Folder> { it.bytes }.thenBy { it.name.lowercase(Locale.ROOT) })
         2 -> l.sortedByDescending { it.totalMs }
         3 -> l.sortedByDescending { it.last }
         4 -> l.sortedBy { it.name.lowercase(Locale.ROOT) }
-        else -> l.sortedWith(compareByDescending<Folder> { it.clips.size }.thenBy { it.name.lowercase(Locale.ROOT) })
+        else -> l.sortedWith(compareByDescending<Folder> { it.bytes }.thenBy { it.name.lowercase(Locale.ROOT) })
     }
 
     private fun folderText(f: Folder): String {
@@ -340,11 +341,10 @@ class AudioActivity : Activity() {
                 selected.retainAll(all.map { it.path }.toSet())
                 buildFolders()
                 if (folders.none { it.key == folder }) folder = null
-                // Every kind, most files first like the Audio section on Home; kinds with
-                // 0 files stay listed so the one tapped on Home is always the one selected.
-                val ordered = Audio.KINDS.keys.sortedByDescending { r.byKind[it]?.size ?: 0 }
+                // Every kind, the most storage first; kinds with 0 files stay listed so the one tapped on Home is always the one selected.
+                val ordered = Audio.KINDS.keys.sortedByDescending { k -> r.byKind[k]?.sumOf { it.size } ?: 0L }
                 kinds = listOf<String?>(null) + ordered
-                val labels = listOf("All audio (${all.size})") + ordered.map { "${Audio.KINDS[it]} (${r.byKind[it]?.size ?: 0})" }
+                val labels = listOf("All audio (${Ui.size(all.sumOf { it.size })})") + ordered.map { k -> "${Audio.KINDS[k]} (${Ui.size(r.byKind[k]?.sumOf { it.size } ?: 0L)})" }
                 kindSpinner.onItemSelectedListener = null
                 kindSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
                 kindSpinner.setSelection(kinds.indexOf(wantKind).coerceAtLeast(0), false)
@@ -620,7 +620,7 @@ class AudioActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(8), dp(8), dp(12), dp(8))
-                setBackgroundColor(Color.WHITE)
+                setBackgroundColor(Ui.CARD)
             }
             val check = CheckBox(this@AudioActivity).apply { isClickable = false; isFocusable = false }
             r.addView(check)
@@ -671,7 +671,7 @@ class AudioActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(8), dp(8), dp(12), dp(8))
-                setBackgroundColor(Color.WHITE)
+                setBackgroundColor(Ui.CARD)
             }
             val check = CheckBox(this@AudioActivity).apply { isClickable = false; isFocusable = false; visibility = View.GONE }
             r.addView(check)
@@ -717,7 +717,7 @@ class AudioActivity : Activity() {
         isAllCaps = false
         typeface = Typeface.DEFAULT_BOLD
         setTextColor(if (primary) Color.WHITE else Ui.INK)
-        background = if (primary) Ui.shape(this@AudioActivity, Ui.ACCENT, 12) else Ui.shape(this@AudioActivity, Color.WHITE, 12, Ui.LINE)
+        background = if (primary) Ui.primary(this@AudioActivity) else Ui.shape(this@AudioActivity, Ui.CARD, 16, Ui.LINE)
         stateListAnimator = null
         setOnClickListener { action() }
     }

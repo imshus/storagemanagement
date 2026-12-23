@@ -17,9 +17,9 @@ class CleanService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         CleanLog.init(this)
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel("clean", "Sift Clean", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel("clean", "Swift", NotificationManager.IMPORTANCE_LOW))
         val n = Notification.Builder(this, "clean")
-            .setContentTitle("Sift Clean is running")
+            .setContentTitle("Swift is running")
             .setSmallIcon(android.R.drawable.ic_menu_delete)
             .build()
         try {
@@ -44,9 +44,19 @@ class CleanService : Service() {
                 } catch (e: Exception) {
                     CleanLog.add("FAIL sync (cleaning with the labels already on the phone): ${e.javaClass.simpleName} ${e.message}")
                 }
-                CleanLog.add(Engine.cleanAll(this))
+                val t = Engine.Tally()
+                CleanLog.add(Engine.cleanAll(this, t))
+                val p = getSharedPreferences("clean", MODE_PRIVATE)
+                val missed = p.getBoolean("missed", false)
+                p.edit().remove("missed").apply()
+                Feed.add(
+                    this, "clock", if (missed) "Scheduled cleanup missed" else "Scheduled cleanup completed",
+                    if (Rules.dryRun(this)) "Test mode: nothing was moved" else if (missed) "Phone was switched off. It ran after restart." else "",
+                    listOf(String.format(java.util.Locale.US, "%,d", t.scanned) to "Scanned", String.format(java.util.Locale.US, "%,d", t.moved) to "Moved", Ui.size(t.bytes) to "To Trash"),
+                )
             } catch (e: Exception) {
                 CleanLog.add("FAIL clean: ${e.javaClass.simpleName} ${e.message}")
+                Feed.add(this, "clock", "Scheduled cleanup did not finish", "Details are in Settings, Developer tools")
             } finally {
                 if (wl.isHeld) wl.release()
                 stopForeground(STOP_FOREGROUND_REMOVE)

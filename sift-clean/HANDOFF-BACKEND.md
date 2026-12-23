@@ -1,4 +1,4 @@
-# Sift: backend brief (DRAFT v0.1)
+# Swift: backend brief (DRAFT v0.1)
 
 ## Goal
 Private Android APK for one user. It scans the phone gallery (about 5,000 images, camera included), gets each image classified by a vision API (wishes / greetings, gods, etc.), and at a user-set schedule moves the matching files to a trash folder (7 days). The phone does all deleting. The backend only classifies, caches and stores labels and rules.
@@ -38,7 +38,9 @@ wishes_greeting, god_religious, festival, document, id_card, screenshot, person_
 200 hand-labeled images; compare 2-3 candidate models; for categories that get deleted, require precision >= 95% (suggested). Low-confidence items are never auto-moved.
 
 ## Out of scope
-WhatsApp sender-based cleaning, video and audio, Play Store.
+WhatsApp sender-based cleaning, AI classification of video and audio, Play Store.
+
+The screen preview also shows WhatsApp storage, call recordings, auto cleanup rules and run history. These are design only and are not yet covered by this brief.
 
 ## Open questions
 Hosting (small VPS vs Cloud Run), DB (SQLite vs Postgres), which model name and price, what the user-facing "rules" screen sends.

@@ -1,4 +1,4 @@
-# Sift Clean
+# Swift
 
 An Android app that cleans the photo gallery on a schedule. It is written in Kotlin and has no external libraries.
 
@@ -10,6 +10,7 @@ An Android app that cleans the photo gallery on a schedule. It is written in Kot
 | Restart the schedule after a reboot | Done. Not tested |
 | Gallery scan and speed test | Done. No results recorded yet |
 | New screen design | Preview only (`preview/index.html`). Not in the app yet |
+| WhatsApp storage, call recordings, auto rules, activity history | Preview only, with sample data |
 | Image classification and backend | Not started. See `HANDOFF-BACKEND.md` |
 
 ## What you need
@@ -69,7 +70,16 @@ The test passed if the log shows `locked=true` and `moved=20 failed=0`.
 ### 7. See the new screen design (optional)
     python -m http.server 5190 --directory preview
 
-Open http://localhost:5190. The numbers shown there are sample data.
+Open http://localhost:5190. All numbers and names there are sample data.
+
+The preview shows:
+- **Home:** two storage wheels, Phone and WhatsApp. Swipe or use the dots to switch.
+- **Storage labels:** tap a label under a wheel to see the files.
+- **Auto cleanup:** turn categories on or off, or add rules with **+ Auto**. You can select more than one type.
+- **Schedule:** daily, every 3 days, weekly or a custom date and time.
+- **Activity (bell icon):** past runs with files scanned, files moved and space freed.
+- **Trash:** restore or empty.
+- **Settings:** light, dark or system theme, and logs.
 
 ## Backend work
 Read `HANDOFF-BACKEND.md`. It describes the data flow, the API, what to store and the accuracy check.

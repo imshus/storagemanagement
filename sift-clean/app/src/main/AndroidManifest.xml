@@ -15,7 +15,7 @@
 
     <application
         android:allowBackup="false"
-        android:label="Sift Clean"
+        android:label="Swift"
         android:requestLegacyExternalStorage="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
 

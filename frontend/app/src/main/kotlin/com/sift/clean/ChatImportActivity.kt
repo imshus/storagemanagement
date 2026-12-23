@@ -21,7 +21,7 @@ import java.util.zip.ZipInputStream
 
 /**
  * Adds sender names from an exported WhatsApp chat. In WhatsApp: chat, ⋮, More, Export chat,
- * Include media, then pick Sift Clean (or save the file and choose it here). No special permission:
+ * Include media, then pick Swift (or save the file and choose it here). No special permission:
  * only the chat's text file is read, and only file name, chat and sender are kept.
  */
 class ChatImportActivity : Activity() {
@@ -32,16 +32,17 @@ class ChatImportActivity : Activity() {
     private var chat: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        Ui.start(this)
         super.onCreate(savedInstanceState)
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(18), dp(18), dp(18))
         }
-        box.addView(text("Add names from a WhatsApp chat", 22f, Ui.INK, bold = true))
+        box.addView(Ui.header(this, text("Add names from a WhatsApp chat", 22f, Ui.INK, bold = true)))
         status = text(HOW, 14f, Ui.MUTED).apply { setPadding(0, dp(10), 0, dp(10)) }
         box.addView(status)
         result = text("", 15f, Ui.INK).apply {
-            background = Ui.shape(this@ChatImportActivity, Ui.SOFT, 12)
+            background = Ui.shape(this@ChatImportActivity, Ui.SOFT, 16)
             setPadding(dp(14), dp(12), dp(14), dp(12))
             visibility = android.view.View.GONE
         }
@@ -89,7 +90,7 @@ class ChatImportActivity : Activity() {
 
     private fun run(uris: List<Uri>) {
         if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) {
-            status.text = "Sift needs 'All files access' to find the WhatsApp files. Allow it, then share the chat again."
+            status.text = "Swift needs 'All files access' to find the WhatsApp files. Allow it, then share the chat again."
             try { startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName"))) } catch (_: Exception) {}
             return
         }
@@ -182,7 +183,7 @@ class ChatImportActivity : Activity() {
         isAllCaps = false
         typeface = Typeface.DEFAULT_BOLD
         setTextColor(if (primary) Color.WHITE else Ui.INK)
-        background = if (primary) Ui.shape(this@ChatImportActivity, Ui.ACCENT, 12) else Ui.shape(this@ChatImportActivity, Color.WHITE, 12, Ui.LINE)
+        background = if (primary) Ui.primary(this@ChatImportActivity) else Ui.shape(this@ChatImportActivity, Ui.CARD, 16, Ui.LINE)
         stateListAnimator = null
         setOnClickListener { action() }
     }
@@ -190,7 +191,7 @@ class ChatImportActivity : Activity() {
     companion object {
         private const val PICK = 7
         val HOW = "In WhatsApp, open a chat (a person or a group), tap ⋮ › More › Export chat › Include media, " +
-            "then choose Sift Clean.\n\nSift reads who sent each photo, video, voice note and document, and shows the name " +
+            "then choose Swift.\n\nSwift reads who sent each photo, video, voice note and document, and shows the name " +
             "on those files. Old files work too. No special permission is needed; the chat text is not saved or uploaded."
     }
 }

@@ -77,7 +77,7 @@ object Docs {
 
     fun isDoc(f: File) = f.extension.lowercase(Locale.ROOT) in EXTS
 
-    class Doc(val id: Long, val path: String, val size: Long, val modified: Long, val mime: String) {
+    class Doc(val id: Long, val path: String, val size: Long, val modified: Long, val mime: String, /** When it came to this phone (ms). */ val added: Long = modified) {
         val file: File get() = File(path)
         val name: String get() = file.name
         val ext: String get() = file.extension.lowercase(Locale.ROOT)
@@ -123,7 +123,7 @@ object Docs {
                 MediaStore.Files.getContentUri("external"),
                 arrayOf(
                     MediaStore.Files.FileColumns._ID, MediaStore.Files.FileColumns.DATA, MediaStore.Files.FileColumns.SIZE,
-                    MediaStore.Files.FileColumns.DATE_MODIFIED, MediaStore.Files.FileColumns.MIME_TYPE,
+                    MediaStore.Files.FileColumns.DATE_MODIFIED, MediaStore.Files.FileColumns.MIME_TYPE, MediaStore.Files.FileColumns.DATE_ADDED,
                 ),
                 where, args, null,
             )?.use { c ->
@@ -132,7 +132,7 @@ object Docs {
                     if (skip(path) || !isDoc(File(path))) continue
                     val size = c.getLong(2)
                     if (size <= 0) continue
-                    out[path] = Doc(c.getLong(0), path, size, c.getLong(3) * 1000, c.getString(4) ?: "")
+                    out[path] = Doc(c.getLong(0), path, size, c.getLong(3) * 1000, c.getString(4) ?: "", c.getLong(5) * 1000)
                 }
             }
         } catch (e: Exception) {
@@ -565,8 +565,8 @@ object Docs {
     /** Moves the documents to SiftTrash/<day> (restorable from the Trash tab for 7 days). */
     fun moveToTrash(ctx: Context, items: List<Item>): String {
         val r = Engine.moveOther(ctx, items.map { it.doc.file to it.kind })
-        ServerSync.report(ctx, "trash", r.first, items.sumOf { it.doc.size }, r.second)
-        return "DOCS: moved ${r.first} files to SiftTrash (restorable for 7 days), failed=${r.second}"
+        ServerSync.report(ctx, "trash", r.moved, r.bytes, r.failed, what = "Documents")
+        return "DOCS: moved ${r.moved} files to SiftTrash (restorable for 7 days), failed=${r.failed}"
     }
 
     /** Deletes the documents for good. */

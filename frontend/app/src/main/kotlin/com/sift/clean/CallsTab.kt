@@ -1,35 +1,23 @@
 package com.sift.clean
 
-import android.app.Activity
-import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
-import android.graphics.Color
-import android.graphics.Typeface
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
-import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
 /**
- * The Audio tab from the design (sift-clean/preview): call recordings by person. Search by name,
- * a total card, "Most recordings" / "Largest" chips, one ranked row per person with a switch to
- * pick all their recordings, and a person screen listing each recording (date, length, size)
- * with its own switch. Picked recordings go to the trash (or are deleted) from the bar below.
+ * Calls from the design: call recordings by person, with search, "Largest" or "Most recordings"
+ * first and a bar for each person's share. A person opens the list of their recordings.
  */
-class CallsTab(private val act: Activity) {
-
-    class Person(val key: String, val clips: List<Audio.Clip>) {
+class CallsTab(private val host: MainActivity) : Kit(host), Tab {
+    private class Person(val key: String, val clips: List<Audio.Clip>) {
         val name: String = if (key == UNKNOWN) "Unknown caller" else key
         val bytes: Long = clips.sumOf { it.size }
     }
@@ -37,331 +25,222 @@ class CallsTab(private val act: Activity) {
     private var people: List<Person> = emptyList()
     private var open: String? = null
     private var query = ""
-    private var sortBySize = false
-    private val selected = HashSet<String>()
-    private var loaded = false
+    private var bySize = prefs().getString("calls_order", "size") == "size"
+    /** Paths of the ticked recordings, from both pages. */
+    private val picked = HashSet<String>()
 
-    private lateinit var scroll: ScrollView
-    private lateinit var listPage: LinearLayout
-    private lateinit var detailPage: LinearLayout
-    private lateinit var search: EditText
-    private lateinit var sum: TextView
-    private lateinit var countChip: TextView
-    private lateinit var sizeChip: TextView
-    private lateinit var list: LinearLayout
-    private lateinit var detailName: TextView
-    private lateinit var detailSum: TextView
-    private lateinit var detailList: LinearLayout
-    private lateinit var bar: LinearLayout
-    private lateinit var barText: TextView
+    override val title: String get() = open?.let { k -> people.firstOrNull { it.key == k }?.name } ?: "Calls"
 
-    fun build(): View {
-        // Read here, not in the constructor: the activity has no context before onCreate.
-        sortBySize = act.getSharedPreferences("clean", Context.MODE_PRIVATE).getString("calls_sort", "count") == "size"
-        val root = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
-        scroll = ScrollView(act)
-        val col = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(6), dp(16), dp(16)) }
-        scroll.addView(col)
-        root.addView(scroll, LinearLayout.LayoutParams(MATCH, 0, 1f))
+    // ---- list of people
+    private class PersonRow(val root: LinearLayout, val badge: TextView, val name: TextView, val bar: View, val rest: View, val size: TextView, val count: TextView, val check: CheckDot)
+    private val total = total()
+    private val seg = Seg(ctx, listOf("Largest", "Most recordings")) { i ->
+        bySize = i == 0
+        prefs().edit().putString("calls_order", if (bySize) "size" else "count").apply()
+        showList()
+    }
+    private val list: CardList<Person, PersonRow> = CardList(this, ::makePerson, ::bindPerson)
+    private val listPage = column()
+    private var max = 1L
 
-        // ---- list of people
-        listPage = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
-        search = EditText(act).apply {
+    // ---- one person
+    private class ClipRow(val root: LinearLayout, val play: View, val at: TextView, val sub: TextView, val size: TextView, val check: CheckDot)
+    private val oneTotal = total()
+    private val all = CheckDot(ctx)
+    private val clips: CardList<Audio.Clip, ClipRow> = CardList(this, ::makeClip, ::bindClip)
+
+    override val view = FrameLayout(ctx)
+
+    init {
+        val box = across().apply {
+            background = Ui.shape(ctx, Ui.CARD, 16, Ui.LINE)
+            setPadding(dp(14), 0, dp(14), 0)
+        }
+        box.addView(icon(R.drawable.ic_search, Ui.MUTED), LinearLayout.LayoutParams(dp(20), dp(20)).apply { rightMargin = dp(10) })
+        box.addView(EditText(ctx).apply {
             hint = "Search name"
             textSize = 14f
             setSingleLine(true)
             setTextColor(Ui.INK)
-            background = Ui.shape(act, Color.WHITE, 12, Ui.LINE)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            setOnFocusChangeListener { v, f -> v.background = Ui.shape(act, Color.WHITE, 12, if (f) Ui.ACCENT else Ui.LINE) }
+            setHintTextColor(Ui.MUTED)
+            background = null
+            setPadding(0, dp(13), 0, dp(13))
             addTextChangedListener(object : TextWatcher {
-                override fun afterTextChanged(s: Editable?) { query = s.toString().trim().lowercase(Locale.ROOT); renderList() }
+                override fun afterTextChanged(s: Editable?) { query = s.toString().trim().lowercase(Locale.ROOT); showList() }
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             })
-        }
-        listPage.addView(search, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(12) })
-        val sumCard = card(listPage)
-        sumCard.addView(text("Call recordings", 13f, Ui.MUTED))
-        sum = text("Reading recordings…", 22f, Ui.INK, bold = true).apply { setPadding(0, dp(2), 0, 0) }
-        sumCard.addView(sum)
-        val chips = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, dp(12)) }
-        countChip = chip("Most recordings") { setSort(false) }
-        sizeChip = chip("Largest") { setSort(true) }
-        chips.addView(countChip)
-        chips.addView(sizeChip, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = dp(8) })
-        listPage.addView(chips)
-        list = card(listPage).apply { setPadding(dp(14), dp(4), dp(14), dp(4)) }
-        listPage.addView(Button(act).apply {
-            text = "All audio, name folders and more"
-            isAllCaps = false
-            textSize = 14f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Ui.INK)
-            background = Ui.shape(act, Color.WHITE, 12, Ui.LINE)
-            stateListAnimator = null
-            setOnClickListener {
-                act.startActivity(Intent(act, AudioActivity::class.java).putExtra(AudioActivity.EXTRA_KIND, "call_recording"))
-            }
+        }, lp(0, WRAP, 1f))
+        listPage.addView(box, lp(l = 16, t = 8, r = 16, b = 4))
+        val top = column()
+        top.addView(total.root)
+        top.addView(seg, lp(b = 12))
+        list.header(top)
+        list.footer(button("All audio, name folders and more") {
+            ctx.startActivity(Intent(ctx, AudioActivity::class.java).putExtra(AudioActivity.EXTRA_KIND, "call_recording"))
         })
-        col.addView(listPage)
+        list.start()
+        listPage.addView(list.view, lp(MATCH, 0, 1f))
+        seg.choose(if (bySize) 0 else 1)
 
-        // ---- one person
-        detailPage = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
-        val devbar = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, 0, 0, dp(10)) }
-        devbar.addView(text("←", 20f, Ui.INK).apply {
-            setPadding(dp(4), dp(4), dp(12), dp(4))
-            contentDescription = "Back"
-            setOnClickListener { back() }
-        })
-        detailName = text("", 16f, Ui.INK, bold = true)
-        devbar.addView(detailName)
-        detailPage.addView(devbar)
-        detailSum = text("", 22f, Ui.INK, bold = true)
-        card(detailPage).addView(detailSum)
-        detailList = card(detailPage).apply { setPadding(dp(16), dp(4), dp(16), dp(4)) }
-        col.addView(detailPage)
-
-        // ---- picked recordings
-        bar = LinearLayout(act).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.WHITE)
-            setPadding(dp(14), dp(8), dp(14), dp(10))
-            visibility = View.GONE
+        val head = column()
+        head.addView(oneTotal.root)
+        val c = list(head)
+        val r = rowView(null, "Select all", null, listOf(all)) {
+            val p = person() ?: return@rowView
+            val paths = p.clips.map { it.path }
+            if (picked.containsAll(paths)) picked.removeAll(paths.toSet()) else picked.addAll(paths)
+            showPerson()
+            host.dockChanged()
         }
-        barText = text("", 13f, Ui.MUTED)
-        bar.addView(barText)
-        val btns = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL }
-        btns.addView(barButton("Move to trash", true) { confirm(forever = false) }, LinearLayout.LayoutParams(0, WRAP, 1f).apply { rightMargin = dp(4) })
-        btns.addView(barButton("Delete forever", false) { confirm(forever = true) }, LinearLayout.LayoutParams(0, WRAP, 1f).apply { leftMargin = dp(4) })
-        bar.addView(btns, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(6) })
-        root.addView(View(act).apply { setBackgroundColor(Ui.LINE) }, LinearLayout.LayoutParams(MATCH, 1))
-        root.addView(bar)
-        paintChips()
-        return root
+        c.addView(r.root)
+        clips.header(head)
+        clips.start()
+
+        view.addView(listPage, FrameLayout.LayoutParams(MATCH, MATCH))
+        view.addView(clips.view, FrameLayout.LayoutParams(MATCH, MATCH))
+        clips.view.visibility = View.GONE
     }
 
-    /** Called when the tab is shown: reads call recordings (on the first visit, or again with force). */
-    fun load(force: Boolean = false) {
-        if (loaded && !force) return
-        loaded = true
-        if (people.isEmpty()) sum.text = "Reading recordings…"
-        Thread {
-            val clips = try { Audio.scan(act).clips.filter { it.kind == "call_recording" } } catch (_: Exception) { emptyList() }
-            act.runOnUiThread { show(clips) }
-        }.start()
+    private fun person() = people.firstOrNull { it.key == open }
+
+    override fun update() {
+        val s = host.snap
+        val rec = s?.clips.orEmpty().filter { it.kind == "call_recording" }
+        // One person per contact; a number seen with a name anywhere joins that name.
+        val nameOf = HashMap<String, String>()
+        for (c in rec) if (c.number != null && c.contact != null) nameOf.putIfAbsent(c.number, c.contact)
+        people = rec.groupBy { c -> c.contact ?: c.number?.let { nameOf[it] ?: it } ?: UNKNOWN }.map { (k, v) -> Person(k, v.sortedByDescending { it.at }) }
+        picked.retainAll(rec.mapTo(HashSet()) { it.path })
+        total.big.text = if (s == null) "…" else Ui.size(rec.sumOf { it.size })
+        total.small.text = if (s == null) "" else Ui.count(rec.size, "recording")
+        if (open != null && person() == null) back()
+        showList()
+        if (open != null) showPerson()
     }
 
-    /** Back closes a person's screen first. True when it did. */
-    fun back(): Boolean {
+    override fun back(): Boolean {
         if (open == null) return false
         open = null
-        detailPage.visibility = View.GONE
+        clips.view.visibility = View.GONE
         listPage.visibility = View.VISIBLE
-        renderList()
-        scroll.scrollTo(0, 0)
+        showList()
+        host.titleChanged()
         return true
     }
 
-    // --------------------------------------------------------------- data
+    /** Back to the list of people, for when the page is opened again. */
+    fun reset() { open = null; clips.view.visibility = View.GONE; listPage.visibility = View.VISIBLE }
 
-    private fun show(clips: List<Audio.Clip>) {
-        // One person per contact; a number seen with a name anywhere joins that name.
-        val nameOf = HashMap<String, String>()
-        for (c in clips) if (c.number != null && c.contact != null) nameOf.putIfAbsent(c.number, c.contact)
-        people = clips.groupBy { c -> c.contact ?: c.number?.let { nameOf[it] ?: it } ?: UNKNOWN }
-            .map { (k, v) -> Person(k, v.sortedByDescending { it.at }) }
-        selected.retainAll(clips.map { it.path }.toSet())
-        sum.text = "${Ui.count(clips.size, "recording")}, ${Ui.size(clips.sumOf { it.size })}"
-        if (open != null && people.none { it.key == open }) back()
-        if (open != null) openPerson(open!!) else renderList()
-        barChanged()
-    }
+    private fun rank(p: Person): Long = if (bySize) p.bytes else p.clips.size.toLong()
 
-    private fun setSort(size: Boolean) {
-        sortBySize = size
-        act.getSharedPreferences("clean", Context.MODE_PRIVATE).edit().putString("calls_sort", if (size) "size" else "count").apply()
-        paintChips()
-        renderList()
-    }
-
-    private fun paintChips() {
-        for ((c, on) in listOf(countChip to !sortBySize, sizeChip to sortBySize)) {
-            c.background = Ui.shape(act, if (on) Ui.SOFT else Color.WHITE, 999, if (on) Ui.ACCENT else Ui.LINE)
-            c.setTextColor(if (on) Ui.ACCENT else Ui.INK)
-            c.typeface = if (on) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-        }
-    }
-
-    // ---------------------------------------------------------------- list
-
-    private fun renderList() {
-        list.removeAllViews()
+    private fun showList() {
         val rows = people.filter { query.isEmpty() || it.name.lowercase(Locale.ROOT).contains(query) || it.clips.any { c -> c.number?.contains(query) == true } }
-            .sortedWith(if (sortBySize) compareByDescending<Person> { it.bytes }.thenByDescending { it.clips.size } else compareByDescending<Person> { it.clips.size }.thenByDescending { it.bytes })
-        if (rows.isEmpty()) {
-            list.addView(text(
-                when {
-                    query.isNotEmpty() -> "No match"
-                    people.isEmpty() && sum.text.startsWith("Reading") -> "…"
-                    else -> "No call recordings on this phone.\nTurn on call recording in the Phone app; new recordings show up here."
-                }, 14f, Ui.MUTED,
-            ).apply { gravity = Gravity.CENTER; setPadding(0, dp(18), 0, dp(18)) }, LinearLayout.LayoutParams(MATCH, WRAP))
-            return
-        }
-        rows.forEachIndexed { i, p ->
-            if (i > 0) list.addView(View(act).apply { setBackgroundColor(Ui.LINE) }, LinearLayout.LayoutParams(MATCH, 1))
-            val row = LinearLayout(act).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, dp(12), 0, dp(12))
-                setOnClickListener { openPerson(p.key) }
+            .sortedWith(compareByDescending<Person> { rank(it) }.thenByDescending { it.bytes })
+        max = maxOf(1L, people.maxOfOrNull { rank(it) } ?: 1L)
+        list.show(rows, when {
+            host.snap == null -> "Reading recordings…"
+            query.isNotEmpty() -> "No match"
+            else -> "No call recordings on this phone.\nTurn on call recording in the Phone app; new recordings show up here."
+        })
+    }
+
+    private fun makePerson(card: LinearLayout): PersonRow {
+        val letter = text("", 13f, Ui.ACCENT, 700).apply { gravity = Gravity.CENTER; background = Ui.shape(ctx, Ui.SOFT, 14) }
+        val r = rowView(letter, "", null)
+        val bar = View(ctx).apply { background = Ui.shape(ctx, Ui.AUDIO, 2) }
+        val rest = View(ctx)
+        val track = LinearLayout(ctx).apply { background = Ui.shape(ctx, Ui.LINE, 2); clipToOutline = true }
+        track.addView(bar, lp(0, MATCH, 1f))
+        track.addView(rest, lp(0, MATCH, 0f))
+        (r.title.parent as LinearLayout).addView(track, LinearLayout.LayoutParams(MATCH, dp(4)).apply { topMargin = dp(6) })
+        val meta = column().apply { gravity = Gravity.END }
+        val size = text("", 13f, weight = 700).apply { gravity = Gravity.END; fontFeatureSettings = "tnum" }
+        val count = text("", 12f, Ui.MUTED).apply { gravity = Gravity.END }
+        meta.addView(size)
+        meta.addView(count)
+        r.root.addView(meta, lp(WRAP, WRAP, l = 12))
+        val check = CheckDot(ctx)
+        // A finger-sized area around the tick.
+        val hit = FrameLayout(ctx).apply { setPadding(dp(12), dp(8), 0, dp(8)); addView(check) }
+        r.root.addView(hit, lp(WRAP, WRAP))
+        ripple(r.root)
+        card.addView(r.root)
+        return PersonRow(r.root, letter, r.title, bar, rest, size, count, check)
+    }
+
+    private fun bindPerson(h: PersonRow, p: Person) {
+        h.badge.text = if (p.key == UNKNOWN) "?" else p.name.firstOrNull { it.isLetter() }?.uppercase() ?: "#"
+        h.name.text = p.name
+        val share = (rank(p).toDouble() / max).toFloat().coerceIn(0.02f, 1f)
+        h.bar.layoutParams = lp(0, MATCH, share)
+        h.rest.layoutParams = lp(0, MATCH, 1f - share)
+        h.size.text = Ui.size(p.bytes)
+        h.count.text = Ui.count(p.clips.size, "recording")
+        h.check.checked = p.clips.all { it.path in picked }
+        h.root.setOnClickListener { open = p.key; listPage.visibility = View.GONE; clips.view.visibility = View.VISIBLE; showPerson(); clips.view.setSelection(0); host.hideKeyboard(); host.titleChanged() }
+        (h.check.parent as View).apply {
+            contentDescription = "Select ${p.name}"
+            setOnClickListener {
+                if (h.check.checked) p.clips.forEach { picked.remove(it.path) } else p.clips.forEach { picked.add(it.path) }
+                h.check.checked = !h.check.checked
+                host.dockChanged()
             }
-            row.addView(text("${i + 1}", 12f, Ui.ACCENT, bold = true).apply {
-                gravity = Gravity.CENTER
-                background = Ui.shape(act, Ui.SOFT, 999)
-            }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { rightMargin = dp(10) })
-            row.addView(text(p.name, 14f, Ui.INK, bold = true).apply {
-                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                fontFeatureSettings = "tnum"
-                setSingleLine(true)
-                ellipsize = android.text.TextUtils.TruncateAt.END
-            }, LinearLayout.LayoutParams(0, WRAP, 1f))
-            val meta = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END }
-            meta.addView(text(Ui.size(p.bytes), 14f, Ui.INK, bold = true).apply { gravity = Gravity.END })
-            meta.addView(text(Ui.count(p.clips.size, "recording"), 13f, Ui.MUTED).apply { gravity = Gravity.END })
-            row.addView(meta, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = dp(10); rightMargin = dp(10) })
-            val sw = Toggle(act).apply {
-                checked = p.clips.all { it.path in selected }
-                contentDescription = "Clean ${p.name}"
-                onChange = { on ->
-                    if (on) p.clips.forEach { selected.add(it.path) } else p.clips.forEach { selected.remove(it.path) }
-                    barChanged()
-                }
-            }
-            row.addView(sw)
-            list.addView(row)
         }
     }
 
-    // -------------------------------------------------------------- person
+    private fun showPerson() {
+        val p = person() ?: return
+        oneTotal.big.text = Ui.size(p.bytes)
+        oneTotal.small.text = Ui.count(p.clips.size, "recording")
+        all.checked = p.clips.isNotEmpty() && p.clips.all { it.path in picked }
+        clips.show(p.clips)
+    }
 
-    private fun openPerson(key: String) {
-        val p = people.firstOrNull { it.key == key } ?: return
-        open = key
-        detailName.text = p.name
-        detailSum.text = "${Ui.count(p.clips.size, "recording")}, ${Ui.size(p.bytes)}"
-        detailList.removeAllViews()
-        val fmt = SimpleDateFormat("MMM d, h:mm a", Locale.US)
-        p.clips.forEachIndexed { i, c ->
-            if (i > 0) detailList.addView(View(act).apply { setBackgroundColor(Ui.LINE) }, LinearLayout.LayoutParams(MATCH, 1))
-            val row = LinearLayout(act).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, dp(12), 0, dp(12))
-            }
-            val t = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
-            t.addView(text(fmt.format(Date(c.at)), 14f, Ui.INK).apply { typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) })
-            val extra = listOfNotNull(Audio.duration(c.durationMs), c.direction, c.number?.takeIf { p.name != it })
-            t.addView(text(extra.joinToString("  •  "), 12f, Ui.MUTED).apply { fontFeatureSettings = "tnum" })
-            row.addView(t, LinearLayout.LayoutParams(0, WRAP, 1f))
-            row.addView(text(Ui.size(c.size), 14f, Ui.INK, bold = true), LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = dp(10); rightMargin = dp(10) })
-            val sw = Toggle(act).apply {
-                checked = c.path in selected
-                contentDescription = "Select recording"
-                onChange = { on -> if (on) selected.add(c.path) else selected.remove(c.path); barChanged() }
-            }
-            row.addView(sw)
-            // Tap the row to listen.
-            t.setOnClickListener { play(c) }
-            detailList.addView(row)
+    private fun makeClip(card: LinearLayout): ClipRow {
+        val play = badge(R.drawable.ic_play, Ui.ACCENT, Ui.SOFT)
+        val r = rowView(play, "", "")
+        val size = text("", 13f, weight = 700).apply { fontFeatureSettings = "tnum" }
+        val check = CheckDot(ctx)
+        r.root.addView(size, lp(WRAP, WRAP, l = 12))
+        r.root.addView(check, lp(WRAP, WRAP, l = 12))
+        ripple(r.root)
+        card.addView(r.root)
+        return ClipRow(r.root, play, r.title, r.sub.oneLine(), size, check)
+    }
+
+    private fun bindClip(h: ClipRow, c: Audio.Clip) {
+        h.at.text = time(c.at)
+        h.sub.text = listOfNotNull(Audio.duration(c.durationMs), c.direction, c.number?.takeIf { it != open }).joinToString(" · ")
+        h.size.text = Ui.size(c.size)
+        h.check.checked = c.path in picked
+        h.root.setOnClickListener {
+            if (!picked.remove(c.path)) picked.add(c.path)
+            h.check.checked = c.path in picked
+            all.checked = person()?.clips?.all { it.path in picked } == true
+            host.dockChanged()
         }
-        listPage.visibility = View.GONE
-        detailPage.visibility = View.VISIBLE
-        scroll.scrollTo(0, 0)
+        h.play.contentDescription = "Listen"
+        h.play.setOnClickListener { play(c) }
     }
 
     private fun play(c: Audio.Clip) {
-        val uri = Audio.uri(c) ?: run { toast("Open it from the Files app: ${c.name}"); return }
+        val uri = Audio.uri(c) ?: return host.toast("Open it from the Files app: ${c.name}")
         try {
-            act.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "audio/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-        } catch (_: Exception) { toast("No app to play this recording") }
+            ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "audio/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        } catch (_: Exception) { host.toast("No app to play this recording") }
     }
 
-    // ------------------------------------------------------------ remove
-
-    private fun picked(): List<Audio.Clip> = people.flatMap { it.clips }.filter { it.path in selected }
-
-    private fun barChanged() {
-        val sel = picked()
-        bar.visibility = if (sel.isEmpty()) View.GONE else View.VISIBLE
-        barText.text = "${Ui.count(sel.size, "recording")} picked  •  ${Ui.size(sel.sumOf { it.size })}"
-    }
-
-    private fun confirm(forever: Boolean) {
-        val sel = picked()
-        if (sel.isEmpty()) return
-        val size = Ui.size(sel.sumOf { it.size })
-        AlertDialog.Builder(act)
-            .setTitle(if (forever) "Delete ${Ui.count(sel.size, "recording")} forever?" else "Move ${Ui.count(sel.size, "recording")} to trash?")
-            .setMessage(if (forever) "$size will be deleted from the phone. This cannot be undone." else "$size goes to the Trash tab, where it can be brought back for 7 days.")
-            .setPositiveButton(if (forever) "Delete forever" else "Move to trash") { _, _ ->
-                Thread {
-                    val msg = try { if (forever) Audio.deleteForever(act, sel) else Audio.moveToTrash(act, sel) } catch (e: Exception) { "ERROR ${e.message}" }
-                    CleanLog.add(msg)
-                    act.runOnUiThread {
-                        toast(msg.substringAfter(": "))
-                        selected.clear()
-                        barChanged()
-                        load(force = true)
-                    }
-                }.start()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
-    // ------------------------------------------------------------- UI bits
-
-    private fun card(parent: LinearLayout): LinearLayout {
-        val c = LinearLayout(act).apply {
-            orientation = LinearLayout.VERTICAL
-            background = Ui.shape(act, Ui.CARD, 18, Ui.LINE)
-            setPadding(dp(16), dp(16), dp(16), dp(16))
+    override fun dock(): Dock? {
+        val from = if (open != null) person()?.clips.orEmpty() else people.flatMap { it.clips }
+        val sel = from.filter { it.path in picked }
+        if (sel.isEmpty()) return null
+        return Dock("Move ${fmt(sel.size)} to Trash · ${Ui.size(sel.sumOf { it.size })}") {
+            host.move(sel.map { Stock.Item(it.path, it.size, it.at, it.kind) }, "Call recordings")
+            picked.removeAll(sel.map { it.path }.toSet())
+            host.dockChanged()
         }
-        parent.addView(c, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(12) })
-        return c
     }
 
-    private fun chip(label: String, onClick: () -> Unit) = text(label, 13f, Ui.INK).apply {
-        setPadding(dp(14), dp(8), dp(14), dp(8))
-        setOnClickListener { onClick() }
-    }
-
-    private fun barButton(label: String, primary: Boolean, action: () -> Unit) = Button(act).apply {
-        text = label
-        isAllCaps = false
-        textSize = 14f
-        typeface = Typeface.DEFAULT_BOLD
-        setTextColor(if (primary) Color.WHITE else Ui.BAD)
-        background = if (primary) Ui.shape(act, Ui.ACCENT, 12) else Ui.shape(act, Color.WHITE, 12, Ui.LINE)
-        stateListAnimator = null
-        setOnClickListener { action() }
-    }
-
-    private fun text(t: String, size: Float, color: Int, bold: Boolean = false) = TextView(act).apply {
-        text = t
-        textSize = size
-        setTextColor(color)
-        if (bold) typeface = Typeface.DEFAULT_BOLD
-    }
-
-    private fun dp(v: Int) = Ui.dp(act, v)
-    private fun toast(msg: String) = Toast.makeText(act, msg, Toast.LENGTH_LONG).show()
-
-    companion object {
-        private const val UNKNOWN = "\u0000unknown"
-        private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
-        private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
-    }
+    companion object { private const val UNKNOWN = "\u0000unknown" }
 }

@@ -3,259 +3,679 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sift: UI preview</title>
+<title>Swift: UI preview</title>
 <style>
-  :root { --bg:#F6F7F9; --card:#fff; --ink:#0F172A; --muted:#64748B; --line:#E7EAF0; --accent:#2563EB; --soft:#EFF4FF; --good:#16A34A; }
-  * { box-sizing:border-box; margin:0; padding:0; }
-  body { background:#E6E8EC; font-family:Roboto,"Segoe UI",system-ui,sans-serif; color:var(--ink); display:flex; flex-direction:column; align-items:center; padding:16px 10px 30px; }
-  .note { font-size:12px; color:var(--muted); margin-bottom:12px; text-align:center; max-width:390px; }
-  .phone { width:390px; max-width:100%; height:800px; background:var(--bg); border-radius:34px; border:10px solid #0B0B0C; overflow:hidden; display:flex; flex-direction:column; box-shadow:0 14px 44px rgba(0,0,0,.2); }
-  .status { display:flex; justify-content:space-between; font-size:12px; padding:8px 20px 0; }
-  header { padding:14px 20px 8px; }
-  h1 { font-size:22px; }
-  header p { font-size:13px; color:var(--muted); }
-  main { flex:1; overflow-y:auto; padding:6px 16px 16px; }
-  .view { display:none; } .view.on { display:block; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:18px; padding:16px; margin-bottom:12px; }
-  .hero { background:var(--accent); border-color:var(--accent); color:#fff; }
-  .hero small { opacity:.85; font-size:13px; }
-  .hero .big { font-size:34px; font-weight:700; margin:2px 0; }
-  .hero button { width:100%; margin-top:14px; padding:13px; border:0; border-radius:12px; background:#fff; color:var(--accent); font:700 15px inherit; font-family:inherit; cursor:pointer; }
-  h2 { font-size:13px; color:var(--muted); margin:16px 4px 8px; font-weight:500; }
-  .list { padding:4px 16px; }
-  .row { display:flex; align-items:center; gap:12px; padding:12px 0; }
-  .row + .row { border-top:1px solid var(--line); }
-  .row .t { flex:1; } .row .t b { display:block; font-weight:500; font-size:15px; } .row .t span { font-size:12px; color:var(--muted); }
-  .sw { width:44px; height:26px; border-radius:13px; background:#CBD5E1; border:0; position:relative; cursor:pointer; flex:none; }
-  .sw::after { content:""; position:absolute; width:20px; height:20px; border-radius:50%; background:#fff; top:3px; left:3px; transition:left .15s; }
-  .sw[aria-checked="true"] { background:var(--accent); } .sw[aria-checked="true"]::after { left:21px; }
-  .chips { display:flex; gap:8px; flex-wrap:wrap; }
-  .chip { border:1px solid var(--line); background:#fff; border-radius:999px; padding:8px 14px; font-size:13px; font-family:inherit; cursor:pointer; color:var(--ink); }
-  .chip.on { background:var(--soft); border-color:var(--accent); color:var(--accent); font-weight:600; }
-  .grid { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-bottom:12px; }
-  .thumb { aspect-ratio:1; border-radius:12px; background:#DDE3EC; display:flex; align-items:flex-end; padding:6px; font-size:11px; color:#334155; }
-  .btn { width:100%; padding:12px; border-radius:12px; border:1px solid var(--line); background:#fff; font:600 14px inherit; font-family:inherit; color:var(--ink); cursor:pointer; }
-  nav { display:flex; background:#fff; border-top:1px solid var(--line); }
-  nav button { flex:1; border:0; background:none; padding:12px 0 14px; font-size:13px; font-family:inherit; color:var(--muted); cursor:pointer; }
-  nav button.on { color:var(--accent); font-weight:700; }
-  .phone { position:relative; }
-  #dev.on { display:flex; flex-direction:column; height:100%; }
-  .devbar { display:flex; align-items:center; gap:10px; margin-bottom:10px; font-size:16px; }
-  .back { border:0; background:none; font-size:20px; cursor:pointer; color:var(--ink); }
-  .log { flex:1; overflow:auto; background:#0F172A; color:#E2E8F0; border-radius:14px; padding:12px; font:11px/1.6 ui-monospace,Consolas,monospace; white-space:pre-wrap; margin-bottom:10px; }
-  .actions { display:flex; gap:8px; }
-  .loading { display:none; position:absolute; inset:0; background:rgba(255,255,255,.6); align-items:center; justify-content:center; }
-  .loading.on { display:flex; }
-  .loading i { width:34px; height:34px; border-radius:50%; border:3px solid #CBD5E1; border-top-color:var(--accent); animation:spin .8s linear infinite; }
-  @keyframes spin { to { transform:rotate(360deg); } }
-  .custom { margin-top:8px; }
-  .custom[hidden] { display:none; }
-  .custom label { display:flex; justify-content:space-between; align-items:center; padding:10px 0; font-size:14px; border-bottom:1px solid var(--line); }
-  .custom input { font:inherit; border:1px solid var(--line); border-radius:8px; padding:6px 8px; width:160px; color:var(--ink); }
-  .custom .save { margin-top:12px; background:var(--accent); border-color:var(--accent); color:#fff; }
-  .sum small { font-size:13px; color:var(--muted); } .big2 { font-size:22px; font-weight:700; margin-top:2px; }
-  #asort { margin:12px 0; }
-  .num { font-variant-numeric:tabular-nums; white-space:nowrap; font-size:14px; }
-  #alist .row { gap:10px; } #alist .row .t { min-width:0; } #alist.list { padding:4px 14px; }
-  .meta { text-align:right; font-size:13px; } .meta b { display:block; font-weight:600; font-size:14px; }
-  .rank { width:30px; height:30px; border-radius:50%; background:var(--soft); color:var(--accent); display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:700; flex:none; }
-  .search { width:100%; padding:12px 14px; border:1px solid var(--line); border-radius:12px; font:inherit; font-size:14px; background:#fff; color:var(--ink); margin-bottom:12px; outline:none; }
-  .search:focus { border-color:var(--accent); }
-  #alist .row { cursor:pointer; }
-  .none { text-align:center; color:var(--muted); font-size:14px; padding:18px 0; }
-  .rec .t b { font-size:14px; } .rec .t span { font-variant-numeric:tabular-nums; }
+:root{--bg:#F4F5FA;--card:#fff;--ink:#0E1330;--muted:#6B7191;--line:#E9EBF3;--accent:#4F46E5;--accent2:#7C3AED;--soft:#EEEDFD;--danger:#E11D48;--good:#059669;
+--photos:#4F46E5;--videos:#EC4899;--audio:#F59E0B;--docs:#10B981;--other:#94A3B8;--trash:#F43F5E;--free:#E6E8F2}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#DFE1EA;font-family:Inter,"Segoe UI Variable","Segoe UI",Roboto,system-ui,sans-serif;color:var(--ink);display:flex;flex-direction:column;align-items:center;padding:14px 10px 28px;-webkit-font-smoothing:antialiased}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none}
+button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.note{font-size:12px;color:var(--muted);margin-bottom:10px}
+.phone{position:relative;width:390px;max-width:100%;height:812px;background:var(--bg);border-radius:44px;border:10px solid #0B0C12;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 30px 70px -20px rgba(14,19,48,.45)}
+.status{display:flex;justify-content:space-between;font-size:12px;font-weight:600;padding:10px 24px 0}
+header{display:flex;align-items:center;gap:10px;padding:14px 20px 6px;min-height:58px}
+header h1{font-size:24px;letter-spacing:-.6px;flex:1}
+.icon{width:36px;height:36px;border-radius:12px;background:var(--card);border:1px solid var(--line);display:none;place-items:center;flex:none}
+.icon.on{display:grid}
+svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+main{flex:1;overflow-y:auto;padding:8px 16px 24px;scrollbar-width:none}
+main::-webkit-scrollbar{display:none}
+.view{display:none}.view.on{display:block;animation:in .25s ease}
+@keyframes in{from{opacity:0;transform:translateY(8px)}}
+.card{background:var(--card);border-radius:22px;padding:16px;margin-bottom:12px;box-shadow:0 1px 2px rgba(14,19,48,.04),0 8px 24px -16px rgba(14,19,48,.18)}
+h2{font-size:15px;letter-spacing:-.2px;margin:20px 4px 10px}
+/* wheel */
+.wheelcard{padding:20px 16px 14px;text-align:center}
+.wheel{position:relative;width:236px;height:236px;margin:0 auto 14px}
+.wheel svg{width:100%;height:100%;transform:rotate(-90deg);overflow:visible}
+.wheel circle{fill:none;stroke-width:22;cursor:pointer;transition:stroke-dasharray .9s cubic-bezier(.2,.8,.2,1),stroke-dashoffset .9s cubic-bezier(.2,.8,.2,1),stroke-width .2s,opacity .2s}
+.wheel.sel circle{opacity:.28}.wheel.sel circle.on{opacity:1;stroke-width:29}
+.center{position:absolute;inset:44px;border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.center b{font-size:34px;letter-spacing:-1.4px;line-height:1.1;font-variant-numeric:tabular-nums}
+.center b em{font-style:normal;font-size:15px;letter-spacing:0;color:var(--muted);margin-left:2px}
+.center span{font-size:12px;color:var(--muted)}
+.legend{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.legend button{display:flex;flex-direction:column;align-items:flex-start;padding:8px 10px;border-radius:14px;text-align:left;border:1px solid transparent}
+.legend button.on{background:var(--soft);border-color:#D9D6FB}
+.legend span{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted);white-space:nowrap}
+.legend i{width:8px;height:8px;border-radius:3px}
+.legend b{font-size:13px;margin-top:2px;font-variant-numeric:tabular-nums}
+/* rows */
+.list{padding:4px 14px}
+.row{display:flex;align-items:center;gap:12px;padding:12px 0;width:100%;text-align:left}
+.row+.row{border-top:1px solid var(--line)}
+.row .t{flex:1;min-width:0}.row .t b{display:block;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .t span,.meta span{display:block;font-size:12px;color:var(--muted)}
+.meta{text-align:right}.meta b{font-size:13px;font-variant-numeric:tabular-nums}
+.badge{width:40px;height:40px;border-radius:14px;display:grid;place-items:center;flex:none;font-size:13px;font-weight:700}
+.sw{width:44px;height:26px;border-radius:13px;background:#CFD3E2;position:relative;flex:none;transition:background .2s}
+.sw::after{content:"";position:absolute;width:20px;height:20px;border-radius:50%;background:#fff;top:3px;left:3px;transition:left .2s;box-shadow:0 1px 3px rgba(0,0,0,.25)}
+.sw[aria-checked=true]{background:var(--accent)}.sw[aria-checked=true]::after{left:21px}
+.check{width:24px;height:24px;border-radius:50%;border:2px solid #CFD3E2;flex:none;display:grid;place-items:center;color:transparent}
+.check[aria-checked=true]{background:var(--accent);border-color:var(--accent);color:#fff}
+.check svg.i{width:14px;height:14px;stroke-width:3}
+/* controls */
+.seg{display:flex;background:#E9EAF3;border-radius:14px;padding:4px;gap:2px}
+.seg button{flex:1;padding:9px 4px;border-radius:11px;font-size:13px;font-weight:600;color:var(--muted);white-space:nowrap}
+.seg button.on{background:#fff;color:var(--ink);box-shadow:0 2px 6px rgba(14,19,48,.1)}
+.next{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);margin-top:12px;padding:0 4px}
+.next b{color:var(--ink)}
+.custom{margin-top:10px}.custom[hidden]{display:none}
+.custom label{display:flex;justify-content:space-between;align-items:center;padding:9px 4px;font-size:14px;border-bottom:1px solid var(--line)}
+.custom input{border:1px solid var(--line);border-radius:10px;padding:7px 10px;width:160px;font-size:13px}
+.btn{width:100%;padding:14px;border-radius:16px;font-weight:700;font-size:15px;background:var(--card);border:1px solid var(--line)}
+.btn.primary{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff;border:0;box-shadow:0 10px 22px -10px rgba(79,70,229,.8)}
+.btn.danger{color:var(--danger)}
+.btn:disabled{background:#D9DBE8;color:#8A8FA8;box-shadow:none;cursor:default}
+.custom .btn{margin-top:12px}
+.dock{padding:10px 16px 8px}.dock[hidden]{display:none}
+.search{display:flex;align-items:center;gap:10px;background:var(--card);border-radius:16px;padding:0 14px;margin-bottom:12px;color:var(--muted);border:1px solid var(--line)}
+.search input{flex:1;border:0;outline:0;padding:13px 0;font-size:14px;background:none;color:var(--ink)}
+.total{display:flex;justify-content:space-between;align-items:flex-end;padding:0 4px 12px}
+.total b{font-size:28px;letter-spacing:-1px}.total span{font-size:13px;color:var(--muted);padding-bottom:5px}
+.bar{height:4px;border-radius:2px;background:var(--line);margin-top:6px;overflow:hidden}.bar i{display:block;height:100%;background:var(--audio);border-radius:2px}
+.none{text-align:center;color:var(--muted);font-size:14px;padding:34px 0}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.thumb{position:relative;aspect-ratio:1;border-radius:16px;display:flex;align-items:flex-end;padding:8px;font-size:11px;font-weight:600;color:#fff;text-align:left;text-shadow:0 1px 4px rgba(0,0,0,.4)}
+.thumb .check{position:absolute;top:7px;right:7px;border-color:#fff;width:22px;height:22px}
+.thumb[aria-pressed=false]{opacity:.45}
+/* log */
+#logs.on{display:flex;flex-direction:column;height:100%}
+.log{flex:1;overflow:auto;background:#0E1330;color:#DDE1F7;border-radius:18px;padding:14px;font:11px/1.7 ui-monospace,Consolas,monospace;white-space:pre-wrap;margin-bottom:10px}
+.actions{display:flex;gap:8px}
+/* nav, sheet, toast, loading */
+nav{display:flex;background:var(--card);border-top:1px solid var(--line);padding:6px 8px 10px}
+nav button{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:11px;font-weight:600;color:var(--muted)}
+nav button span{display:grid;place-items:center;width:52px;height:30px;border-radius:15px;transition:background .2s}
+nav button.on{color:var(--accent)}nav button.on span{background:var(--soft)}
+.scrim{position:absolute;inset:0;background:rgba(14,19,48,.45);opacity:0;pointer-events:none;transition:opacity .25s;z-index:3}
+.scrim.on{opacity:1;pointer-events:auto}
+.sheet{position:absolute;left:0;right:0;bottom:0;max-height:82%;background:var(--bg);border-radius:28px 28px 0 0;padding:10px 16px 18px;display:flex;flex-direction:column;transform:translateY(105%);visibility:hidden;transition:transform .35s cubic-bezier(.2,.8,.2,1),visibility .35s;z-index:4}
+.sheet.on{transform:none;visibility:visible}
+.sheet::before{content:"";width:42px;height:5px;border-radius:3px;background:#CFD3E2;margin:0 auto 12px}
+.sheet h3{font-size:18px;margin:0 4px 12px}
+.sheet .grid{overflow-y:auto;min-height:0;margin-bottom:12px}
+.toast{position:absolute;left:16px;right:16px;bottom:84px;background:#0E1330;color:#fff;border-radius:16px;padding:12px 16px;display:flex;justify-content:space-between;align-items:center;font-size:13px;opacity:0;pointer-events:none;transform:translateY(10px);transition:.25s;z-index:5}
+.toast.on{opacity:1;pointer-events:auto;transform:none}
+.toast button{color:#B4B0FF;font-weight:700}
+.loading{display:none;position:absolute;inset:0;background:rgba(244,245,250,.65);place-items:center;z-index:6}
+.loading.on{display:grid}
+.loading i{width:36px;height:36px;border-radius:50%;border:3px solid #CFD3E2;border-top-color:var(--accent);animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.head{display:flex;justify-content:space-between;align-items:center;margin:20px 4px 10px}.head h2{margin:0}
+.add{padding:7px 14px;border-radius:12px;background:var(--soft);color:var(--accent);font-size:13px;font-weight:700}
+.x{color:var(--muted);font-size:20px;line-height:1;padding:2px 4px}
+.field{display:block;font-size:12px;color:var(--muted);margin:0 4px 6px}
+.input{width:100%;border:1px solid var(--line);background:#fff;border-radius:14px;padding:12px 14px;font-size:14px;margin-bottom:14px}
+#rsheet .seg{margin-bottom:14px}#rtype{display:grid;grid-template-columns:1fr 1fr}
+:root{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0B0D17;--card:#161929;--ink:#EEF0FB;--muted:#9AA0C3;--line:#262A40;--accent:#8B85FF;--accent2:#A78BFA;--soft:#24234A;--danger:#FB7185;--good:#34D399;--free:#262A40}
+[data-theme=dark] body{background:#05060C}
+[data-theme=dark] .phone{border-color:#23263A}
+[data-theme=dark] .seg{background:#1F2236}
+[data-theme=dark] .seg button.on{background:#373C5C;box-shadow:none}
+[data-theme=dark] .input,[data-theme=dark] .custom input{background:var(--card)}
+[data-theme=dark] .sw{background:#3A3F5C}
+[data-theme=dark] .check{border-color:#474D6E}
+[data-theme=dark] .thumb .check{border-color:#fff}
+[data-theme=dark] .check[aria-checked=true]{border-color:var(--accent)}
+[data-theme=dark] .sw[aria-checked=true]{background:var(--accent)}
+[data-theme=dark] .legend button.on{border-color:#4A46A0}
+[data-theme=dark] .btn.primary{background:linear-gradient(135deg,#5B52EE,#7C3AED);box-shadow:none}
+[data-theme=dark] .btn.primary:disabled,[data-theme=dark] .btn:disabled{background:#23263A;color:#6B7093}
+[data-theme=dark] .loading{background:rgba(11,13,23,.65)}
+[data-theme=dark] .scrim{background:rgba(0,0,0,.65)}
+[data-theme=dark] .toast{background:#EEF0FB;color:#0E1330}
+[data-theme=dark] .toast button{color:#4F46E5}
+[data-theme=dark] .log{background:#05060C}
+:root{--waphotos:#4F46E5;--wavideos:#EC4899;--wavoice:#10B981;--waaudio:#F59E0B;--wadocs:#0EA5E9;--waother:#94A3B8}
+.track{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;cursor:grab;user-select:none;gap:0}
+.track::-webkit-scrollbar{display:none}
+.page{flex:0 0 100%;scroll-snap-align:start;padding:0 2px;display:flex}
+.page .wheelcard{width:100%;margin:0}
+.wheelcard h3{font-size:16px;margin-bottom:16px;text-align:left;padding:0 4px}
+.dots{display:flex;justify-content:center;gap:6px;margin:10px 0 0}
+.dots button{width:8px;height:8px;border-radius:4px;background:#C5C9DA;transition:width .2s,background .2s}
+.dots button.on{width:22px;background:var(--accent)}
+#rtype{margin-bottom:14px}
+.bell{position:relative;width:40px;height:40px;border-radius:14px;background:var(--card);border:1px solid var(--line);display:grid;place-items:center;flex:none}
+.bell b{position:absolute;top:-5px;right:-5px;min-width:18px;height:18px;border-radius:9px;background:var(--danger);color:#fff;font-size:10px;display:grid;place-items:center;padding:0 4px;border:2px solid var(--bg)}
+.bell b[hidden]{display:none}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:12px}
+.stats div{background:var(--bg);border-radius:12px;padding:8px 10px}.stats b{display:block;font-size:14px}.stats span{font-size:11px;color:var(--muted)}
+.act{display:flex;gap:12px}.act .t{flex:1;min-width:0}.act .t b{display:block;font-size:14px}.act .t span{font-size:12px;color:var(--muted)}
 </style>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="i-audio" viewBox="0 0 24 24"><path d="M4 10v4M8 6v12M12 3v18M16 7v10M20 10v4"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M19 5l-1.5 1.5M6.5 17.5L5 19"/></symbol>
+  <symbol id="i-gift" viewBox="0 0 24 24"><path d="M4 11h16v9H4zM3 7h18v4H3zM12 7v13M12 7C9 7 7 6 8 4s4 0 4 3c0-3 3-5 4-3s-1 3-4 3"/></symbol>
+  <symbol id="i-lamp" viewBox="0 0 24 24"><path d="M12 3c2 3 3 4 3 6a3 3 0 0 1-6 0c0-2 1-3 3-6zM4 15h16c-1 4-4 6-8 6s-7-2-8-6z"/></symbol>
+  <symbol id="i-shot" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/></symbol>
+</svg>
+
 <div class="note">Preview with sample data</div>
 <div class="phone">
   <div class="status"><span>9:41</span><span>5G &nbsp;100%</span></div>
-  <header><h1>Sift</h1></header>
+  <header>
+    <button class="icon" id="back" aria-label="Back"><svg class="i"><use href="#i-back"/></svg></button>
+    <h1 id="title">Swift</h1>
+    <button class="bell" id="bell" aria-label="Activity"><svg class="i"><use href="#i-bell"/></svg><b id="unread" hidden></b></button>
+  </header>
 
   <main>
     <section class="view on" id="home">
-      <div class="card hero">
-        <small>Ready to clean</small>
-        <div class="big">214 photos</div>
-        <small id="next">Next run: tonight, 2:00 AM</small>
-        <button>Review before cleaning</button>
+      <div class="track" id="track">
+        <div class="page"><div class="card wheelcard" data-w="phone">
+          <h3>Phone storage</h3>
+          <div class="wheel"><svg viewBox="0 0 236 236" aria-hidden="true"></svg><button class="center" aria-label="Show total"><b></b><span></span></button></div>
+          <div class="legend"></div>
+        </div></div>
+        <div class="page"><div class="card wheelcard" data-w="wa">
+          <h3>WhatsApp storage</h3>
+          <div class="wheel"><svg viewBox="0 0 236 236" aria-hidden="true"></svg><button class="center" aria-label="Show total"><b></b><span></span></button></div>
+          <div class="legend"></div>
+        </div></div>
       </div>
+      <div class="dots" id="dots"><button class="on" aria-label="Phone storage"></button><button aria-label="WhatsApp storage"></button></div>
 
-      <h2>What to clean</h2>
-      <div class="card list">
-        <div class="row"><div class="t"><b>Daily wishes</b><span>132</span></div><button class="sw" role="switch" aria-checked="true" aria-label="Daily wishes"></button></div>
-        <div class="row"><div class="t"><b>Festival greetings</b><span>58</span></div><button class="sw" role="switch" aria-checked="true" aria-label="Festival greetings"></button></div>
-        <div class="row"><div class="t"><b>Religious images</b><span>24</span></div><button class="sw" role="switch" aria-checked="false" aria-label="Religious images"></button></div>
-        <div class="row"><div class="t"><b>Old screenshots</b><span>76</span></div><button class="sw" role="switch" aria-checked="false" aria-label="Old screenshots"></button></div>
-      </div>
+      <div class="head"><h2>Auto cleanup</h2><button class="add" id="addrule">+ Auto</button></div>
+      <div class="card list" id="cats"></div>
 
-      <h2>How often</h2>
-      <div class="card">
-        <div class="chips" data-group>
-          <button class="chip">Daily</button>
-          <button class="chip on">Every 3 days</button>
-          <button class="chip">Weekly</button>
-          <button class="chip">Custom</button>
-        </div>
-        <div class="custom" id="custom" hidden>
-          <label>Date<input type="date" id="cdate"></label>
-          <label>Time<input type="time" id="ctime" value="02:00"></label>
-          <label>Repeat every (days)<input type="number" id="cdays" min="0" value="3"></label>
-          <button class="btn save" id="save">Save</button>
-        </div>
+      <h2>Schedule</h2>
+      <div class="seg" id="seg">
+        <button data-f="1">Daily</button><button data-f="3" class="on">3 days</button><button data-f="7">Weekly</button><button data-f="0">Custom</button>
       </div>
+      <div class="card custom" id="custom" hidden>
+        <label>Date<input type="date" id="cdate"></label>
+        <label>Time<input type="time" id="ctime" value="02:00"></label>
+        <label>Repeat every (days)<input type="number" id="cdays" min="0" value="3"></label>
+        <button class="btn primary" id="save">Save</button>
+      </div>
+      <div class="next"><svg class="i"><use href="#i-clock"/></svg>Next run <b id="next"></b></div>
     </section>
 
     <section class="view" id="audio">
-      <input class="search" id="asearch" type="search" placeholder="Search name" aria-label="Search name" autocomplete="off">
-      <div class="card sum"><small>Call recordings</small><div class="big2" id="asum"></div></div>
-      <div class="chips" data-group id="asort">
-        <button class="chip on" data-sort="count">Most recordings</button>
-        <button class="chip" data-sort="size">Largest</button>
-      </div>
-      <div class="card list" id="alist"></div>
+      <div class="search"><svg class="i"><use href="#i-search"/></svg><input id="q" type="search" placeholder="Search name" aria-label="Search name" autocomplete="off"></div>
+      <div class="total"><b id="asize"></b><span id="acount"></span></div>
+      <div class="seg" id="asort"><button data-s="n" class="on">Most recordings</button><button data-s="mb">Largest</button></div>
+      <div class="card list" id="alist" style="margin-top:12px"></div>
     </section>
 
-    <section class="view" id="adetail">
-      <div class="devbar"><button class="back" id="aback" aria-label="Back">&#8592;</button><b id="aname"></b></div>
-      <div class="card sum"><div class="big2" id="adsum"></div></div>
-      <div class="card list" id="drec"></div>
+    <section class="view" id="activity"><div id="feed"></div></section>
+
+    <section class="view" id="files">
+      <div class="total"><b id="fsize"></b><span id="fcount"></span></div>
+      <div class="card list" id="flist"></div>
+    </section>
+
+    <section class="view" id="detail">
+      <div class="total"><b id="dsize"></b><span id="dcount"></span></div>
+      <div class="card list"><button class="row" id="all" role="checkbox" aria-checked="false"><div class="t"><b>Select all</b></div><span class="check"><svg class="i"><use href="#i-check"/></svg></span></button></div>
+      <div class="card list" id="recs"></div>
     </section>
 
     <section class="view" id="trash">
-      <h2>Removed in the last 7 days</h2>
-      <div class="grid">
-        <div class="thumb">Wishes</div><div class="thumb">Wishes</div><div class="thumb">Festival</div>
-        <div class="thumb">Wishes</div><div class="thumb">Festival</div><div class="thumb">Wishes</div>
-      </div>
-      <button class="btn">Restore all</button>
+      <div class="total"><b id="tsize"></b><span id="tcount"></span></div>
+      <div class="card list" id="tlist"></div>
+      <div id="tbtns"><button class="btn" id="restore">Restore all</button><div style="height:8px"></div><button class="btn danger" id="empty">Empty trash</button></div>
     </section>
 
     <section class="view" id="settings">
-      <h2>Permissions</h2>
-      <div class="card list">
-        <div class="row"><div class="t"><b>All files access</b></div><span style="color:var(--good);font-size:13px">On</span></div>
-        <div class="row"><div class="t"><b>Battery unrestricted</b></div><span style="color:var(--good);font-size:13px">On</span></div>
-        <div class="row"><div class="t"><b>Notifications and gallery</b></div><span style="color:var(--good);font-size:13px">On</span></div>
-        <div class="row"><div class="t"><b>Exact alarms</b></div><span style="color:var(--good);font-size:13px">On</span></div>
-      </div>
-      <h2>Advanced</h2>
-      <button class="btn" id="openDev">Developer tools</button>
+      <span class="field">Appearance</span>
+      <div class="seg" id="theme" style="margin-bottom:14px"><button data-m="system">System</button><button data-m="light">Light</button><button data-m="dark">Dark</button></div>
+      <div class="card list" id="perms"></div>
+      <button class="btn" id="openlogs">Developer tools</button>
     </section>
-    <section class="view" id="dev">
-      <div class="devbar"><button class="back" id="back" aria-label="Back">&#8592;</button><b>Logs</b></div>
+
+    <section class="view" id="logs">
       <pre class="log" id="log"></pre>
-      <div class="actions">
-        <button class="btn" id="refresh">Refresh</button>
-        <button class="btn" id="share">Share</button>
-        <button class="btn" id="clear">Clear</button>
-      </div>
+      <div class="actions"><button class="btn" id="refresh">Refresh</button><button class="btn" id="share">Share</button><button class="btn" id="clear">Clear</button></div>
     </section>
   </main>
-  <div class="loading" id="loading" role="status" aria-label="Loading"><i></i></div>
 
+  <div class="dock" id="dock" hidden><button class="btn primary" id="act"></button></div>
   <nav>
-    <button class="on" data-view="home">Home</button>
-    <button data-view="audio">Audio</button>
-    <button data-view="trash">Trash</button>
-    <button data-view="settings">Settings</button>
+    <button data-v="home" class="on"><span><svg class="i"><use href="#i-home"/></svg></span>Home</button>
+    <button data-v="trash"><span><svg class="i"><use href="#i-trash"/></svg></span>Trash</button>
+    <button data-v="settings"><span><svg class="i"><use href="#i-gear"/></svg></span>Settings</button>
   </nav>
+
+  <div class="scrim" id="scrim"></div>
+  <div class="sheet" id="sheet" role="dialog" aria-label="Review">
+    <h3 id="stitle"></h3>
+    <div class="grid" id="sgrid"></div>
+    <button class="btn primary" id="confirm">Move to Trash</button>
+  </div>
+  <div class="sheet" id="rsheet" role="dialog" aria-label="Add auto cleanup">
+    <h3>Add auto cleanup</h3>
+    <span class="field">What to delete (select one or more)</span>
+    <div class="seg" id="rtype"></div>
+    <span class="field">Older than</span>
+    <div class="seg" id="rage"><button data-d="0">Any</button><button data-d="7">7 days</button><button data-d="30" class="on">30 days</button><button data-d="90">90 days</button></div>
+    <button class="btn primary" id="radd">Add</button>
+  </div>
+  <div class="toast" id="toast" role="status"><span></span><button>Undo</button></div>
+  <div class="loading" id="loading" role="status" aria-label="Loading"><i></i></div>
 </div>
+
 <script>
-  document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
-    document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
-    document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.id === b.dataset.view));
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const TOTAL = 128000;                                   // sample device, MB
+const store = { photos:18400, videos:31200, audio:2560, docs:4100, other:42740, trash:0 };
+const names = { photos:'Photos', videos:'Videos', audio:'Calls', docs:'Docs', other:'Apps', trash:'Trash', free:'Free' };
+const wa = { waphotos:3200, wavideos:6800, wavoice:740, waaudio:380, wadocs:1450, waother:260 };
+Object.assign(names, { waphotos:'Photos', wavideos:'Videos', wavoice:'Voice notes', waaudio:'Audio', wadocs:'Documents', waother:'Stickers' });
+const cats = [
+  { id:'wish', name:'Daily wishes', icon:'sun', n:132, mb:486, on:true, c:'#F59E0B' },
+  { id:'fest', name:'Festival greetings', icon:'gift', n:58, mb:312, on:true, c:'#EC4899' },
+  { id:'god', name:'Religious images', icon:'lamp', n:24, mb:118, on:false, c:'#7C3AED' },
+  { id:'shot', name:'Old screenshots', icon:'shot', n:76, mb:402, on:false, c:'#0EA5E9' },
+];
+const people = [['Aarav',86,412],['Meera',64,640],['Kabir',51,236],['Ishita',47,520],['Rohan',33,118],['Ananya',29,305],['Vikram',18,96],['Saanvi',12,210],['+91 98100 00009',7,23]]
+  .map(([name,n,mb]) => {
+    let seed = name.length * 97 + n; const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
+    const d = new Date(2026, 11, 21, 18, 40), w = [...Array(n)].map(() => .5 + rnd()), sum = w.reduce((a, b) => a + b);
+    const recs = w.map(x => { const r = { when:new Date(d), sec:Math.round(40 + rnd() * 900), mb:x / sum * mb }; d.setMinutes(d.getMinutes() - Math.round(300 + rnd() * 2200)); return r; });
+    return { name, recs };
   });
-  document.querySelectorAll('.sw').forEach(s => s.onclick = () => s.setAttribute('aria-checked', s.getAttribute('aria-checked') !== 'true'));
-  document.querySelectorAll('[data-group] .chip').forEach(c => c.onclick = () => {
-    c.parentElement.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === c));
-  });
+const NOW = new Date(2026, 11, 22);
+const files = {};
+[['photos',48,'IMG','.jpg'],['videos',24,'VID','.mp4'],['docs',30,'Document','.pdf'],['other',10,'App','']].forEach(([k,n,pre,ext]) => {
+  const w = [...Array(n)].map((_, i) => 1 + (i * 37 % 11)), tot = w.reduce((a, b) => a + b);
+  files[k] = w.map((x, i) => ({ name:`${pre} ${String(i + 1).padStart(3, '0')}${ext}`, mb:x / tot * store[k], when:new Date(NOW - i * 4 * 864e5) }));
+});
+[['waphotos',60,'IMG-WA','.jpg'],['wavideos',30,'VID-WA','.mp4'],['wavoice',40,'PTT-WA','.opus'],['waaudio',14,'AUD-WA','.mp3'],['wadocs',20,'DOC-WA','.pdf'],['waother',24,'STK-WA','.webp']].forEach(([k,n,pre,ext]) => {
+  const w = [...Array(n)].map((_, i) => 1 + (i * 37 % 11)), tot = w.reduce((a, b) => a + b);
+  files[k] = w.map((x, i) => ({ name:`${pre}${String(i + 1).padStart(4, '0')}${ext}`, mb:x / tot * wa[k], when:new Date(NOW - i * 3 * 864e5) }));
+});
+const waAuto = [['waphotos','shot'],['wavideos','shot'],['wavoice','audio'],['wadocs','home']].map(([type, icon]) => ({ type, icon, days:30, on:false }));
+let page = 0;
+const rules = [], pickedFiles = new Set();
+let kind = 'photos';
+let trash = [], view = 'home', sel = null, sort = 'n', query = '', person = null, review = [];
+const picked = new Set(), pickedRecs = new Set();
+const logs = [];
+const log = m => logs.push(`[${new Date().toLocaleTimeString('en-GB')}] ${m}`);
+log('preview opened');
 
-  const logBox = document.getElementById('log');
-  const loading = document.getElementById('loading');
-  let lines = ['[12-15 11:25:39] scheduled in 2 min, repeat=0 min',
-               '[12-15 11:27:48] ALARM fired. screenOn=false locked=true',
-               '[12-15 11:27:48] clean: found=20 moved=20 failed=0 purgedOldTrash=0'];
-  function load() {
-    loading.classList.add('on');
-    setTimeout(() => { logBox.textContent = lines.join('\n'); loading.classList.remove('on'); }, 600);
+const fmt = mb => mb >= 1000 ? (mb / 1000).toFixed(1) + ' GB' : mb >= 1 || mb === 0 ? Math.round(mb) + ' MB' : Math.round(mb * 1000) + ' KB';
+const sum = (a, f) => a.reduce((t, x) => t + f(x), 0);
+const size = p => sum(p.recs, r => r.mb);
+const icon = id => `<svg class="i"><use href="#i-${id}"/></svg>`;
+const tick = `<span class="check"><svg class="i"><use href="#i-check"/></svg></span>`;
+
+/* ---------- activity ---------- */
+const at = (daysAgo, h, m) => { const d = new Date(); d.setDate(d.getDate() - daysAgo); d.setHours(h, m, 0, 0); return d; };
+const feed = [                                            // sample history
+  { icon:'clock', title:'Scheduled cleanup completed', when:at(1, 2, 0), stats:[['5,120', 'Scanned'], ['148', 'Moved'], ['624 MB', 'Freed']], unread:true },
+  { icon:'clock', title:'Scheduled cleanup completed', when:at(4, 2, 0), stats:[['4,988', 'Scanned'], ['203', 'Moved'], ['871 MB', 'Freed']], unread:true },
+  { icon:'clock', title:'Scheduled cleanup missed', note:'Phone was switched off. It ran after restart.', when:at(7, 9, 15), stats:[['4,790', 'Scanned'], ['96', 'Moved'], ['402 MB', 'Freed']] },
+];
+function badge() {
+  const n = feed.filter(f => f.unread).length;
+  $('#unread').textContent = n; $('#unread').hidden = !n;
+}
+function notify(icon, title, note) { feed.unshift({ icon, title, note, when:new Date(), unread:view !== 'activity' }); badge(); if (view === 'activity') activity(); }
+function activity() {
+  $('#feed').innerHTML = feed.map(f =>
+    `<div class="card"><div class="act"><span class="badge" style="background:var(--soft);color:var(--accent)">${icon(f.icon)}</span>
+       <div class="t"><b>${f.title}</b><span>${f.when.toLocaleString('en-US', { month:'short', day:'numeric', hour:'numeric', minute:'2-digit' })}${f.note ? ' · ' + f.note : ''}</span></div></div>
+     ${f.stats ? `<div class="stats">${f.stats.map(([v, l]) => `<div><b>${v}</b><span>${l}</span></div>`).join('')}</div>` : ''}</div>`).join('');
+  feed.forEach(f => f.unread = false); badge();
+}
+let back = 'home';
+$('#bell').onclick = () => { if (view !== 'activity') { back = view; go('activity'); } };
+
+/* ---------- wheel ---------- */
+const R = 98, C = 2 * Math.PI * R, NS = 'http://www.w3.org/2000/svg';
+const free = () => TOTAL - sum(Object.values(store), v => v);
+const wheels = {
+  phone:{ keys:['photos','videos','audio','docs','other','trash','free'], value:k => k === 'free' ? free() : store[k], full:() => TOTAL, used:() => TOTAL - free(), note:`used of ${TOTAL / 1000} GB` },
+  wa:{ keys:Object.keys(wa), value:k => wa[k], full:() => sum(Object.values(wa), v => v), used:() => sum(Object.values(wa), v => v), note:'used by WhatsApp' },
+};
+Object.entries(wheels).forEach(([id, w]) => {
+  w.el = $(`[data-w=${id}]`); w.sel = null;
+  w.keys.forEach(k => {
+    const c = document.createElementNS(NS, 'circle');
+    Object.entries({ cx:118, cy:118, r:R, stroke:`var(--${k})`, 'data-k':k }).forEach(([a, v]) => c.setAttribute(a, v));
+    c.style.strokeDasharray = `0 ${C}`;
+    c.onclick = () => pick(w, k);
+    w.el.querySelector('svg').appendChild(c);
+  });
+  w.el.querySelector('.center').onclick = () => { w.sel = null; drawWheel(w); };
+});
+function pick(w, k) { w.sel = w.sel === k ? null : k; drawWheel(w); }
+function drawWheel(w) {
+  let at = 0; const full = w.full() || 1;
+  w.keys.forEach(k => {
+    const c = w.el.querySelector(`circle[data-k=${k}]`), len = w.value(k) / full * C;
+    c.style.strokeDasharray = `${Math.max(len - 2.5, len ? 1 : 0)} ${C}`;
+    c.style.strokeDashoffset = -at;
+    c.style.visibility = len ? 'visible' : 'hidden';
+    c.classList.toggle('on', w.sel === k);
+    at += len;
+  });
+  w.el.querySelector('.wheel').classList.toggle('sel', !!w.sel);
+  const [num, unit] = fmt(w.sel ? w.value(w.sel) : w.used()).split(' ');
+  w.el.querySelector('.center b').innerHTML = `${num}<em>${unit}</em>`;
+  w.el.querySelector('.center span').textContent = w.sel ? names[w.sel] : w.note;
+  const legend = w.el.querySelector('.legend');
+  legend.innerHTML = w.keys.filter(k => k !== 'trash' || store.trash).map(k =>
+    `<button data-k="${k}" class="${w.sel === k ? 'on' : ''}"><span><i style="background:${k === 'free' ? 'var(--muted)' : `var(--${k})`}"></i>${names[k]}</span><b>${fmt(w.value(k))}</b></button>`).join('');
+  legend.querySelectorAll('button').forEach(b => b.onclick = () => openKind(b.dataset.k));
+}
+
+/* ---------- swipe between wheels ---------- */
+const track = $('#track');
+function setPage(i) {
+  page = i;
+  $$('#dots button').forEach((d, n) => d.classList.toggle('on', n === i));
+  autoList(); dock();
+}
+const slide = i => track.scrollTo({ left:i * track.clientWidth, behavior:'smooth' });
+track.addEventListener('scroll', () => {
+  if (!track.clientWidth) return;
+  const i = Math.round(track.scrollLeft / track.clientWidth);
+  if (i !== page) setPage(i);
+});
+$$('#dots button').forEach((d, i) => d.onclick = () => { setPage(i); slide(i); });
+let startX = null, swiped = false;
+track.addEventListener('pointerdown', e => { swiped = false; startX = e.pointerType === 'mouse' ? e.clientX : null; });
+addEventListener('pointerup', e => {
+  if (startX === null) return;
+  const dx = e.clientX - startX; startX = null;
+  if (Math.abs(dx) < 40) return;
+  swiped = true;
+  const i = Math.min(1, Math.max(0, page + (dx < 0 ? 1 : -1)));
+  setPage(i); slide(i);
+});
+track.addEventListener('click', e => { if (swiped) { e.stopPropagation(); e.preventDefault(); swiped = false; } }, true);
+
+/* ---------- category data ---------- */
+function openKind(k) {
+  if (k === 'free') return pick(wheels.phone, k);
+  if (k === 'audio' || k === 'trash') return go(k);
+  kind = k; pickedFiles.clear(); go('files');
+}
+function filesView() {
+  $('#fsize').textContent = fmt(kind in wa ? wa[kind] : store[kind]);
+  $('#fcount').textContent = `${files[kind].length} ${kind === 'other' ? 'apps' : 'files'}`;
+  const ic = { photos:'shot', videos:'audio', docs:'home', other:'gear', waphotos:'shot', wavideos:'shot', wavoice:'audio', waaudio:'audio', wadocs:'home', waother:'gift' }[kind];
+  $('#flist').innerHTML = files[kind].map((f, i) =>
+    `<button class="row" ${kind === 'other' ? '' : `role="checkbox" aria-checked="${pickedFiles.has(f)}" data-i="${i}"`}><span class="badge" style="background:var(--soft);color:var(--${kind})">${icon(ic)}</span>
+     <div class="t"><b>${f.name}</b><span>${f.when.toLocaleDateString('en-US', { month:'short', day:'numeric', year:'numeric' })}</span></div>
+     <div class="meta"><b>${fmt(f.mb)}</b></div>${kind === 'other' ? '' : `<span class="check" aria-checked="${pickedFiles.has(f)}">${icon('check')}</span>`}</button>`).join('') || '<div class="none">Nothing here</div>';
+  $$('#flist [data-i]').forEach(b => b.onclick = () => {
+    const f = files[kind][b.dataset.i], on = !pickedFiles.has(f);
+    on ? pickedFiles.add(f) : pickedFiles.delete(f);
+    b.setAttribute('aria-checked', on); b.querySelector('.check').setAttribute('aria-checked', on); dock();
+  });
+}
+
+/* ---------- auto rules ---------- */
+const typeName = { audio:'Call recordings', photos:'Photos', videos:'Videos', docs:'Documents', waphotos:'Photos', wavideos:'Videos', wavoice:'Voice notes', wadocs:'Documents' };
+const typesFor = [['audio','photos','videos','docs'], ['waphotos','wavideos','wavoice','wadocs']];
+function ruleInfo(r) {
+  const cut = NOW - r.days * 864e5;
+  const list = r.type === 'audio' ? people.flatMap(p => p.recs) : files[r.type];
+  const m = list.filter(x => !r.days || x.when < cut);
+  return `${r.days ? `older than ${r.days} days` : 'any age'} · ${m.length} ${m.length === 1 ? 'item' : 'items'} · ${fmt(sum(m, x => x.mb))}`;
+}
+const rsheet = open => { $('#rsheet').classList.toggle('on', open); $('#scrim').classList.toggle('on', open); };
+const single = buttons => buttons.forEach(b => b.onclick = () => buttons.forEach(x => x.classList.toggle('on', x === b)));
+single($$('#rage button'));
+$('#addrule').onclick = () => {
+  $('#rtype').innerHTML = typesFor[page].map((t, i) => `<button data-t="${t}" class="${i ? '' : 'on'}">${typeName[t]}</button>`).join('');
+  $$('#rtype button').forEach(b => b.onclick = () => {
+    b.classList.toggle('on');
+    $('#radd').disabled = !$('#rtype .on');
+  });
+  $('#radd').disabled = false; rsheet(true);
+};
+$('#radd').onclick = () => {
+  const types = $$('#rtype .on').map(b => b.dataset.t), days = +$('#rage .on').dataset.d;
+  types.forEach(type => rules.push({ page, type, days, on:true }));
+  const what = `${page ? 'WhatsApp: ' : ''}${types.map(t => typeName[t]).join(', ')}`;
+  log(`auto rule added: ${what}`); notify('gear', 'Auto cleanup added', what); rsheet(false); autoList();
+};
+function autoList() {
+  const own = rules.filter(r => r.page === page);
+  const row = (color, ic, title, info, on, attrs, extra = '') =>
+    `<div class="row"><span class="badge" style="background:${color}1A;color:${color}">${icon(ic)}</span><div class="t"><b>${title}</b><span>${info}</span></div>${extra}
+     <button class="sw" role="switch" aria-checked="${on}" aria-label="${title}" ${attrs}></button></div>`;
+  const base = page === 0
+    ? cats.map((c, i) => row(c.c, c.icon, c.name, `${c.n} photos · ${fmt(c.mb)}`, c.on, `data-c="${i}"`))
+    : waAuto.map((r, i) => row('#059669', r.icon, `WhatsApp ${typeName[r.type].toLowerCase()}`, ruleInfo(r), r.on, `data-a="${i}"`));
+  const added = own.map((r, i) => row('#4F46E5', r.type.endsWith('audio') || r.type === 'wavoice' ? 'audio' : 'shot', typeName[r.type], ruleInfo(r), r.on, `data-u="${i}"`,
+    `<button class="x" aria-label="Remove rule" data-x="${i}">&times;</button>`));
+  $('#cats').innerHTML = [...base, ...added].join('');
+  $$('#cats .sw').forEach(s => s.onclick = () => {
+    const d = s.dataset, item = d.c !== undefined ? cats[d.c] : d.a !== undefined ? waAuto[d.a] : own[d.u];
+    item.on = !item.on; s.setAttribute('aria-checked', item.on); dock();
+  });
+  $$('#cats [data-x]').forEach(b => b.onclick = () => { rules.splice(rules.indexOf(own[b.dataset.x]), 1); autoList(); });
+}
+
+/* ---------- home ---------- */
+function home() {
+  Object.values(wheels).forEach(drawWheel);
+  track.scrollLeft = page * track.clientWidth;
+  autoList();
+}
+
+/* ---------- audio ---------- */
+function audio() {
+  const all = people.filter(p => p.recs.length);
+  $('#asize').textContent = fmt(sum(all, size));
+  $('#acount').textContent = `${sum(all, p => p.recs.length)} recordings`;
+  const key = sort === 'n' ? p => p.recs.length : size;
+  const rows = all.filter(p => p.name.toLowerCase().includes(query)).sort((a, b) => key(b) - key(a));
+  const max = Math.max(1, ...all.map(key));
+  $('#alist').innerHTML = rows.map(p =>
+    `<div class="row"><button class="row" style="padding:0;flex:1;min-width:0;border:0" data-open="${p.name}">
+       <span class="badge" style="background:var(--soft);color:var(--accent)">${p.name[0] === '+' ? '#' : p.name[0]}</span>
+       <div class="t"><b>${p.name}</b><div class="bar"><i style="width:${key(p) / max * 100}%"></i></div></div>
+       <div class="meta"><b>${fmt(size(p))}</b><span>${p.recs.length} recordings</span></div></button>
+     <button class="check" role="checkbox" aria-checked="${picked.has(p.name)}" aria-label="Select ${p.name}" data-pick="${p.name}">${icon('check')}</button></div>`).join('') || '<div class="none">No match</div>';
+  $$('[data-open]').forEach(b => b.onclick = () => { person = people.find(p => p.name === b.dataset.open); pickedRecs.clear(); go('detail'); });
+  $$('[data-pick]').forEach(b => b.onclick = () => { const n = b.dataset.pick; picked.has(n) ? picked.delete(n) : picked.add(n); b.setAttribute('aria-checked', picked.has(n)); dock(); });
+}
+function detail() {
+  $('#dsize').textContent = fmt(size(person));
+  $('#dcount').textContent = `${person.recs.length} recordings`;
+  $('#all').setAttribute('aria-checked', person.recs.length > 0 && pickedRecs.size === person.recs.length);
+  $('#recs').innerHTML = person.recs.map((r, i) =>
+    `<button class="row" role="checkbox" aria-checked="${pickedRecs.has(r)}" data-i="${i}"><div class="t"><b>${r.when.toLocaleString('en-US', { month:'short', day:'numeric', hour:'numeric', minute:'2-digit' })}</b><span>${Math.floor(r.sec / 60)}:${String(r.sec % 60).padStart(2, '0')}</span></div>
+     <div class="meta"><b>${fmt(r.mb)}</b></div><span class="check" aria-checked="${pickedRecs.has(r)}">${icon('check')}</span></button>`).join('');
+  $$('#recs .row').forEach(b => b.onclick = () => {
+    const r = person.recs[b.dataset.i], on = !pickedRecs.has(r);
+    on ? pickedRecs.add(r) : pickedRecs.delete(r);
+    b.setAttribute('aria-checked', on); b.querySelector('.check').setAttribute('aria-checked', on);
+    $('#all').setAttribute('aria-checked', pickedRecs.size === person.recs.length); $('#all .check').setAttribute('aria-checked', pickedRecs.size === person.recs.length); dock();
+  });
+  $('#all .check').setAttribute('aria-checked', $('#all').getAttribute('aria-checked'));
+}
+$('#all').onclick = () => { const full = pickedRecs.size === person.recs.length; pickedRecs.clear(); if (!full) person.recs.forEach(r => pickedRecs.add(r)); detail(); dock(); };
+
+/* ---------- trash ---------- */
+function trashView() {
+  $('#tsize').textContent = fmt(store.trash);
+  $('#tcount').textContent = `${sum(trash, t => t.n)} items`;
+  $('#tlist').innerHTML = trash.map((t, i) =>
+    `<div class="row"><span class="badge" style="background:#F43F5E1A;color:var(--trash)">${icon(t.kind === 'audio' ? 'audio' : 'trash')}</span><div class="t"><b>${t.label}</b><span>${t.n} items · ${fmt(t.mb)} · 7 days left</span></div>
+     <button data-r="${i}" style="color:var(--accent);font-weight:700;font-size:13px">Restore</button></div>`).join('') || '<div class="none">Trash is empty</div>';
+  $('#tbtns').hidden = !trash.length;
+  $$('[data-r]').forEach(b => b.onclick = () => restore(trash[b.dataset.r]));
+}
+function restore(t) {
+  if (!trash.includes(t)) return;
+  trash.splice(trash.indexOf(t), 1);
+  store.trash -= t.mb; store[t.kind] += t.mb; t.undo();
+  log(`restored ${t.n} items`); notify('check', `${t.n} items restored`, t.label); render(); $('#toast').classList.remove('on');
+}
+$('#restore').onclick = () => [...trash].forEach(restore);
+$('#empty').onclick = () => { notify('trash', 'Trash emptied', `${fmt(store.trash)} freed`); log(`trash emptied, freed ${fmt(store.trash)}`); trash = []; store.trash = 0; $('#toast').classList.remove('on'); render(); };
+
+/* ---------- moving to trash ---------- */
+let toastTimer, last;
+function toTrash(label, kind, n, mb, undo) {
+  last = { label, kind, n, mb, undo };
+  trash.unshift(last); store[kind] -= mb; store.trash += mb;
+  log(`moved ${n} items to trash (${fmt(mb)})`);
+  notify('trash', `${n} items moved to Trash`, `${label} · ${fmt(mb)}`);
+  $('#toast span').textContent = `${n} items moved to Trash`;
+  $('#toast').classList.add('on'); clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $('#toast').classList.remove('on'), 4000);
+}
+$('#toast button').onclick = () => restore(last);
+function sheet(open) { $('#sheet').classList.toggle('on', open); $('#scrim').classList.toggle('on', open); }
+$('#scrim').onclick = () => { sheet(false); $('#rsheet').classList.remove('on'); };
+function openReview() {
+  review = cats.filter(c => c.on).flatMap(c => [...Array(c.n)].map(() => ({ c, mb:c.mb / c.n, keep:false })));
+  $('#sgrid').innerHTML = review.map((x, i) =>
+    `<button class="thumb" data-i="${i}" aria-pressed="true" style="background:linear-gradient(${135 + i * 37 % 90}deg,${x.c.c},${x.c.c}88)">${x.c.name.split(' ')[0]}<span class="check" aria-checked="true">${icon('check')}</span></button>`).join('');
+  $$('#sgrid .thumb').forEach(b => b.onclick = () => {
+    const x = review[b.dataset.i]; x.keep = !x.keep;
+    b.setAttribute('aria-pressed', !x.keep); b.querySelector('.check').setAttribute('aria-checked', !x.keep); reviewTitle();
+  });
+  reviewTitle(); $('#sgrid').scrollTop = 0; sheet(true);
+}
+function reviewTitle() {
+  const on = review.filter(x => !x.keep);
+  $('#stitle').textContent = `${on.length} selected · ${fmt(sum(on, x => x.mb))}`;
+  $('#confirm').disabled = !on.length;
+}
+$('#confirm').onclick = () => {
+  const on = review.filter(x => !x.keep), moved = new Map();
+  on.forEach(x => { const m = moved.get(x.c) || { n:0, mb:0 }; m.n++; m.mb += x.mb; moved.set(x.c, m); });
+  moved.forEach((m, c) => { c.n -= m.n; c.mb -= m.mb; });
+  toTrash('Photos', 'photos', on.length, sum(on, x => x.mb), () => moved.forEach((m, c) => { c.n += m.n; c.mb += m.mb; }));
+  sheet(false); sel = null; render(); $('main').scrollTo({ top:0, behavior:'smooth' });
+};
+
+/* ---------- bottom action ---------- */
+function chosenAudio() {
+  return view === 'detail' ? [...pickedRecs] : people.filter(p => picked.has(p.name)).flatMap(p => p.recs);
+}
+function dock() {
+  let text = '', off = false;
+  if (view === 'home' && page === 0) {
+    const on = cats.filter(c => c.on && c.n);
+    off = !on.length;
+    text = off ? 'Nothing to clean' : `Review next cleanup · ${fmt(sum(on, c => c.mb))}`;
+  } else if (view === 'files') {
+    if (pickedFiles.size) text = `Move ${pickedFiles.size} to Trash · ${fmt(sum([...pickedFiles], f => f.mb))}`;
+  } else if (view === 'audio' || view === 'detail') {
+    const r = chosenAudio();
+    if (r.length) text = `Move ${r.length} to Trash · ${fmt(sum(r, x => x.mb))}`;
   }
-  function show(id) { document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.id === id)); }
-  document.getElementById('openDev').onclick = () => { show('dev'); load(); };
-  document.getElementById('back').onclick = () => show('settings');
-  document.getElementById('refresh').onclick = load;
-  document.getElementById('clear').onclick = () => { lines = []; logBox.textContent = ''; };
-  document.getElementById('share').onclick = () => {
-    const text = logBox.textContent;
-    if (navigator.share) navigator.share({ text }).catch(() => {});
-    else if (navigator.clipboard) navigator.clipboard.writeText(text).catch(() => {});
-  };
-
-  const custom = document.getElementById('custom'), cdate = document.getElementById('cdate'), next = document.getElementById('next');
-  const pad = n => String(n).padStart(2, '0');
-  const t = new Date(); t.setDate(t.getDate() + 1);
-  cdate.min = new Date().toLocaleDateString('en-CA');
-  cdate.value = `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`;
-  document.querySelectorAll('[data-group] .chip').forEach(c => c.addEventListener('click', () => {
-    custom.hidden = c.textContent !== 'Custom';
-    if (!custom.hidden) custom.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }));
-  document.getElementById('save').onclick = () => {
-    const when = new Date(`${cdate.value}T${document.getElementById('ctime').value}`);
-    if (isNaN(when) || when <= new Date()) { next.textContent = 'Pick a future date and time'; }
-    else next.textContent = 'Next run: ' + when.toLocaleString('en-US', { month:'short', day:'numeric', hour:'numeric', minute:'2-digit' });
-    document.querySelector('main').scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
-  const calls = [
-    ['Aarav', 86, 412], ['Meera', 64, 640], ['Kabir', 51, 236],
-    ['Ishita', 47, 520], ['Rohan', 33, 118], ['Ananya', 29, 305],
-    ['Vikram', 18, 96], ['Saanvi', 12, 210], ['+91 98100 00009', 7, 41],
-  ];
-  const fmt = mb => mb >= 1024 ? (mb / 1024).toFixed(1) + ' GB' : mb + ' MB';
-  const alist = document.getElementById('alist');
-  let sortKey = 'count', query = '';
-  function renderAudio() {
-    const key = sortKey === 'size' ? 2 : 1;
-    const rows = [...calls].filter(r => r[0].toLowerCase().includes(query)).sort((a, b) => b[key] - a[key]);
-    alist.innerHTML = rows.length ? rows.map((r, i) =>
-      `<div class="row" data-name="${r[0]}"><span class="rank">${i + 1}</span><div class="t"><b class="num">${r[0]}</b></div>` +
-      `<div class="meta"><b>${fmt(r[2])}</b><span style="color:var(--muted)">${r[1]} recordings</span></div>` +
-      `<button class="sw" role="switch" aria-checked="false" aria-label="Clean ${r[0]}"></button></div>`).join('')
-      : '<div class="none">No match</div>';
-    alist.querySelectorAll('.sw').forEach(sw => sw.onclick = e => {
-      e.stopPropagation();
-      sw.setAttribute('aria-checked', sw.getAttribute('aria-checked') !== 'true');
+  $('#dock').hidden = !text; $('#act').textContent = text; $('#act').disabled = off;
+}
+$('#act').onclick = () => {
+  if (view === 'home') return openReview();
+  if (view === 'files') {
+    const k = kind, before = files[k], gone = before.filter(f => pickedFiles.has(f));
+    files[k] = before.filter(f => !pickedFiles.has(f));
+    const mb = sum(gone, f => f.mb), inWa = k in wa;
+    if (inWa) wa[k] -= mb;                                // WhatsApp media is counted under Apps on the phone wheel
+    toTrash(inWa ? `WhatsApp ${names[k].toLowerCase()}` : names[k], inWa ? 'other' : k, gone.length, mb, () => {
+      if (inWa) wa[k] += mb;
+      files[k] = [...files[k], ...gone].sort((a, b) => b.when - a.when);
     });
-    alist.querySelectorAll('.row').forEach(r => r.onclick = () => openContact(r.dataset.name));
+    pickedFiles.clear(); return render();
   }
-  function openContact(name) {
-    const c = calls.find(x => x[0] === name);
-    document.getElementById('aname').textContent = name;
-    document.getElementById('adsum').textContent = c[1] + ' recordings, ' + fmt(c[2]);
-    const avgKb = c[2] * 1024 / c[1];
-    let seed = name.length * 7 + c[1], out = '';
-    const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
-    const d = new Date(2026, 11, 17, 18, 40);
-    for (let i = 0; i < c[1]; i++) {
-      const dur = Math.round(40 + rnd() * 900), kb = Math.round(avgKb * (0.6 + rnd() * 0.8));
-      const when = d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-      out += `<div class="row rec"><div class="t"><b>${when}</b><span>${Math.floor(dur / 60)}:${String(dur % 60).padStart(2, '0')}</span></div>` +
-             `<div class="meta"><b>${kb >= 1024 ? (kb / 1024).toFixed(1) + ' MB' : kb + ' KB'}</b></div>` +
-             `<button class="sw" role="switch" aria-checked="false" aria-label="Select recording"></button></div>`;
-      d.setMinutes(d.getMinutes() - Math.round(300 + rnd() * 2200));
-    }
-    document.getElementById('drec').innerHTML = out;
-    document.querySelectorAll('#drec .sw').forEach(sw => sw.onclick = () => sw.setAttribute('aria-checked', sw.getAttribute('aria-checked') !== 'true'));
-    show('adetail');
-    document.querySelector('main').scrollTo({ top: 0 });
-  }
-  document.getElementById('aback').onclick = () => show('audio');
-  document.getElementById('asearch').addEventListener('input', e => { query = e.target.value.trim().toLowerCase(); renderAudio(); });
-  document.getElementById('asum').textContent =
-    calls.reduce((n, r) => n + r[1], 0) + ' recordings, ' + fmt(calls.reduce((n, r) => n + r[2], 0));
-  document.querySelectorAll('#asort .chip').forEach(c => c.addEventListener('click', () => { sortKey = c.dataset.sort; renderAudio(); }));
-  renderAudio();
+  const gone = new Set(chosenAudio()), before = people.map(p => p.recs);
+  people.forEach(p => p.recs = p.recs.filter(r => !gone.has(r)));
+  const removed = people.map((p, i) => before[i].filter(r => gone.has(r)));
+  toTrash('Call recordings', 'audio', gone.size, sum([...gone], r => r.mb), () =>
+    people.forEach((p, i) => p.recs = [...p.recs, ...removed[i]].sort((a, b) => b.when - a.when)));
+  picked.clear(); pickedRecs.clear(); render();
+};
+
+/* ---------- navigation ---------- */
+const titles = { home:'Swift', audio:'Calls', trash:'Trash', settings:'Settings', logs:'Logs', activity:'Activity' };
+function render() {
+  ({ home, audio, detail, files:filesView, trash:trashView, activity }[view] || (() => {}))();
+  dock();
+}
+function go(v) {
+  view = v;
+  $$('.view').forEach(x => x.classList.toggle('on', x.id === v));
+  const tab = ['audio','detail','files','activity'].includes(v) ? 'home' : v === 'logs' ? 'settings' : v;
+  $$('nav button').forEach(b => b.classList.toggle('on', b.dataset.v === tab));
+  $('#back').classList.toggle('on', ['audio','detail','files','logs','activity'].includes(v));
+  $('#title').textContent = v === 'detail' ? person.name : v === 'files' ? names[kind] : titles[v];
+  $('#toast').classList.remove('on');
+  render(); $('main').scrollTop = 0;
+}
+$$('nav button').forEach(b => b.onclick = () => go(b.dataset.v));
+$('#back').onclick = () => go(view === 'activity' ? back : view === 'detail' ? 'audio' : view === 'logs' ? 'settings' : 'home');
+$('#q').oninput = e => { query = e.target.value.trim().toLowerCase(); audio(); };
+$$('#asort button').forEach(b => b.onclick = () => { sort = b.dataset.s; $$('#asort button').forEach(x => x.classList.toggle('on', x === b)); audio(); });
+
+/* ---------- schedule ---------- */
+const nice = d => d.toLocaleString('en-US', { month:'short', day:'numeric', hour:'numeric', minute:'2-digit' });
+const inDays = n => { const d = new Date(); d.setDate(d.getDate() + n); d.setHours(2, 0, 0, 0); return d; };
+const pad = n => String(n).padStart(2, '0');
+const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+$('#cdate').min = iso(new Date()); $('#cdate').value = iso(inDays(1));
+$('#next').textContent = nice(inDays(3));
+$$('#seg button').forEach(b => b.onclick = () => {
+  $$('#seg button').forEach(x => x.classList.toggle('on', x === b));
+  const f = +b.dataset.f;
+  $('#custom').hidden = f !== 0;
+  if (f) { $('#next').textContent = nice(inDays(f)); log(`schedule every ${f} day(s)`); notify('clock', 'Schedule changed', `Next run ${nice(inDays(f))}`); }
+  else $('#custom').scrollIntoView({ behavior:'smooth', block:'nearest' });
+});
+$('#save').onclick = () => {
+  const when = new Date(`${$('#cdate').value}T${$('#ctime').value}`);
+  if (isNaN(when) || when <= new Date()) { $('#next').textContent = 'Pick a future time'; return; }
+  $('#next').textContent = nice(when); $('#custom').hidden = true; log(`custom schedule ${nice(when)}`); notify('clock', 'Schedule changed', `Next run ${nice(when)}`);
+};
+
+/* ---------- theme ---------- */
+const dark = matchMedia('(prefers-color-scheme: dark)');
+let mode = 'system';
+try { mode = localStorage.getItem('sift-theme') || 'system'; } catch {}
+function theme() {
+  document.documentElement.dataset.theme = mode === 'system' ? (dark.matches ? 'dark' : 'light') : mode;
+  $$('#theme button').forEach(b => b.classList.toggle('on', b.dataset.m === mode));
+}
+$$('#theme button').forEach(b => b.onclick = () => { mode = b.dataset.m; try { localStorage.setItem('sift-theme', mode); } catch {} theme(); });
+dark.addEventListener('change', theme);
+theme();
+
+/* ---------- settings and logs ---------- */
+$('#perms').innerHTML = ['All files access','Battery unrestricted','Notifications and gallery','Exact alarms'].map(p =>
+  `<div class="row"><div class="t"><b>${p}</b></div><span style="color:var(--good);font-size:13px;font-weight:700">On</span></div>`).join('');
+function loadLog() {
+  $('#loading').classList.add('on');
+  setTimeout(() => { $('#log').textContent = logs.join('\n'); $('#loading').classList.remove('on'); }, 500);
+}
+$('#openlogs').onclick = () => { go('logs'); loadLog(); };
+$('#refresh').onclick = loadLog;
+$('#clear').onclick = () => { logs.length = 0; $('#log').textContent = ''; };
+$('#share').onclick = () => {
+  const text = $('#log').textContent;
+  if (navigator.share) navigator.share({ text }).catch(() => {});
+  else if (navigator.clipboard) navigator.clipboard.writeText(text).catch(() => {});
+};
+
+badge();
+go('home');
 </script>
 </body>
 </html>

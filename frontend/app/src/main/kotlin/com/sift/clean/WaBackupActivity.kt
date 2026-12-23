@@ -20,7 +20,7 @@ import android.widget.TextView
 import android.widget.Toast
 
 /**
- * Set up once: the 64-digit key of WhatsApp's end-to-end encrypted backup. After that Sift reads
+ * Set up once: the 64-digit key of WhatsApp's end-to-end encrypted backup. After that Swift reads
  * each new backup by itself. The screen cannot be captured, and the key is never shown again.
  */
 class WaBackupActivity : Activity() {
@@ -36,21 +36,22 @@ class WaBackupActivity : Activity() {
     private var note: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        Ui.start(this)
         super.onCreate(savedInstanceState)
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(18), dp(18), dp(18))
         }
-        box.addView(text("Names from WhatsApp backup", 22f, Ui.INK, bold = true))
+        box.addView(Ui.header(this, text("Names from WhatsApp backup", 22f, Ui.INK, bold = true)))
         box.addView(text(
-            "WhatsApp saves your chats on this phone every night. With your key, Sift reads from that backup who sent each file, " +
+            "WhatsApp saves your chats on this phone every night. With your key, Swift reads from that backup who sent each file, " +
                 "in every chat and group, old files too. People show by their saved name once you allow Contacts on the WhatsApp screen.\n\nIt all happens on this phone: only file name, chat and sender are kept. " +
                 "No messages are saved, and nothing is uploaded.",
             14f, Ui.MUTED,
         ).apply { setPadding(0, dp(10), 0, dp(10)) })
         status = text("", 14f, Ui.INK).apply {
-            background = Ui.shape(this@WaBackupActivity, Ui.SOFT, 12)
+            background = Ui.shape(this@WaBackupActivity, Ui.SOFT, 16)
             setPadding(dp(14), dp(12), dp(14), dp(12))
         }
         box.addView(status, row(4))
@@ -79,7 +80,7 @@ class WaBackupActivity : Activity() {
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
             isSaveEnabled = false
             minLines = 2
-            background = Ui.shape(this@WaBackupActivity, Color.WHITE, 8, Ui.LINE)
+            background = Ui.shape(this@WaBackupActivity, Ui.CARD, 14, Ui.LINE)
             setPadding(dp(12), dp(10), dp(12), dp(10))
         }
         setup.addView(key, row(10))
@@ -90,7 +91,7 @@ class WaBackupActivity : Activity() {
         ready = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         readBtn = button("Read the backup now", true) { readNow() }
         ready.addView(readBtn, row(12))
-        ready.addView(button("Remove the key from Sift", false) { confirmForget() }.apply { setTextColor(Ui.BAD) }, row(8))
+        ready.addView(button("Remove the key from Swift", false) { confirmForget() }.apply { setTextColor(Ui.BAD) }, row(8))
         box.addView(ready, row(0))
         box.addView(button("Done", false) { finish() }, row(8))
         setContentView(ScrollView(this).apply { setBackgroundColor(Ui.BG); fitsSystemWindows = true; addView(box) })
@@ -161,8 +162,8 @@ class WaBackupActivity : Activity() {
 
     private fun confirmForget() {
         AlertDialog.Builder(this)
-            .setTitle("Remove the key from Sift?")
-            .setMessage("Sift stops reading the backup. Names it already found stay. Your WhatsApp backup and its key do not change.")
+            .setTitle("Remove the key from Swift?")
+            .setMessage("Swift stops reading the backup. Names it already found stay. Your WhatsApp backup and its key do not change.")
             .setPositiveButton("Remove") { _, _ -> WaBackup.forgetKey(this); note = null; refresh() }
             .setNegativeButton("Cancel", null)
             .show()
@@ -189,7 +190,7 @@ class WaBackupActivity : Activity() {
         isAllCaps = false
         typeface = Typeface.DEFAULT_BOLD
         setTextColor(if (primary) Color.WHITE else Ui.INK)
-        background = if (primary) Ui.shape(this@WaBackupActivity, Ui.ACCENT, 12) else Ui.shape(this@WaBackupActivity, Color.WHITE, 12, Ui.LINE)
+        background = if (primary) Ui.primary(this@WaBackupActivity) else Ui.shape(this@WaBackupActivity, Ui.CARD, 16, Ui.LINE)
         stateListAnimator = null
         setOnClickListener { action() }
     }

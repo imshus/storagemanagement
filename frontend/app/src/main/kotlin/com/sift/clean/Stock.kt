@@ -1,0 +1,345 @@
+package com.sift.clean
+
+import android.app.usage.StorageStatsManager
+import android.content.Context
+import android.os.Environment
+import android.os.StatFs
+import android.os.storage.StorageManager
+import android.provider.MediaStore
+import org.json.JSONObject
+import java.io.File
+
+/**
+ * What fills the phone: the numbers and file lists behind the two wheels, the auto rules and
+ * "Review next cleanup". Read on the phone only; nothing here goes to the server.
+ */
+object Stock {
+    const val PHOTOS = AutoRules.PHOTOS
+    const val VIDEOS = AutoRules.VIDEOS
+    const val CALLS = AutoRules.CALLS
+    const val DOCS = AutoRules.DOCS
+    const val OTHER = "other"
+    const val TRASH = "trash"
+    const val FREE = "free"
+    const val WA_AUDIO = "waaudio"
+    const val WA_STICKERS = "waother"
+
+    val PHONE_KEYS = listOf(PHOTOS, VIDEOS, CALLS, DOCS, OTHER, TRASH, FREE)
+    val WA_KEYS = listOf(AutoRules.WA_PHOTOS, AutoRules.WA_VIDEOS, AutoRules.WA_VOICE, WA_AUDIO, AutoRules.WA_DOCS, WA_STICKERS)
+
+    val NAMES = mapOf(
+        PHOTOS to "Photos", VIDEOS to "Videos", CALLS to "Calls", DOCS to "Docs", OTHER to "Apps", TRASH to "Trash", FREE to "Free",
+        AutoRules.WA_PHOTOS to "Photos", AutoRules.WA_VIDEOS to "Videos", AutoRules.WA_VOICE to "Voice notes",
+        WA_AUDIO to "Audio", AutoRules.WA_DOCS to "Documents", WA_STICKERS to "Stickers", FileGroups.INSTALLERS to "Installer files",
+    )
+
+    /** WhatsApp's own names for its kinds of files. */
+    private val WA_KIND = mapOf(
+        "image" to AutoRules.WA_PHOTOS, "video" to AutoRules.WA_VIDEOS, "voice" to AutoRules.WA_VOICE,
+        "audio" to WA_AUDIO, "document" to AutoRules.WA_DOCS, "sticker" to WA_STICKERS,
+    )
+
+    /** The wheel part a WhatsApp file belongs to ("image" to WhatsApp photos). */
+    fun waKey(kind: String): String = WA_KIND[kind] ?: WA_STICKERS
+
+    fun color(key: String): Int = when (key) {
+        PHOTOS, AutoRules.WA_PHOTOS -> Ui.PHOTOS
+        VIDEOS, AutoRules.WA_VIDEOS -> Ui.VIDEOS
+        CALLS, WA_AUDIO -> Ui.AUDIO
+        DOCS, AutoRules.WA_VOICE -> Ui.DOCS
+        AutoRules.WA_DOCS -> Ui.SKY
+        TRASH -> Ui.TRASH
+        FREE -> Ui.FREE
+        else -> Ui.OTHER
+    }
+
+    fun icon(key: String): Int = when (key) {
+        PHOTOS, AutoRules.WA_PHOTOS -> R.drawable.ic_photo
+        VIDEOS, AutoRules.WA_VIDEOS -> R.drawable.ic_video
+        CALLS, WA_AUDIO, AutoRules.WA_VOICE -> R.drawable.ic_audio
+        DOCS, AutoRules.WA_DOCS -> R.drawable.ic_doc
+        WA_STICKERS -> R.drawable.ic_smile
+        TRASH -> R.drawable.ic_trash
+        else -> R.drawable.ic_apps
+    }
+
+    /** One file. [kind] is what the trash list says about it; [seen] is when it came to this phone. */
+    class Item(
+        val path: String, val size: Long, val modified: Long, val kind: String,
+        val seen: Long = modified, val id: Long = -1, val hash: String = "", val who: String? = null,
+        val camera: Boolean = false, val byMe: Boolean = false, val kept: Boolean = false,
+        val read: WaAuto.Read = WaAuto.Read.NOT_NEEDED,
+        /** What the AI says it is; empty until it has read the file. */
+        val tag: String = "",
+        /** "g:Family" or "p:Rahul", when known. */
+        val chat: String? = null,
+    ) {
+        /** On the memory card: shown, but not counted as phone storage and never moved (the trash is on the phone). */
+        val card: Boolean = FileGroups.onCard(path)
+        val file: File get() = File(path)
+        val name: String get() = path.substringAfterLast('/')
+    }
+
+    /** A file the next clean moves, and under which name it is listed. */
+    class Planned(val item: Item, val label: String, val color: Int)
+
+    class Snapshot(
+        /** Bytes per wheel part. */
+        val sizes: Map<String, Long>,
+        val total: Long,
+        /** Files per wheel part, newest first. */
+        val files: Map<String, List<Item>>,
+        val galleryTotal: Int = 0,
+        val catalog: List<Engine.Pick> = emptyList(),
+        val clips: List<Audio.Clip> = emptyList(),
+        val docs: List<Docs.Item> = emptyList(),
+        val wa: List<WhatsApp.WaFile> = emptyList(),
+    ) {
+        fun size(key: String) = sizes[key] ?: 0L
+        val used: Long get() = total - size(FREE)
+        val waTotal: Long get() = WA_KEYS.sumOf { size(it) }
+        val labeled: Int get() = catalog.count { it.labeled }
+
+        /** The same picture without files that were just moved, so lists are right before the next reading. */
+        fun without(gone: Set<String>, trashed: Long): Snapshot {
+            val left = files.mapValues { (_, l) -> l.filter { it.path !in gone } }
+            val s = HashMap(sizes)
+            for ((k, l) in files) s[k] = maxOf(0L, size(k) - l.filter { it.path in gone && !it.card }.sumOf { it.size })
+            s[TRASH] = size(TRASH) + trashed
+            val part = s.filterKeys { it in PHONE_KEYS && it != OTHER && it != FREE }.values.sum()
+            s[OTHER] = maxOf(0L, total - part - size(FREE))
+            return Snapshot(s, total, left, galleryTotal, catalog.filter { it.path !in gone }, clips.filter { it.path !in gone }, docs.filter { it.doc.path !in gone }, wa.filter { it.path !in gone })
+        }
+    }
+
+    // --------------------------------------------------------------- reading
+
+    private val WA_FOLDER = Regex("/WhatsApp( Business)?/Media/", RegexOption.IGNORE_CASE)
+    fun inWhatsApp(path: String) = WA_FOLDER.containsMatchIn(path)
+
+    /** Total and free space as the phone's Settings show them. */
+    private fun space(ctx: Context): Pair<Long, Long> = try {
+        val m = ctx.getSystemService(StorageStatsManager::class.java)
+        m.getTotalBytes(StorageManager.UUID_DEFAULT) to m.getFreeBytes(StorageManager.UUID_DEFAULT)
+    } catch (_: Exception) {
+        StatFs(Environment.getDataDirectory().path).let { it.totalBytes to it.availableBytes }
+    }
+
+    private fun photoRead(p: Engine.Pick?): WaAuto.Read = when {
+        p == null || !p.labeled -> WaAuto.Read.NOT_YET
+        Rules.PROTECTED.any { (p.scores[it] ?: 0.0) >= Rules.PROTECT_AT } -> WaAuto.Read.IMPORTANT
+        else -> WaAuto.Read.FINE
+    }
+
+    private fun docRead(l: Docs.Label?): WaAuto.Read =
+        if (l == null) WaAuto.Read.NOT_YET else if (l.important) WaAuto.Read.IMPORTANT else WaAuto.Read.FINE
+
+    /** Reads everything. Takes a few seconds on a full phone: never on the main thread. */
+    fun load(ctx: Context): Snapshot {
+        val kept = Rules.keptFiles(ctx)
+        val trash = Engine.trashRoot.absolutePath
+        fun <T> safe(what: String, none: T, work: () -> T): T = try { work() } catch (e: Exception) {
+            CleanLog.add("STORAGE: could not read $what (${e.javaClass.simpleName})"); none
+        }
+
+        // The slow parts do not depend on each other.
+        var imgs: List<Gallery.Img> = emptyList()
+        var cat: Pair<Int, List<Engine.Pick>> = 0 to emptyList()
+        var clips: List<Audio.Clip> = emptyList()
+        var docs: List<Docs.Item> = emptyList()
+        var wa: List<WhatsApp.WaFile> = emptyList()
+        var videos: List<Item> = emptyList()
+        var rest: Map<String, List<Item>> = emptyMap()
+        val jobs = listOf(
+            Thread { cat = safe("photos", 0 to emptyList()) { Engine.catalog(ctx) }; imgs = safe("photos", emptyList()) { Gallery.list(ctx) } },
+            Thread { clips = safe("audio", emptyList()) { Audio.scan(ctx).clips }; videos = safe("videos", emptyList()) { videos(ctx, kept) } },
+            Thread { rest = safe("other files", emptyMap()) { others(ctx, kept) } },
+            Thread { docs = safe("documents", emptyList()) { Docs.items(ctx, Docs.scan(ctx)) }; wa = safe("WhatsApp", emptyList()) { WhatsApp.files(ctx) } },
+        )
+        jobs.forEach { it.start() }
+        jobs.forEach { it.join() }
+
+        val pick = cat.second.associateBy { it.path }
+        val files = HashMap<String, List<Item>>()
+        files[PHOTOS] = imgs.filter { it.path.isNotBlank() && !it.path.startsWith(trash) && counts(it.path) && File(it.path).isFile }.map { im ->
+            val p = pick[im.path]
+            Item(
+                im.path, im.size, im.modified * 1000, p?.group ?: "photo", seen = maxOf(im.modified, im.added) * 1000, id = im.id, hash = p?.hash ?: "",
+                camera = Rules.folderKind(im.path) == Rules.CAMERA, kept = p?.kept == true || im.path in kept, read = photoRead(p),
+                tag = p?.group ?: "",
+            )
+        }.sortedByDescending { it.modified }
+        files[VIDEOS] = videos
+        files[CALLS] = clips.filter { it.kind == "call_recording" }.map {
+            Item(it.path, it.size, it.at, it.kind, seen = maxOf(it.modified, it.at), id = it.id, who = it.title, kept = it.path in kept)
+        }
+        files[DOCS] = docs.filter { counts(it.doc.path) }.map {
+            Item(it.doc.path, it.doc.size, it.doc.modified, it.kind, seen = maxOf(it.doc.modified, it.doc.added), id = it.doc.id, kept = it.doc.path in kept, read = docRead(it.label), tag = it.label?.kind ?: "")
+        }
+        files[FileGroups.INSTALLERS] = rest[FileGroups.INSTALLERS].orEmpty()
+        val docOf = docs.associateBy { it.doc.path }
+        val byKind = wa.groupBy { WA_KIND[it.kind] ?: WA_STICKERS }
+        for (key in WA_KEYS) files[key] = byKind[key].orEmpty().map { w ->
+            val p = pick[w.path]
+            Item(
+                w.path, w.size, w.modified, "whatsapp_${w.kind}", id = p?.id ?: -1, hash = p?.hash ?: "",
+                who = if (w.sent || w.sender == "You") "Sent by you" + (w.chat?.let { " to $it" } ?: "") else if (w.isGroup && w.sender != null) "${w.chat}: ${w.sender}" else w.chat,
+                byMe = w.sent || w.sender == "You", kept = p?.kept == true || w.path in kept,
+                tag = when (w.kind) { "image" -> p?.group; "document" -> docOf[w.path]?.label?.kind; else -> null } ?: FileGroups.untagged(w.kind, w.path, Docs.isDoc(w.file)),
+                chat = w.chat?.let { WaAuto.key(it, w.isGroup) },
+                read = when (w.kind) { "image" -> photoRead(p); "document" -> docRead(docOf[w.path]?.label); else -> WaAuto.Read.NOT_NEEDED },
+            )
+        }
+
+        val (total, free) = space(ctx)
+        val sizes = HashMap<String, Long>()
+        for ((k, l) in files) sizes[k] = l.filter { !it.card }.sumOf { it.size }
+        for (k in listOf(FileGroups.THUMBS, FileGroups.OTHER)) sizes[k] = rest[k].orEmpty().sumOf { it.size }
+        sizes[TRASH] = safe("trash", 0L) { Engine.trashSize().second }
+        sizes[FREE] = free
+        sizes[OTHER] = maxOf(0L, total - free - listOf(PHOTOS, VIDEOS, CALLS, DOCS, TRASH).sumOf { sizes[it] ?: 0L })
+        return Snapshot(sizes, total, files, cat.first, cat.second, clips, docs, wa).also { save(ctx, it) }
+    }
+
+    /** WhatsApp's files have their own wheel; an old copy of its folder on the memory card has not. */
+    private fun counts(path: String) = !inWhatsApp(path) || FileGroups.onCard(path)
+
+    /** Files on the phone that are no photo, video, audio or document: installers, picture cache and the rest. */
+    private fun others(ctx: Context, kept: Set<String>): Map<String, List<Item>> {
+        val out = ArrayList<Item>()
+        val trash = Engine.trashRoot.absolutePath
+        val c = MediaStore.Files.FileColumns.MEDIA_TYPE
+        ctx.contentResolver.query(
+            MediaStore.Files.getContentUri("external"),
+            arrayOf(MediaStore.Files.FileColumns._ID, MediaStore.Files.FileColumns.DATA, MediaStore.Files.FileColumns.SIZE, MediaStore.Files.FileColumns.DATE_MODIFIED, MediaStore.Files.FileColumns.DATE_ADDED),
+            "$c NOT IN (1, 2, 3) AND ${MediaStore.Files.FileColumns.SIZE} > 0", null, "${MediaStore.Files.FileColumns.DATE_MODIFIED} DESC",
+        )?.use { q ->
+            while (q.moveToNext()) {
+                val path = q.getString(1) ?: continue
+                if (path.startsWith(trash) || inWhatsApp(path) || FileGroups.onCard(path) || Docs.isDoc(File(path)) || !File(path).isFile) continue
+                val at = q.getLong(3) * 1000
+                out.add(Item(path, q.getLong(2), at, "installer", seen = maxOf(at, q.getLong(4) * 1000), id = q.getLong(0), kept = path in kept))
+            }
+        }
+        return out.groupBy { FileGroups.other(it.path) }
+    }
+
+    /** Videos outside WhatsApp and the trash, newest first. */
+    private fun videos(ctx: Context, kept: Set<String>): List<Item> {
+        val out = ArrayList<Item>()
+        val trash = Engine.trashRoot.absolutePath
+        ctx.contentResolver.query(
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+            arrayOf(MediaStore.Video.Media._ID, MediaStore.Video.Media.DATA, MediaStore.Video.Media.SIZE, MediaStore.Video.Media.DATE_MODIFIED, MediaStore.Video.Media.DATE_ADDED),
+            null, null, "${MediaStore.Video.Media.DATE_MODIFIED} DESC",
+        )?.use { c ->
+            while (c.moveToNext()) {
+                val path = c.getString(1) ?: continue
+                if (path.startsWith(trash) || !counts(path) || !File(path).isFile) continue
+                val at = c.getLong(3) * 1000
+                out.add(Item(path, c.getLong(2), at, "video", seen = maxOf(at, c.getLong(4) * 1000), id = c.getLong(0), camera = Rules.folderKind(path) == Rules.CAMERA, kept = path in kept))
+            }
+        }
+        return out
+    }
+
+    // The last sizes, so the wheels are filled the moment the app opens.
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("clean", Context.MODE_PRIVATE)
+
+    private fun save(ctx: Context, s: Snapshot) {
+        val o = JSONObject().put("total", s.total)
+        for ((k, v) in s.sizes) o.put(k, v)
+        prefs(ctx).edit().putString("stock_sizes", o.toString()).apply()
+    }
+
+    fun last(ctx: Context): Snapshot? = try {
+        prefs(ctx).getString("stock_sizes", null)?.let { t ->
+            val o = JSONObject(t)
+            Snapshot((PHONE_KEYS + WA_KEYS).associateWith { o.optLong(it) }, o.getLong("total"), emptyMap())
+        }
+    } catch (_: Exception) { null }
+
+    // ----------------------------------------------------------- auto rules
+
+    fun rules(ctx: Context): List<AutoRules.Rule> = AutoRules.decode(prefs(ctx).getString("auto_rules", null))
+
+    fun saveRules(ctx: Context, rules: List<AutoRules.Rule>) = prefs(ctx).edit().putString("auto_rules", AutoRules.encode(rules)).apply()
+
+    /** The files a rule would move now. The scheduled clean uses exactly this list. */
+    fun going(s: Snapshot, type: String, days: Int, now: Long = System.currentTimeMillis()): List<Item> =
+        s.files[type].orEmpty().filter { AutoRules.mayGo(days, if (it.seen <= 0) -1 else now - it.seen, it.camera, it.byMe, it.kept, it.read) && !it.card }
+
+    // ------------------------------------------------------- the next clean
+
+    /** Everything the next scheduled clean would move with today's switches, each file once. Not on the main thread. */
+    fun plan(ctx: Context, s: Snapshot): List<Planned> {
+        val out = LinkedHashMap<String, Planned>()
+        fun add(i: Item, label: String, color: Int) {
+            if (!i.camera && !i.card && Rules.folderKind(i.path) != Rules.CAMERA) out.putIfAbsent(i.path, Planned(i, label, color))
+        }
+        val on = Rules.load(ctx)
+        for (p in s.catalog) {
+            val kind = p.matches(on) ?: continue
+            add(Item(p.path, p.size, 0, kind, id = p.id, hash = p.hash), Engine.kindName(kind), Kinds.color(kind))
+        }
+        val kinds = Rules.fileKinds(ctx)
+        if (kinds.isNotEmpty()) {
+            val kept = Rules.keptFiles(ctx)
+            val now = System.currentTimeMillis()
+            for (c in s.clips) if (Rules.mayMoveFile(c.kind, kinds, false, now - c.modified, c.path in kept)) add(Item(c.path, c.size, c.at, c.kind, id = c.id), Engine.kindName(c.kind), Ui.AUDIO)
+            for (d in s.docs) {
+                val l = d.label ?: continue
+                if (Rules.mayMoveFile(d.kind, kinds, l.important, now - d.doc.modified, d.doc.path in kept)) add(Item(d.doc.path, d.doc.size, d.doc.modified, d.kind, id = d.doc.id), Engine.kindName(d.kind), Ui.DOCS)
+            }
+        }
+        val chats = WhatsApp.autoOn(ctx)
+        if (chats.isNotEmpty()) for (w in WhatsApp.autoPlan(ctx, s.wa, chats, s.catalog, s.docs).go) {
+            add(Item(w.path, w.size, w.modified, "whatsapp_${w.kind}"), w.chat ?: "WhatsApp", Ui.DOCS)
+        }
+        for (r in rules(ctx)) if (r.on) for (i in going(s, r.type, r.days)) add(i, (if (r.page == 1) "WhatsApp " else "") + AutoRules.NAMES[r.type], color(r.type))
+        return out.values.toList()
+    }
+}
+
+/** Icon and colour of each kind of photo the AI finds (design: Auto cleanup). */
+object Kinds {
+    fun color(kind: String): Int = when (kind) {
+        "wishes_greeting" -> Ui.AUDIO
+        "festival" -> Ui.VIDEOS
+        "god_religious" -> Ui.VIOLET
+        Rules.SCREENSHOT -> Ui.SKY
+        "meme_forward" -> Ui.TRASH
+        "food" -> android.graphics.Color.parseColor("#F97316")
+        "nature" -> Ui.DOCS
+        Rules.CAMERA, "f_photo" -> Ui.PHOTOS
+        FileGroups.SENT_PHOTO -> Ui.VIOLET
+        "f_video" -> Ui.VIDEOS
+        "f_audio" -> Ui.AUDIO
+        "f_apk" -> android.graphics.Color.parseColor("#0891B2")
+        "f_zip" -> android.graphics.Color.parseColor("#CA8A04")
+        "person_photo" -> android.graphics.Color.parseColor("#14B8A6")
+        "id_card" -> android.graphics.Color.parseColor("#DC2626")
+        "document" -> android.graphics.Color.parseColor("#2563EB")
+        else -> Ui.OTHER
+    }
+
+    fun icon(kind: String): Int = when (kind) {
+        "wishes_greeting" -> R.drawable.ic_sun
+        "festival" -> R.drawable.ic_gift
+        "god_religious" -> R.drawable.ic_lamp
+        Rules.SCREENSHOT -> R.drawable.ic_shot
+        "meme_forward" -> R.drawable.ic_smile
+        "food" -> R.drawable.ic_food
+        "nature" -> R.drawable.ic_leaf
+        Rules.CAMERA -> R.drawable.ic_camera
+        FileGroups.HIDDEN_PHOTO, "f_photo" -> R.drawable.ic_photo
+        "f_video" -> R.drawable.ic_video
+        "f_audio" -> R.drawable.ic_audio
+        "f_apk" -> R.drawable.ic_apps
+        "f_zip" -> R.drawable.ic_doc
+        "person_photo", FileGroups.SENT_PHOTO -> R.drawable.ic_person
+        "id_card" -> R.drawable.ic_card
+        "document" -> R.drawable.ic_doc
+        else -> R.drawable.ic_dots
+    }
+}
