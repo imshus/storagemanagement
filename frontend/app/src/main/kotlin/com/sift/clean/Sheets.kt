@@ -129,18 +129,22 @@ class Sheets(private val host: MainActivity) : Kit(host) {
         fun update() {
             val l = files().filter { !it.camera }
             paintButton(go, Style.DANGER, l.isNotEmpty())
-            go.text = if (l.isEmpty()) "Choose what to delete" else "Move ${Ui.count(l.size, "file")} to Trash · ${Ui.size(l.sumOf { it.size })}"
+            go.text = if (l.isEmpty()) "Choose what to delete" else "${toTrash(Ui.count(l.size, "file"))} · ${Ui.size(l.sumOf { it.size })}"
         }
         what = Seg(ctx, parts.map { k -> "${AutoRules.NAMES[k]} · ${Ui.size(Groups.items(s, k, null).filter { !it.camera }.sumOf { it.size })}" }, columns = 1, multi = true) { update() }
-        panel.addView(field("What to move to the Trash (select one or more)"), lp(l = 4, b = 6))
+        panel.addView(field("What to delete (select one or more)"), lp(l = 4, b = 6))
         panel.addView(what, lp(b = 6))
         panel.addView(link("Select everything") { what.chooseAll(); update() }, lp(WRAP, WRAP, b = 6))
-        panel.addView(field("Camera photos and videos always stay. Files stay in the Trash for 7 days, where you can restore them."), lp(l = 4, r = 4, b = 14))
+        panel.addView(field("Camera photos and videos always stay. " + if (Engine.direct(ctx)) "The files are deleted for good, without the Trash." else "Files stay in the Trash for 7 days, where you can restore them."), lp(l = 4, r = 4, b = 14))
         go.setOnClickListener {
             val l = files()
             val one = what.chosen().singleOrNull()?.let { Stock.fullName(parts[it]) }
             host.askMove(l, one ?: if (page == 1) "WhatsApp files" else "Files", all = true) { close() }
         }
+        if (Cloud.on(ctx)) panel.addView(button("Move to cloud instead") {
+            val l = files()
+            if (l.isEmpty()) host.toast("Choose something first") else Cloud.ask(host, l, { host.toast(it) }) { close() }
+        }, lp(b = 10))
         panel.addView(go)
         update()
         show()
@@ -157,7 +161,7 @@ class Sheets(private val host: MainActivity) : Kit(host) {
             title.text = "${fmt(on.size)} selected · ${Ui.size(on.sumOf { it.item.size })}"
             go.text = if (on.isEmpty()) "Keep all" else "Move to Trash"
         }
-        panel.addView(field("Untick what you want to keep. Swift will not clean those files again. Hold a picture to see it large."), lp(l = 4, r = 4, b = 12))
+        panel.addView(field("Untick what you want to keep. Swift will not clean those files again. Tap the eye to see a picture large or play a video."), lp(l = 4, r = 4, b = 12))
         val grid = GridView(ctx).apply {
             numColumns = 3
             horizontalSpacing = dp(8)
@@ -194,6 +198,10 @@ class Sheets(private val host: MainActivity) : Kit(host) {
                 addView(ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP }, FrameLayout.LayoutParams(MATCH, MATCH))
                 addView(text("", 11f, Color.WHITE, 600).oneLine().apply { setShadowLayer(dp(3).toFloat(), 0f, dp(1).toFloat(), 0x99000000.toInt()); setPadding(dp(8), 0, dp(8), dp(8)) }, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM))
                 addView(CheckDot(ctx, onPicture = true), FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.END).apply { setMargins(0, dp(7), dp(7), 0) })
+                // The eye: a finger-sized corner around a small round button.
+                addView(FrameLayout(ctx).apply {
+                    addView(FrameLayout(ctx).apply { background = Ui.shape(ctx, 0x99000000.toInt(), 999); addView(icon(R.drawable.ic_eye, Color.WHITE, 16)) }, FrameLayout.LayoutParams(dp(26), dp(26)).apply { setMargins(dp(6), dp(6), 0, 0) })
+                }, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP or Gravity.START))
             }
             sq.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(x.color, Color.argb(0x88, Color.red(x.color), Color.green(x.color), Color.blue(x.color)))).apply { cornerRadius = dp(16).toFloat() }
             val name = sq.getChildAt(0) as TextView
@@ -212,7 +220,9 @@ class Sheets(private val host: MainActivity) : Kit(host) {
                 paint()
                 changed()
             }
-            sq.setOnLongClickListener { host.view(l.map { it.item }, x.item, "Cleanup"); true }
+            fun look() = host.view(l.map { it.item }, x.item, "Cleanup")
+            sq.setOnLongClickListener { look(); true }
+            sq.getChildAt(4).apply { contentDescription = "Preview ${x.item.name}"; setOnClickListener { look() } }
             return sq
         }
     }

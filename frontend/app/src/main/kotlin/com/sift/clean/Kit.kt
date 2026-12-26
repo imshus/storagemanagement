@@ -24,7 +24,7 @@ import java.util.Date
 import java.util.Locale
 
 /** The button above the bottom bar ("Review next cleanup", "Move 3 to Trash"). */
-class Dock(val text: String, val enabled: Boolean = true, val action: () -> Unit = {})
+class Dock(val text: String, val enabled: Boolean = true, /** "To cloud" next to it, when these files can go there. */ val cloud: (() -> Unit)? = null, val action: () -> Unit = {})
 
 /** One page of the main screen. */
 interface Tab {
@@ -156,6 +156,16 @@ open class Kit(val ctx: Context) {
     fun row(list: LinearLayout, lead: View?, title: CharSequence, sub: CharSequence?, right: List<View> = emptyList(), onClick: (() -> Unit)? = null): Row {
         if (list.childCount > 0) list.addView(line(), LinearLayout.LayoutParams(MATCH, maxOf(1, dp(1))))
         return rowView(lead, title, sub, right, onClick).also { list.addView(it.root) }
+    }
+
+    /** "Move 3 to Trash", or "Delete 3" when files are deleted without the Trash. */
+    fun toTrash(what: String) = if (Engine.direct(ctx)) "Delete $what" else "Move $what to Trash"
+
+    /** "4.2 MB · 12 Dec": the first part stands out. */
+    fun lead(first: String, vararg rest: String?): CharSequence = android.text.SpannableStringBuilder(first).apply {
+        setSpan(android.text.style.ForegroundColorSpan(Ui.INK), 0, first.length, 0)
+        setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), 0, first.length, 0)
+        rest.forEach { if (!it.isNullOrEmpty()) append(" · ").append(it) }
     }
 
     /** The trash can at the end of a category: everything in it, after a question. */

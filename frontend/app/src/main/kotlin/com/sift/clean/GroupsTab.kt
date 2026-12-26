@@ -118,7 +118,7 @@ class GroupsTab(private val host: MainActivity) : Kit(host), Tab {
     override fun dock(): Dock? {
         val l = host.snap?.let { Groups.items(it, key, null) }.orEmpty()
         val can = l.filter { !it.camera }
-        return if (can.isEmpty()) null else Dock("Delete all ${Stock.inText(key)} · ${Ui.size(can.sumOf { it.size })}") { host.askMove(l, Stock.fullName(key), all = true) }
+        return if (can.isEmpty()) null else Dock("Delete all ${Stock.inText(key)} · ${Ui.size(can.sumOf { it.size })}", cloud = host.toCloud(l)) { host.askMove(l, Stock.fullName(key), all = true) }
     }
 
     private fun bind(h: GroupRow, g: Groups.Group) = h.show(

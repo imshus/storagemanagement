@@ -64,6 +64,17 @@ export function loadConfig() {
     // background and the phone picks their labels up with /v1/lookup.
     replyWithinMs: Math.max(5_000, num('CLASSIFY_REPLY_WITHIN_MS', 45_000)),
     maxThumbBytes: num('MAX_THUMB_BYTES', 1_500_000),
+    // "Move to cloud": off while CLOUD_DIR is empty. Needs a disk that stays (not a free
+    // Render service, whose files vanish on every restart) and a backup of that folder.
+    cloud: {
+      dir: str('CLOUD_DIR', undefined) && path.resolve(root, str('CLOUD_DIR')),
+      quotaBytes: num('CLOUD_GB_PER_USER', 5) * 1e9,
+      totalBytes: num('CLOUD_GB_TOTAL', 50) * 1e9,
+      minFreeBytes: num('CLOUD_KEEP_FREE_GB', 2) * 1e9,
+      maxFileBytes: num('CLOUD_MAX_FILE_GB', 2) * 1e9,
+      // Files come in parts of this size: nginx refuses bodies over 1 MB unless told otherwise.
+      chunkBytes: num('CLOUD_CHUNK_BYTES', 900_000),
+    },
   };
 }
 

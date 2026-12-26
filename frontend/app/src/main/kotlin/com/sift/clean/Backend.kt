@@ -6,12 +6,15 @@ import android.provider.Settings
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.FilterInputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
 /** Client for the Sift backend. The phone holds only a device token; the OpenAI key stays on the server. */
 object Backend {
-    class ApiException(val code: Int, message: String) : Exception(message)
+    /** [plain] is the server's own sentence, for the screen; [offset] where an upload goes on, or -1. */
+    class ApiException(val code: Int, message: String, val plain: String = message, val offset: Long = -1) : Exception(message)
 
     private class Body(val type: String, val bytes: ByteArray)
 
@@ -146,6 +149,35 @@ object Backend {
         authed(ctx, "POST", "/v1/events", json(JSONObject().put("events", events).toString()))
     }
 
+    /** "Move to cloud" (cloud.js on the server); [path] is what comes after /v1/cloud. */
+    fun cloud(ctx: Context, method: String, path: String, body: JSONObject? = null, bytes: ByteArray? = null): JSONObject =
+        JSONObject(authed(ctx, method, "/v1/cloud$path", body?.let { json(it.toString()) } ?: (bytes ?: if (method == "POST") ByteArray(0) else null)?.let { Body("application/octet-stream", it) }, readTimeoutMs = 3 * 60_000))
+
+    /** A file from the cloud, from byte [from] on. */
+    fun cloudOpen(ctx: Context, path: String, from: Long): InputStream {
+        val c = URL(serverUrl(ctx) + "/v1/cloud" + path).openConnection() as HttpURLConnection
+        c.connectTimeout = 15_000
+        c.readTimeout = 60_000
+        c.setRequestProperty("Authorization", "Bearer ${token(ctx)}")
+        c.setRequestProperty("Accept-Encoding", "identity")
+        if (from > 0) c.setRequestProperty("Range", "bytes=$from-")
+        val ok = if (from > 0) 206 else 200
+        if (c.responseCode != ok) try { throw problem(c, path) } finally { c.disconnect() }
+        return object : FilterInputStream(c.inputStream) {
+            override fun read(b: ByteArray, off: Int, len: Int): Int = `in`.read(b, off, len)
+            override fun close() { try { super.close() } finally { c.disconnect() } }
+        }
+    }
+
+    private fun problem(c: HttpURLConnection, path: String): ApiException {
+        val code = c.responseCode
+        val text = c.errorStream?.use { it.readBytes().toString(Charsets.UTF_8) } ?: ""
+        val j = try { JSONObject(text) } catch (_: Exception) { null }
+        // Proxy error pages (nginx 413/502/504) are HTML: keep just the title.
+        val msg = (j?.optString("error", text) ?: Regex("<title>(.*?)</title>", RegexOption.IGNORE_CASE).find(text)?.groupValues?.get(1) ?: text).take(300)
+        return ApiException(code, "HTTP $code from ${path.substringBefore('?')}: $msg", msg.ifEmpty { "The server answered with error $code" }, j?.optLong("offset", -1) ?: -1)
+    }
+
     /** Tokens and dollars spent on the LLM so far. */
     fun stats(ctx: Context): JSONObject = JSONObject(authed(ctx, "GET", "/v1/stats", null))
 
@@ -183,19 +215,8 @@ object Backend {
                 c.setFixedLengthStreamingMode(body.bytes.size)
                 c.outputStream.use { it.write(body.bytes) }
             }
-            val code = c.responseCode
-            val stream = if (code in 200..299) c.inputStream else c.errorStream
-            val text = stream?.use { it.readBytes().toString(Charsets.UTF_8) } ?: ""
-            if (code !in 200..299) {
-                val msg = try {
-                    JSONObject(text).optString("error", text)
-                } catch (_: Exception) {
-                    // Proxy error pages (nginx 413/502/504) are HTML: keep just the title.
-                    Regex("<title>(.*?)</title>", RegexOption.IGNORE_CASE).find(text)?.groupValues?.get(1) ?: text
-                }
-                throw ApiException(code, "HTTP $code from $path: ${msg.take(300)}")
-            }
-            return text
+            if (c.responseCode !in 200..299) throw problem(c, path)
+            return c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
         } finally {
             c.disconnect()
         }

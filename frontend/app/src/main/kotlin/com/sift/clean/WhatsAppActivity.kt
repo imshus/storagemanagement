@@ -222,6 +222,7 @@ class WhatsAppActivity : Activity() {
         foreverBtn = button("Delete forever", true) { confirmRemove(forever = true) }.apply {
             background = Ui.shape(this@WhatsAppActivity, Ui.BAD_FILL, 16)
         }.also { bottom.addView(it, weight()) }
+        root.addView(cloudBtn)
         root.addView(bottom)
         setContentView(root)
     }
@@ -612,6 +613,8 @@ class WhatsAppActivity : Activity() {
         selectionChanged()
     }
 
+    private val cloudBtn by lazy { Cloud.Button(this, { all.filter { it.path in selected }.map { item(it) } }) { load() } }
+
     private fun selectionChanged() {
         val sel = all.filter { it.path in selected }
         val known = all.count { it.known }
@@ -622,6 +625,7 @@ class WhatsAppActivity : Activity() {
         val move = forTrash()
         trashBtn.text = if (sel.isEmpty()) "Move all to trash (${move.size} · ${Ui.size(move.sumOf { it.size })})" else "Move to trash (${sel.size})"
         foreverBtn.text = "Delete forever (${sel.size})"
+        cloudBtn.update()
         val on = sel.isNotEmpty()
         trashBtn.isEnabled = move.isNotEmpty()
         foreverBtn.isEnabled = on
@@ -741,7 +745,7 @@ class WhatsAppActivity : Activity() {
             val row = convertView as? SwipeRow ?: makeRow(chatRow = false).let { r -> SwipeRow(this@WhatsAppActivity, r).apply { tag = r.tag } }
             val h = row.tag as Holder
             val w = shown[position]
-            row.bind(w.path, if (FileGroups.onCard(w.path)) null else ({ remove(w) }))
+            row.bind(w.path, w.name, if (FileGroups.onCard(w.path)) null else ({ remove(w) }))
             row.front.setOnClickListener { view(w) }
             row.front.setOnLongClickListener { details(w); true }
             h.check.isChecked = w.path in selected
@@ -754,8 +758,9 @@ class WhatsAppActivity : Activity() {
             h.third.text = "${WhatsApp.KINDS[w.kind]}  •  ${w.name}"
             // The picture when there is one; the kind label until it loads, and for files without a picture.
             Thumbs.into(this@WhatsAppActivity, h.img, w.path, -1, dp(72)) { there ->
-                h.img.visibility = if (there) View.VISIBLE else View.GONE
-                h.badge.visibility = if (there) View.GONE else View.VISIBLE
+                val pic = there || w.kind == "video" // a video has its play mark, with or without a picture
+                h.img.visibility = if (pic) View.VISIBLE else View.GONE
+                h.badge.visibility = if (pic) View.GONE else View.VISIBLE
             }
             return row
         }
@@ -764,7 +769,7 @@ class WhatsAppActivity : Activity() {
     /** "333 MB" on two lines, for the square in front of a chat. */
     private fun sizeBadge(bytes: Long) = Ui.size(bytes).replace(' ', '\n')
 
-    private fun makeRow(chatRow: Boolean, withSwitch: Boolean = false): View {
+    private fun makeRow(chatRow: Boolean, withSwitch: Boolean = false): LinearLayout {
         val r = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL

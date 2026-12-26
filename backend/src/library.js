@@ -146,7 +146,7 @@ export function rulesFor(settings) {
   return settings.kinds.map((k) => ({ category: k, action: 'trash', min_conf: settings.min_conf }));
 }
 
-export const EVENT_TYPES = ['trash', 'delete_forever', 'restore', 'trash_deleted', 'clean_run', 'scan'];
+export const EVENT_TYPES = ['trash', 'delete_forever', 'restore', 'trash_deleted', 'clean_run', 'scan', 'cloud'];
 const HASH_RE = /^[0-9a-f]{64}$/;
 
 /** Checks one history event from the app (what was removed, restored or deleted, and how much). */
@@ -191,6 +191,7 @@ export function historyTotals(events) {
     if (e.type === 'trash' || (e.type === 'clean_run' && !e.test_mode)) t.trashed += e.count;
     if (e.type === 'restore') t.restored += e.count;
     if (e.type === 'delete_forever' || e.type === 'trash_deleted') { t.deleted_forever += e.count; t.bytes_freed += e.bytes; }
+    if (e.type === 'cloud') t.bytes_freed += e.bytes; // moved to the cloud, see cloud.js
     if (e.type === 'clean_run') t.clean_runs++;
   }
   return t;

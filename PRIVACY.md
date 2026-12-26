@@ -1,6 +1,6 @@
 # Sift Clean: Privacy Policy
 
-Last updated: 25 December 2026
+Last updated: 26 December 2026
 
 Sift Clean ("the app") helps you clean your Android phone: it sorts photos, documents and audio, and moves the ones you choose to a trash folder on your phone. This policy explains what the app reads, what it sends, and what is kept.
 
@@ -9,9 +9,9 @@ Sift Clean ("the app") helps you clean your Android phone: it sorts photos, docu
 
 ## What stays on your phone
 
-These are read and processed on your phone only. They are never uploaded.
+These are read and processed on your phone only. They are never uploaded, with one exception: files you yourself send with **Move to cloud** (see below).
 
-- **Audio files and call recordings.** The app reads their names, sizes, lengths and dates to group them by person. Audio is never uploaded.
+- **Audio files and call recordings.** The app reads their names, sizes, lengths and dates to group them by person.
 - **WhatsApp files.** The app looks at files in the WhatsApp media folders (name, kind, size, date).
 - **WhatsApp notifications** (only in the build with the notification reader, and only after you turn on Notification access). The app reads the chat name, the sender's name and the kind of file ("Photo", "Voice message", a document's name) from WhatsApp notifications, to show who sent each new file. Message text is never saved. Notifications from other apps are ignored.
 - **Exported WhatsApp chats** that you share to the app. The app reads which file each person sent. Only the file name, chat name and sender are kept; the chat text is dropped after reading.
@@ -20,17 +20,28 @@ These are read and processed on your phone only. They are never uploaded.
 - **The size of each app** (optional, only after you allow Usage access). The app reads the names, kinds and sizes of installed apps to show what fills the phone. It does not read when or how you use them. The list is not saved and never uploaded.
 - **The trash folder** (`SiftTrash`), the app's local database and its settings.
 
-You can delete all of this by clearing the app's storage or uninstalling it. Files in `SiftTrash` are deleted after 7 days, or when you empty the trash.
+You can delete all of this by clearing the app's storage or uninstalling it. Files in `SiftTrash` are deleted after 7 days, or when you empty the trash. If you switch on "Delete without the Trash", files you delete are gone at once.
 
 ## What is sent to the Sift server
 
 The app connects to the Sift server (`phoneclean.amitaash.com`) to sort photos and documents with AI.
 
-- **Device registration:** a random install ID and the phone's maker and model (for example "OPPO CPH2213"). The server gives the phone a token; no account, name, email or phone number is asked for.
+- **Device registration:** a random install ID and the phone's maker and model (for example "OPPO CPH2213"). The server gives the phone a token. No account, name, email or phone number is asked for, unless you use Move to cloud.
 - **Photos you scan** (when you tap Scan; before each scheduled clean; and, after your first scan, new photos when you open the app): a small, reduced copy of each photo, its folder name, size and dimensions, and a fingerprint (hash) of the file. The server asks an AI model what kind of photo it is (for example "good morning wish", "screenshot", "festival greeting") and stores the result: the kind, a short caption, any words seen in the photo, and the fingerprint. **The photo copy itself is not stored.**
 - **Documents you sort** (when you tap Sort; and before each scheduled clean, but only if you switched on auto delete for documents or for a WhatsApp chat with documents and agreed that new documents are read): words read from the document on the phone (long numbers such as account or ID numbers are masked first, keeping only the last 4 digits), or, for a scanned page, a reduced image of the first page. The server stores only the result: the kind (for example "bill", "bank", "ID proof"), a short title and summary, and the fingerprint. **The document text and image are not stored.**
 - **Your clean settings:** how often to clean, which kinds to clean, and test mode.
 - **Clean history:** counts of files moved to trash, restored or deleted, their total size, their kinds and fingerprints. No file names or contents.
+
+### Move to cloud (optional)
+
+You can move files off your phone to your own space on the Sift server. This happens only for files you choose, after a question, and only once you have made a cloud account.
+
+- **What is sent:** the whole file, its name, folder, size, date and kind, and a small picture of it for the list. A file's name can contain a person's name or number (call recordings often do). Photos and videos can contain the place where they were taken.
+- **Your account:** your email address and a password. The password and the recovery code are stored only in a scrambled form (scrypt and SHA-256) that cannot be turned back. The email address is used to sign in; no mail is sent to it.
+- **How it is protected:** files travel over an encrypted connection (HTTPS). Only a phone signed in to your account can list or fetch them. They are **not** encrypted on the server, so the operator of the server could technically open them.
+- **What happens on your phone:** each file is deleted from the phone after the server has checked that its copy is complete.
+- **How long they are kept:** until you delete them in the app. An upload that was not finished is removed after 7 days. These files are not sent to the AI and not shared with anyone.
+- **Deleting everything:** Cloud, the menu at the top, **Delete account** removes the account and all its files at once. Without the app, write to the contact address above from the email address of the account.
 
 ### AI processing
 
@@ -39,7 +50,7 @@ To sort photos and documents, the server sends the reduced photo or the masked d
 ## What the app does not do
 
 - It does not sell or share your data with advertisers. There are no ads and no analytics or tracking libraries.
-- It does not upload your audio, call recordings, WhatsApp files, WhatsApp messages, contacts or the list of your apps.
+- It does not upload WhatsApp messages, contacts or the list of your apps. It does not upload your audio, call recordings, videos or WhatsApp files unless you send them with Move to cloud. (Photos and documents in WhatsApp folders are sorted by the AI like other photos and documents, as described above.)
 - It never deletes photos taken with the phone's camera, and the automatic clean never moves photos the AI recognises as ID cards or documents. It moves personal photos only from WhatsApp chats where you switch on auto delete.
 
 ## Automatic clean
@@ -57,10 +68,11 @@ The automatic clean is on from the start, and the app says so the first time it 
 - **Ignoring battery optimization** (optional): so the phone does not stop the scheduled clean.
 - **Notifications:** to tell you when a clean has run.
 - **Internet:** to reach the Sift server.
+- **Foreground service (data sync):** so a move to the cloud goes on when you leave the app. A notification shows it and can pause it.
 
 ## Keeping and deleting data
 
-Sorting results (kind, caption, title, fingerprint) are kept on the server so the same photo or document is not sent to the AI twice. To have your phone's data deleted from the server, write to the contact address above with the app's device ID (shown in Settings → Developer tools).
+Sorting results (kind, caption, title, fingerprint) are kept on the server so the same photo or document is not sent to the AI twice. To have your phone's data deleted from the server, write to the contact address above with the app's device ID (shown in Settings). Files in the cloud are kept until you delete them or your account, see Move to cloud.
 
 ## Children
 

@@ -15,11 +15,14 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import kotlin.math.abs
 
-/** A row of a list that is deleted by swiping it to the left. [front] is the row itself; it needs its own click listener. */
+/** A row of a list with a trash can at its end; swiping the row to the left does the same. [front] is the row itself; it needs its own click listener. */
 @SuppressLint("ViewConstructor")
-class SwipeRow(ctx: Context, val front: View) : FrameLayout(ctx) {
+class SwipeRow(ctx: Context, val front: LinearLayout) : FrameLayout(ctx) {
+    private val kit = Kit(ctx)
+    private val bin = kit.bin("") { if (!leaving && !dragging) leave() }
     private var key: Any? = null
     /** Null: this row cannot be deleted, so it does not move. */
     private var delete: (() -> Unit)? = null
@@ -39,12 +42,15 @@ class SwipeRow(ctx: Context, val front: View) : FrameLayout(ctx) {
     init {
         setWillNotDraw(false)
         addView(front, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        Kit(ctx).ripple(front)
+        kit.ripple(front)
+        front.addView(bin)
     }
 
-    /** Shows another file ([key]) in this row; the same file again leaves a swipe that is under way alone. */
-    fun bind(key: Any, delete: (() -> Unit)?) {
+    /** Shows another file ([key], called [name]) in this row; the same file again leaves a swipe that is under way alone. */
+    fun bind(key: Any, name: String, delete: (() -> Unit)?) {
         this.delete = delete
+        bin.visibility = if (delete == null) View.GONE else View.VISIBLE
+        bin.contentDescription = "Delete $name"
         if (key == this.key) return
         this.key = key
         removeCallbacks(back)
@@ -59,6 +65,17 @@ class SwipeRow(ctx: Context, val front: View) : FrameLayout(ctx) {
         val now = -x > width * FAR
         if (now != far) { far = now; if (dragging) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
         invalidate()
+    }
+
+    /** The row slides out, then the file goes. */
+    private fun leave() {
+        val go = delete ?: return
+        leaving = true
+        slide(-width.toFloat()) {
+            go()
+            // Still here after a moment: the file was not moved, or a question is open.
+            postDelayed(back, 900)
+        }
     }
 
     private fun slide(to: Float, done: () -> Unit = {}) {
@@ -121,16 +138,8 @@ class SwipeRow(ctx: Context, val front: View) : FrameLayout(ctx) {
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 speed?.computeCurrentVelocity(1000)
                 val quick = (speed?.xVelocity ?: 0f) < -Ui.dp(context, 700) && -front.translationX > Ui.dp(context, 40)
-                val go = delete
-                val leave = e.actionMasked == MotionEvent.ACTION_UP && (far || quick) && go != null
                 dragging = false
-                if (!leave) return true.also { slide(0f) }
-                leaving = true
-                slide(-width.toFloat()) {
-                    go()
-                    // Still here after a moment: the file was not moved, or a question is open.
-                    postDelayed(back, 900)
-                }
+                if (e.actionMasked == MotionEvent.ACTION_UP && (far || quick)) leave() else slide(0f)
             }
         }
         return true

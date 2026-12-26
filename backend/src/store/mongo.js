@@ -2,7 +2,7 @@
 // Collections: devices, labels, rules, llm_calls, settings, device_media (which photo
 // hashes are on each phone), device_kept (restored photos), events (clean history),
 // doc_labels (document kind, title and summary; never the document text).
-// No images are stored.
+// accounts and cloud_files ("Move to cloud", see cloud.js; the files themselves are on disk).
 import dns from 'node:dns';
 import { MongoClient } from 'mongodb';
 import { DOC_V } from '../documents.js';
@@ -64,6 +64,8 @@ export async function openMongoStore(cfg, { log = console.log } = {}) {
   const kept = db.collection('device_kept');
   const events = db.collection('events');
   const docLabels = db.collection('doc_labels');
+  const accounts = db.collection('accounts');
+  const cloudFiles = db.collection('cloud_files');
 
   await Promise.all([
     devices.createIndex({ token_hash: 1 }, { unique: true }),
@@ -76,7 +78,16 @@ export async function openMongoStore(cfg, { log = console.log } = {}) {
     labels.createIndex({ taxonomy_v: 1, updated_at: 1, hash: 1 }),
     docLabels.createIndex({ hash: 1, doc_v: 1 }, { unique: true }),
     calls.createIndex({ ts: 1 }),
+    accounts.createIndex({ email: 1 }, { unique: true }),
+    cloudFiles.createIndex({ account_id: 1, sha256: 1 }, { unique: true }),
+    cloudFiles.createIndex({ account_id: 1, state: 1, done_at: -1, _id: -1 }),
   ]);
+
+  const row = (d) => { if (!d) return null; const { _id, ...rest } = d; return { id: _id, ...rest }; };
+  /** Inserts [o]; false when its unique key is taken. */
+  const insert = async (to, { id, ...rest }) => {
+    try { await to.insertOne({ _id: id, ...rest }); return true; } catch (err) { if (err.code === 11000) return false; throw err; }
+  };
 
   const store = {
     kind: 'mongo',
@@ -92,7 +103,7 @@ export async function openMongoStore(cfg, { log = console.log } = {}) {
       return d ? { id: d._id, name: d.name } : null;
     },
     async rotateToken(id, tokenHash, name) {
-      await devices.updateOne({ _id: id }, { $set: { token_hash: tokenHash, name } });
+      await devices.updateOne({ _id: id }, { $set: { token_hash: tokenHash, name, account_id: null } });
     },
 
     async getSettings(deviceId) {
@@ -144,7 +155,7 @@ export async function openMongoStore(cfg, { log = console.log } = {}) {
     },
     async deviceByTokenHash(tokenHash) {
       const d = await devices.findOne({ token_hash: tokenHash });
-      return d ? { id: d._id, name: d.name } : null;
+      return d ? { id: d._id, name: d.name, account_id: d.account_id ?? null } : null;
     },
 
     async getLabel(hash) {
@@ -238,6 +249,40 @@ export async function openMongoStore(cfg, { log = console.log } = {}) {
         by_model: rows,
       };
     },
+
+    // ---- cloud (see cloud.js)
+    async addAccount(a) { return insert(accounts, a); },
+    async accountByEmail(email) { return row(await accounts.findOne({ email })); },
+    async accountById(id) { return row(await accounts.findOne({ _id: id })); },
+    async updateAccount(id, { pass, recovery }) { await accounts.updateOne({ _id: id }, { $set: { pass, recovery } }); },
+    async deleteAccount(id) {
+      await devices.updateMany({ account_id: id }, { $set: { account_id: null } });
+      await cloudFiles.deleteMany({ account_id: id });
+      await accounts.deleteOne({ _id: id });
+    },
+    async linkDevice(deviceId, accountId) { await devices.updateOne({ _id: deviceId }, { $set: { account_id: accountId } }); },
+    async unlinkDevices(accountId) { await devices.updateMany({ account_id: accountId }, { $set: { account_id: null } }); },
+    /** False when this account has the file already. */
+    async addCloudFile(f) { return insert(cloudFiles, f); },
+    async cloudFile(id) { return row(await cloudFiles.findOne({ _id: id })); },
+    async cloudFileByHash(accountId, sha256) { return row(await cloudFiles.findOne({ account_id: accountId, sha256 })); },
+    async updateCloudFile(id, patch) { await cloudFiles.updateOne({ _id: id }, { $set: patch }); },
+    async deleteCloudFile(id) { await cloudFiles.deleteOne({ _id: id }); },
+    async cloudFiles(accountId, before, limit) {
+      const q = { account_id: accountId, state: 'done' };
+      if (before) q.$or = [{ done_at: { $lt: before.at } }, { done_at: before.at, _id: { $lt: before.id } }];
+      return (await cloudFiles.find(q).sort({ done_at: -1, _id: -1 }).limit(limit).toArray()).map(row);
+    },
+    /** Of one account, or of all (null). "reserved" also counts uploads that are under way. */
+    async cloudUsage(accountId) {
+      const done = { $eq: ['$state', 'done'] };
+      const [r] = await cloudFiles.aggregate([
+        { $match: accountId ? { account_id: accountId } : {} },
+        { $group: { _id: null, files: { $sum: { $cond: [done, 1, 0] } }, bytes: { $sum: { $cond: [done, '$size', 0] } }, reserved: { $sum: '$size' } } },
+      ]).toArray();
+      return { files: r?.files ?? 0, bytes: r?.bytes ?? 0, reserved: r?.reserved ?? 0 };
+    },
+    async stalledUploads(before) { return (await cloudFiles.find({ state: 'up', updated_at: { $lt: before } }).toArray()).map(row); },
 
     /** Test helper: removes this database. Only used on throwaway test databases. */
     async dropDatabase() {

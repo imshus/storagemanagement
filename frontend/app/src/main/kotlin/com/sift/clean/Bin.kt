@@ -43,7 +43,7 @@ class Snack(from: Activity, root: FrameLayout, bottom: Int) {
     }
 }
 
-/** Moves single files to the Trash, with Undo: the Delete button of the viewer and the swipe in the lists. */
+/** Moves single files to the Trash, with Undo (or deletes them for good when the user chose that): the Delete button of the viewer and the swipe in the lists. */
 class Bin(private val from: Activity, val snack: Snack) {
     private var jobs = 0
     val busy: Boolean get() = jobs > 0
@@ -76,7 +76,21 @@ class Bin(private val from: Activity, val snack: Snack) {
                 }
             }
         }
-        if (f.read != WaAuto.Read.IMPORTANT) go() else AlertDialog.Builder(from)
+        if (Engine.direct(from)) {
+            AlertDialog.Builder(from)
+                .setTitle("Delete forever?")
+                .setMessage("${f.name}, ${Ui.size(f.size)}, will be deleted from the phone for good. This cannot be undone." +
+                    if (f.read == WaAuto.Read.IMPORTANT) "\n\nThis looks like an ID card, an important paper or a photo of a person." else "")
+                .setPositiveButton("Delete forever") { _, _ ->
+                    work({ Engine.deleteChosen(from.applicationContext, listOf(f.file to f.kind), what) }) { b ->
+                        if (b.moved == 0) return@work snack.show("This file could not be deleted")
+                        gone(b)
+                        snack.show("Deleted for good")
+                    }
+                }
+                .setNeutralButton("Move to Trash") { _, _ -> go() }
+                .setNegativeButton("Cancel", null).show()
+        } else if (f.read != WaAuto.Read.IMPORTANT) go() else AlertDialog.Builder(from)
             .setTitle("Move to Trash?")
             .setMessage("${f.name}\n\nThis looks like an ID card, an important paper or a photo of a person. You can restore it for 7 days.")
             .setPositiveButton("Move to Trash") { _, _ -> go() }

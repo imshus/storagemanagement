@@ -69,8 +69,9 @@ class MainActivity : Activity() {
     private lateinit var title: TextView
     private lateinit var back: View
     private lateinit var badge: TextView
-    private lateinit var dockBox: FrameLayout
+    private lateinit var dockBox: LinearLayout
     private lateinit var dockButton: TextView
+    private lateinit var dockCloud: TextView
     private lateinit var loading: View
     private lateinit var toastBox: LinearLayout
     private lateinit var toastText: TextView
@@ -122,7 +123,12 @@ class MainActivity : Activity() {
         for (t in all.values) { t.view.visibility = View.GONE; content.addView(t.view, FrameLayout.LayoutParams(MATCH, MATCH)) }
 
         dockButton = kit.button("", Kit.Style.PRIMARY) {}
-        dockBox = FrameLayout(this).apply { setPadding(dp(16), dp(10), dp(16), dp(8)); addView(dockButton, FrameLayout.LayoutParams(MATCH, WRAP)) }
+        dockCloud = kit.button("To cloud") {}
+        dockBox = kit.across().apply {
+            setPadding(dp(16), dp(10), dp(16), dp(8))
+            addView(dockCloud, LinearLayout.LayoutParams(WRAP, WRAP).apply { rightMargin = dp(10) })
+            addView(dockButton, LinearLayout.LayoutParams(0, WRAP, 1f))
+        }
         column.addView(dockBox)
         column.addView(buildNav())
 
@@ -311,6 +317,8 @@ class MainActivity : Activity() {
         dockButton.text = d.text
         kit.paintButton(dockButton, Kit.Style.PRIMARY, d.enabled)
         dockButton.setOnClickListener { d.action() }
+        dockCloud.visibility = if (d.cloud == null) View.GONE else View.VISIBLE
+        dockCloud.setOnClickListener { d.cloud?.invoke() }
     }
 
     private fun showBell() {
@@ -356,6 +364,7 @@ class MainActivity : Activity() {
                 // Settings that came back from the server are the user's own: a kind switched off stays off.
                 if (autoNow && !restored) ServerSync.pushSettings(app)
                 ServerSync.flush(app)
+                try { Cloud.check(app) } catch (e: Exception) { CleanLog.add("CLOUD: not asked (${e.javaClass.simpleName}: ${e.message})") }
                 runOnUiThread { if (!isDestroyed) { home.showSchedule(); home.showCats(); tabs[Page.SETTINGS]?.update(); replan() } }
             } catch (e: Exception) {
                 CleanLog.add("server not reachable yet (${e.javaClass.simpleName}: ${e.message}); will retry on scan")
@@ -395,11 +404,20 @@ class MainActivity : Activity() {
             .show()
     }
 
+    /** Files left for the cloud, or the account changed. */
+    private val cloudTold = { gone: Set<String> ->
+        home.showCloud()
+        dockChanged()
+        Cloud.note?.let { if (gone.isNotEmpty()) toast(it) }
+        if (gone.isNotEmpty()) refresh()
+    }
+
     override fun onStart() {
         super.onStart()
         Feed.onChange = { showBell(); if (page == Page.ACTIVITY) activity.show() }
         Scans.onChange = { ended -> home.showScans(); if (ended) refresh() else dockChanged() }
         Cleaner.onDone = { home.showSchedule(); refresh() }
+        Cloud.listeners.add(cloudTold)
         // Puts the alarm back if the phone dropped it. A run that was missed is made up for now.
         if (allFiles() && Scheduler.ensure(this) && !Cleaner.running) Cleaner.start(this, late = true)
     }
@@ -408,6 +426,7 @@ class MainActivity : Activity() {
         Feed.onChange = null
         Scans.onChange = null
         Cleaner.onDone = null
+        Cloud.listeners.remove(cloudTold)
         Feed.open = false
         super.onStop()
     }
@@ -422,6 +441,7 @@ class MainActivity : Activity() {
             snap?.let { numbers(it.without(gone.keys, gone.values.sum()), plan?.filter { p -> p.item.path !in gone }) }
         }
         tabs[page]?.shown()
+        home.showCloud()
         showBell()
         refresh()
         // Back from the All files access page: ask once for what is left (notifications).
@@ -526,14 +546,25 @@ class MainActivity : Activity() {
         if (can.isEmpty()) return toast(if (files.isEmpty()) "Nothing to delete" else if (files.any { it.camera }) "Camera files are always kept" else "Files on the SD card cannot go to the Trash")
         val normal = can.filter { it.read != WaAuto.Read.IMPORTANT }
         val risky = can.size - normal.size
-        fun go(l: List<Stock.Item>) { move(l, what); done() }
-        if (!all && risky == 0) return go(can)
-        val msg = StringBuilder("${Ui.size(can.sumOf { it.size })} goes to the Trash. You can restore it for 7 days; then it is deleted for good.")
+        fun go(l: List<Stock.Item>, forever: Boolean = false) { move(l, what, forever = forever); done() }
+        val direct = Engine.direct(this)
+        if (!direct && !all && risky == 0) return go(can)
+        val size = Ui.size(can.sumOf { it.size })
+        val msg = StringBuilder(if (direct) "$size will be deleted from the phone for good. This cannot be undone." else "$size goes to the Trash. You can restore it for 7 days; then it is deleted for good.")
         if (risky > 0) msg.append("\n\n${Ui.count(risky, "file")} of these look like ID cards, important papers or photos of people.")
         val unread = can.count { it.read == WaAuto.Read.NOT_YET }
         if (unread > 0) msg.append("\n\nThe AI has not read ${Ui.count(unread, "file")} yet, so Swift cannot tell if they are important.")
         val camera = files.count { it.camera }
         if (camera > 0) msg.append("\n\n${Ui.count(camera, "camera file")} will stay.")
+        if (direct) {
+            AlertDialog.Builder(this)
+                .setTitle((if (name != null) "$name: delete" else "Delete") + " ${if (all && can.size > 1) "all " else ""}${Ui.count(can.size, "file")} forever?")
+                .setMessage(msg.toString())
+                .setPositiveButton("Delete forever") { _, _ -> go(can, forever = true) }
+                .setNeutralButton("Move to Trash") { _, _ -> go(can) }
+                .setNegativeButton("Cancel", null).show()
+            return
+        }
         val b = AlertDialog.Builder(this)
             .setTitle((if (name != null) "$name: move" else "Move") + " ${if (all && can.size > 1) "all " else ""}${Ui.count(can.size, "file")} to Trash?")
             .setMessage(msg.toString())
@@ -543,20 +574,25 @@ class MainActivity : Activity() {
         b.show()
     }
 
-    /** Moves files to the trash at once and offers Undo. [keep]: files the automatic clean must leave alone from now on. */
-    fun move(items: List<Stock.Item>, what: String, keep: List<Stock.Item> = emptyList()) {
+    /** What the "To cloud" button of a page does; null when none of its files can go there. */
+    fun toCloud(files: List<Stock.Item>, done: () -> Unit = {}): (() -> Unit)? =
+        if (Cloud.offers(this, files)) ({ Cloud.ask(this, files, { toast(it) }, done) }) else null
+
+    /** Moves files to the trash at once and offers Undo, or deletes them for good ([forever]). [keep]: files the automatic clean must leave alone from now on. */
+    fun move(items: List<Stock.Item>, what: String, keep: List<Stock.Item> = emptyList(), forever: Boolean = false) {
         val old = snap
         val oldPlan = plan
         val kept = keep.mapTo(HashSet()) { it.path }
         work({
             Engine.keep(this, keep)
-            if (items.isEmpty()) null else Engine.moveChosen(this, items.map { it.file to it.kind }, what)
+            if (items.isEmpty()) null else items.map { it.file to it.kind }.let { if (forever) Engine.deleteChosen(this, it, what) else Engine.moveChosen(this, it, what) }
         }) { b ->
             if (reading) readAgain = true // that reading still has the moved files
             val gone = b?.items.orEmpty().mapTo(HashSet()) { it.orig }
             if (old != null) numbers(old.without(gone, b?.bytes ?: 0), oldPlan?.filter { it.item.path !in gone && it.item.path !in kept })
             if (b == null) { toast("${Ui.count(kept.size, "file")} kept"); return@work refresh() }
             val text = "${Ui.count(b.moved, "item")} moved to Trash" + if (b.failed > 0) ", ${b.failed} could not be moved" else ""
+            if (forever) return@work toast("${Ui.count(b.moved, "item")} deleted, ${Ui.size(b.bytes)} freed" + if (b.failed > 0) ". ${b.failed} could not be deleted" else "")
             if (b.moved == 0) return@work toast(text)
             toast(text, "Undo") {
                 work({ Engine.restoreItems(this, b.items, keep = false) }) { (n, failed) ->

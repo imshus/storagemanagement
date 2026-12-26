@@ -136,6 +136,7 @@ class DocumentsActivity : Activity() {
         foreverBtn = button("Delete forever", true) { confirmForever() }.apply {
             background = Ui.shape(this@DocumentsActivity, Ui.BAD_FILL, 16)
         }.also { bottom.addView(it, weight()) }
+        root.addView(cloudBtn)
         root.addView(bottom)
 
         setContentView(root)
@@ -237,6 +238,8 @@ class DocumentsActivity : Activity() {
         selectionChanged()
     }
 
+    private val cloudBtn by lazy { Cloud.Button(this, { all.filter { it.doc.path in selected }.map { Stock.ofDoc(it) } }) { load() } }
+
     private fun selectionChanged() {
         val sel = selectedItems()
         val unsorted = all.count { it.label == null }
@@ -248,6 +251,7 @@ class DocumentsActivity : Activity() {
         val move = forTrash()
         trashBtn.text = if (sel.isEmpty()) "Move all to trash (${move.size})" else "Move to trash (${sel.size})"
         foreverBtn.text = "Delete forever (${sel.size})"
+        cloudBtn.update()
         val on = sel.isNotEmpty() && !Docs.isRunning()
         trashBtn.isEnabled = move.isNotEmpty() && !Docs.isRunning()
         foreverBtn.isEnabled = on
@@ -394,7 +398,7 @@ class DocumentsActivity : Activity() {
             val h = row.tag as Holder
             val item = shown[position]
             val d = item.doc
-            row.bind(d.path, if (FileGroups.onCard(d.path)) null else ({ remove(item) }))
+            row.bind(d.path, d.name, if (FileGroups.onCard(d.path)) null else ({ remove(item) }))
             row.front.setOnClickListener { view(item) }
             row.front.setOnLongClickListener { details(item); true }
             h.check.isChecked = d.path in selected

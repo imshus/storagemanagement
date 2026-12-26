@@ -1,11 +1,15 @@
 // Sift backend: classifies gallery thumbnails with an LLM and stores labels and
-// rules. The phone does all moving and deleting; this server never sees full
-// images and never stores thumbnails.
+// rules. The phone does all moving and deleting. Classifying never sees full images and
+// stores no thumbnails; only files that a signed-in user moves to the cloud are kept
+// (cloud.js, off unless CLOUD_DIR is set).
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { mkdir } from 'node:fs/promises';
 import http from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { createClassifier } from './classifier.js';
+import { createCloud } from './cloud.js';
 import { checkConfig, loadConfig } from './config.js';
+import { HttpError, readBody, readJson, send } from './http.js';
 import { openStore } from './store/index.js';
 import { createProvider } from './providers/index.js';
 import { CATEGORIES, TAXONOMY_V } from './taxonomy.js';
@@ -15,43 +19,8 @@ import {
   validateEvent, validateSettings,
 } from './library.js';
 
-class HttpError extends Error {
-  constructor(status, message) {
-    super(message);
-    this.status = status;
-  }
-}
-
 const HASH_RE = /^[0-9a-f]{64}$/;
 const sha256 = (s) => createHash('sha256').update(s).digest();
-
-function send(res, status, body) {
-  const data = JSON.stringify(body);
-  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(data) });
-  res.end(data);
-}
-
-async function readBody(req, limit) {
-  const declared = Number(req.headers['content-length'] ?? 0);
-  if (declared > limit) throw new HttpError(413, `body larger than ${limit} bytes`);
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of req) {
-    size += chunk.length;
-    if (size > limit) throw new HttpError(413, `body larger than ${limit} bytes`);
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks);
-}
-
-async function readJson(req, limit = 2_000_000) {
-  const buf = await readBody(req, limit);
-  try {
-    return JSON.parse(buf.toString('utf8'));
-  } catch {
-    throw new HttpError(400, 'body is not valid JSON');
-  }
-}
 
 async function readMultipart(req, limit) {
   const type = req.headers['content-type'] ?? '';
@@ -134,7 +103,7 @@ function checked(fn) {
   }
 }
 
-export function createApp({ config, db, provider, log = console.log }) {
+export function createApp({ config, db, provider, cloud = createCloud({ config, db }), log = console.log }) {
   const classifier = createClassifier({ db, provider, config });
 
   async function settingsOf(deviceId) {
@@ -166,7 +135,7 @@ export function createApp({ config, db, provider, log = console.log }) {
     'GET /health': async (req, res) =>
       send(res, 200, {
         ok: true, provider: provider.name, model: provider.model, store: db.kind, taxonomy_v: TAXONOMY_V, categories: CATEGORIES,
-        doc_v: DOC_V, doc_kinds: DOC_KINDS,
+        doc_v: DOC_V, doc_kinds: DOC_KINDS, cloud: cloud.info,
       }),
 
     'POST /v1/devices/register': async (req, res) => {
@@ -387,14 +356,14 @@ export function createApp({ config, db, provider, log = console.log }) {
   return async function handle(req, res) {
     const t0 = Date.now();
     const url = new URL(req.url, 'http://local');
-    const route = routes[`${req.method} ${url.pathname}`];
+    const route = /^\/v1\/cloud(\/|$)/.test(url.pathname) ? authed(cloud.handle) : routes[`${req.method} ${url.pathname}`];
     try {
       if (!route) throw new HttpError(404, `no route for ${req.method} ${url.pathname}`);
       await route(req, res, url);
     } catch (err) {
       const status = err instanceof HttpError ? err.status : 500;
       if (status === 500) log(`ERROR ${req.method} ${url.pathname}: ${err.stack ?? err}`);
-      if (!res.headersSent) send(res, status, { error: status === 500 ? 'internal error' : err.message });
+      if (!res.headersSent) send(res, status, { error: status === 500 ? 'internal error' : err.message, ...err.extra });
       // Stop reading an oversized upload instead of draining it.
       if (status === 413) req.destroy();
     } finally {
@@ -406,7 +375,14 @@ export function createApp({ config, db, provider, log = console.log }) {
 export async function startServer(config, { log = console.log } = {}) {
   const db = await openStore(config, { log });
   const provider = createProvider(config);
-  const server = http.createServer(createApp({ config, db, provider, log }));
+  const cloud = createCloud({ config, db, log });
+  if (cloud.on) {
+    await mkdir(config.cloud.dir, { recursive: true, mode: 0o700 });
+    const sweep = () => cloud.sweep().catch((err) => log(`cloud: cleaning up failed: ${err.message}`));
+    await sweep();
+    setInterval(sweep, 12 * 3600_000).unref();
+  }
+  const server = http.createServer(createApp({ config, db, provider, cloud, log }));
   // A classify call with 50 images can take a few minutes.
   server.requestTimeout = 10 * 60_000;
   server.on('close', () => db.close());

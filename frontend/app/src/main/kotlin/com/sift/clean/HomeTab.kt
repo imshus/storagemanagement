@@ -104,6 +104,7 @@ class HomeTab(private val host: MainActivity) : Kit(host), Tab {
     /** Categories without files are hidden until this is tapped. */
     private var showEmpty = false
     private var photoScan: Row? = null
+    private var cloudRow: Row? = null
     private var unreadRow: Row? = null
     private var docScan: Row? = null
 
@@ -394,6 +395,8 @@ class HomeTab(private val host: MainActivity) : Kit(host), Tab {
             docScan = row(more, badge(R.drawable.ic_doc, Ui.ACCENT, Ui.SOFT), "Sort documents with AI", "", listOf(pill("Sort") { host.scanDocs() }))
             showScans()
             deleteRow(s)
+            cloudRow = if (!Cloud.on(ctx)) null else row(more, badge(R.drawable.ic_cloud, Ui.ACCENT, Ui.SOFT), "Cloud", "", listOf(arrow())) { ctx.startActivity(Intent(ctx, CloudActivity::class.java)) }
+            showCloud()
             val cam = s?.catalog?.count { it.isCamera } ?: 0
             if (s == null || cam > 0) row(more, badge(R.drawable.ic_camera, Ui.GOOD), "Camera", if (s == null) "Never cleaned" else "${Ui.count(cam, "photo")} · never cleaned", listOf(arrow())) { host.openPhotos(Rules.CAMERA) }
             row(more, badge(R.drawable.ic_photo, Ui.PHOTOS), "All photos", if (s == null) "By kind, with search in the text" else "${Ui.count(s.catalog.size, "photo")} · by kind, with search", listOf(arrow())) { host.openPhotos(null) }
@@ -416,6 +419,24 @@ class HomeTab(private val host: MainActivity) : Kit(host), Tab {
             }
         }
     }
+
+    /** The Cloud row: how a move is going, or what is there. */
+    fun showCloud() {
+        if (pager.page == 0 && Cloud.on(ctx) != (cloudRow != null) && host.snap != null) return showMore()
+        val r = cloudRow ?: return
+        val left = Cloud.left(ctx)
+        val p = Cloud.now
+        r.sub.text = when {
+            p != null -> "${if (p.back) "Bringing back" else "Moving"} ${fmt(p.at)} of ${fmt(p.of)} · ${p.percent}%"
+            Cloud.email(ctx) == null -> "Move files off this phone. Sign in once"
+            left > 0 -> "${Ui.count(left, "file")} waiting"
+            else -> "${Ui.count(Cloud.count(ctx), "file")} · ${Ui.size(Cloud.used(ctx))} of ${Ui.size(Cloud.quota(ctx))}"
+        }
+        // Counts on while something is moving and this page is there.
+        more.removeCallbacks(cloudTick)
+        if (Cloud.running) more.postDelayed(cloudTick, 1000)
+    }
+    private val cloudTick = Runnable { if (more.isShown) showCloud() }
 
     private fun deleteRow(s: Stock.Snapshot?) {
         if (s == null) return

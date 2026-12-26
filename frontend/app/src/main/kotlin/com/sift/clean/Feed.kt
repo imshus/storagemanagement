@@ -68,6 +68,7 @@ object Feed {
             "restore" -> add(ctx, "check", "$items restored", note)
             "trash_deleted" -> add(ctx, "trash", "$items deleted for good", if (size != null) "$size freed" else "")
             "delete_forever" -> add(ctx, "trash", "$items deleted for good", if (size != null) "$size freed" else "")
+            "cloud" -> add(ctx, "cloud", "$items moved to the cloud", if (size != null) "$size freed on this phone" else "")
             "scan" -> add(ctx, "scan", "${Ui.count(count, "photo")} read by the AI")
         }
     }
@@ -77,6 +78,7 @@ object Feed {
         "check" -> R.drawable.ic_check
         "gear" -> R.drawable.ic_gear
         "scan" -> R.drawable.ic_scan
+        "cloud" -> R.drawable.ic_cloud
         else -> R.drawable.ic_trash
     }
 }

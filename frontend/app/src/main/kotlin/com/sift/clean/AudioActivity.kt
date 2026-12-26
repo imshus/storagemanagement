@@ -214,6 +214,7 @@ class AudioActivity : Activity() {
         foreverBtn = button("Delete forever", true) { confirmForever() }.apply {
             background = Ui.shape(this@AudioActivity, Ui.BAD_FILL, 16)
         }.also { bottom.addView(it, weight()) }
+        root.addView(cloudBtn)
         root.addView(bottom)
 
         setContentView(root)
@@ -457,6 +458,8 @@ class AudioActivity : Activity() {
         selectionChanged()
     }
 
+    private val cloudBtn by lazy { Cloud.Button(this, { selectedClips().map { Stock.ofClip(it) } }) { load() } }
+
     private fun selectionChanged() {
         val sel = selectedClips()
         val dur = shown.sumOf { it.durationMs }
@@ -466,6 +469,7 @@ class AudioActivity : Activity() {
         val move = forTrash()
         trashBtn.text = if (sel.isEmpty()) "Move all to trash (${move.size})" else "Move to trash (${sel.size})"
         foreverBtn.text = "Delete forever (${sel.size})"
+        cloudBtn.update()
         val on = sel.isNotEmpty()
         trashBtn.isEnabled = move.isNotEmpty()
         foreverBtn.isEnabled = on
@@ -612,7 +616,7 @@ class AudioActivity : Activity() {
             val row = convertView as? SwipeRow ?: makeRow()
             val h = row.tag as Holder
             val c = shown[position]
-            row.bind(c.path, if (FileGroups.onCard(c.path)) null else ({ remove(c) }))
+            row.bind(c.path, c.title, if (FileGroups.onCard(c.path)) null else ({ remove(c) }))
             row.front.setOnClickListener { toggle(c) }
             row.front.setOnLongClickListener { details(c); true }
             h.path = c.path

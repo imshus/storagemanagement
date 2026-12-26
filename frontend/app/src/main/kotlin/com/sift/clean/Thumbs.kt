@@ -22,7 +22,7 @@ object Thumbs {
     }
     private val sizes = java.util.concurrent.CopyOnWriteArraySet<Int>()
     private val IMAGE = setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "bmp", "avif")
-    private val VIDEO = setOf("mp4", "3gp", "mkv", "webm", "mov", "avi", "m4v")
+    private val VIDEO = setOf("mp4", "3gp", "3g2", "mkv", "webm", "mov", "avi", "m4v", "mpg", "mpeg", "ts", "mts", "m2ts", "flv", "wmv")
 
     private fun ext(path: String) = path.substringAfterLast('.', "").lowercase(Locale.ROOT)
     fun isVideo(path: String) = ext(path) in VIDEO

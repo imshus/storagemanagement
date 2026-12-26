@@ -61,7 +61,7 @@ class KindsTab(private val host: MainActivity, private val docs: Boolean) : Kit(
 
     override fun dock(): Dock? {
         val can = files().filter { !it.card }
-        return if (can.isEmpty()) null else Dock("Delete all ${if (docs) "documents" else "audio"} · ${Ui.size(can.sumOf { it.size })}") { host.askMove(files(), title, all = true) }
+        return if (can.isEmpty()) null else Dock("Delete all ${if (docs) "documents" else "audio"} · ${Ui.size(can.sumOf { it.size })}", cloud = host.toCloud(can)) { host.askMove(files(), title, all = true) }
     }
 
     override fun update() {
@@ -151,6 +151,8 @@ class SettingsTab(private val host: MainActivity) : Kit(host), Tab {
     private val perms = ArrayList<Perm>()
     private val conf = text("", 14f, Ui.ACCENT, 700)
     private val test = Toggle(ctx)
+    private val direct = Toggle(ctx)
+    private val cloud: Row
     private val device = text("", 12f, Ui.MUTED)
 
     init {
@@ -180,6 +182,14 @@ class SettingsTab(private val host: MainActivity) : Kit(host), Tab {
             ServerSync.pushSettings(ctx)
         }
         row(c, null, "Test mode", "The scheduled clean only logs what it would remove", listOf(test))
+
+        head(body, "Deleting")
+        direct.contentDescription = "Delete without the Trash"
+        direct.onChange = { on -> Engine.setDirect(ctx, on) }
+        row(list(body), null, "Delete without the Trash", "Frees the space at once. Swift asks first, because it cannot be undone. The automatic clean still uses the Trash.", listOf(direct)).sub.apply { isSingleLine = false }
+
+        head(body, "Cloud")
+        cloud = row(list(body), badge(R.drawable.ic_cloud, Ui.ACCENT, Ui.SOFT), "Move to cloud", "", listOf(arrow())) { start(Intent(ctx, CloudActivity::class.java)) }
 
         head(body, "Privacy")
         body.addView(button("Privacy policy") {
@@ -212,6 +222,8 @@ class SettingsTab(private val host: MainActivity) : Kit(host), Tab {
         }
         conf.text = "${ServerSync.minConfPct(ctx)}%"
         test.checked = Rules.dryRun(ctx)
+        direct.checked = Engine.direct(ctx)
+        cloud.sub.text = if (!Cloud.on(ctx)) "Not available on the server yet" else Cloud.email(ctx) ?: "Sign in to move files off this phone"
         val id = prefs().getString("device_id", null)
         device.text = "Device ID: ${id ?: "not registered yet"}\nGive this ID when asking for this phone's data to be deleted from the server."
     }

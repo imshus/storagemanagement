@@ -117,7 +117,13 @@ class ViewerActivity : Activity() {
 
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK); fitsSystemWindows = true }
         pager = SwipePager(this, { Cell() }, { c, i -> c.fill(on.files[i]) }, { c, dir -> if (dir == 0) !c.canPush else c.zoom.visibility == View.VISIBLE && c.zoom.canPan(dir) })
-        pager.onPage = { i -> on.at = i; pager.each { if (it !== pager.current) it.stop() }; titles() }
+        pager.onPage = { i ->
+            val swiped = i != on.at
+            on.at = i
+            pager.each { if (it !== pager.current) it.stop() }
+            titles()
+            if (swiped) pager.current.play(listen = false) // the next video starts too
+        }
         root.addView(pager, FrameLayout.LayoutParams(MATCH, MATCH))
         top = buildTop()
         root.addView(top, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.TOP))
@@ -143,6 +149,14 @@ class ViewerActivity : Activity() {
 
     private fun say(msg: String) = bin.snack.show(msg)
     private fun <T> work(job: () -> T, done: (T) -> Unit) = bin.work(job, done)
+
+    /** Files that went to the cloud leave the list. */
+    private val cloudTold = { left: Set<String> ->
+        for (f in on.files.filter { it.path in left }) drop(f, f.size)
+        if (left.isNotEmpty() && on.files.isEmpty()) finish() else if (left.isNotEmpty()) Cloud.note?.let { say(it) }
+    }
+    override fun onStart() { super.onStart(); Cloud.listeners.add(cloudTold) }
+    override fun onStop() { Cloud.listeners.remove(cloudTold); super.onStop() }
 
     override fun onPause() {
         super.onPause()
@@ -192,6 +206,7 @@ class ViewerActivity : Activity() {
         }
         if (on.trash.isEmpty()) {
             add(R.drawable.ic_trash, "Delete") { delete() }
+            if (Cloud.on(this)) add(R.drawable.ic_cloud, "To cloud") { file()?.let { Cloud.ask(this, listOf(it), ::say) } }
             add(R.drawable.ic_info, "Details") { details() }
             add(R.drawable.ic_open, "Open") { file()?.let { openOutside(this, it.path) { m -> say(m) } } }
         } else {
@@ -403,7 +418,7 @@ class ViewerActivity : Activity() {
         bin.delete(f, on.what, gone = { b ->
             i = drop(f, b.bytes)
             if (on.files.isEmpty()) { // the list below shows that it is empty
-                android.widget.Toast.makeText(this, "Moved to Trash", android.widget.Toast.LENGTH_SHORT).show()
+                android.widget.Toast.makeText(this, if (b.items.firstOrNull()?.day == "") "Deleted for good" else "Moved to Trash", android.widget.Toast.LENGTH_SHORT).show()
                 finish()
             }
         }, back = {

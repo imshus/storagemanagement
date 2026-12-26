@@ -117,6 +117,7 @@ class PhotosActivity : Activity() {
         foreverBtn = button("Delete forever", true) { confirmForever() }.apply {
             background = shape(Ui.BAD_FILL, 16, null)
         }.also { bottom.addView(it, weight()) }
+        root.addView(cloudBtn)
         root.addView(bottom)
 
         setContentView(root)
@@ -208,6 +209,8 @@ class PhotosActivity : Activity() {
         selectionChanged()
     }
 
+    private val cloudBtn by lazy { Cloud.Button(this, { selectedPicks().map { Stock.ofPhoto(it) } }) { load() } }
+
     private fun selectionChanged() {
         val sel = selectedPicks()
         status.text = problem ?: ("${Ui.count(shown.size, "photo")} (${mb(shown.sumOf { it.size })})  •  the AI has read ${String.format(Locale.US, "%,d", all.count { it.labeled })} of ${String.format(Locale.US, "%,d", all.size)}" +
@@ -215,6 +218,7 @@ class PhotosActivity : Activity() {
         val move = forTrash()
         trashBtn.text = if (sel.isEmpty()) "Move all to trash (${move.size})" else "Move to trash (${sel.size})"
         foreverBtn.text = "Delete forever (${sel.size})"
+        cloudBtn.update()
         val on = sel.isNotEmpty()
         trashBtn.isEnabled = move.isNotEmpty()
         foreverBtn.isEnabled = on
@@ -301,7 +305,7 @@ class PhotosActivity : Activity() {
             val row = convertView as? SwipeRow ?: makeRow()
             val h = row.tag as Holder
             val p = shown[position]
-            row.bind(p.path, if (p.isCamera || FileGroups.onCard(p.path)) null else ({ remove(p) }))
+            row.bind(p.path, "this photo", if (p.isCamera || FileGroups.onCard(p.path)) null else ({ remove(p) }))
             row.front.setOnClickListener { view(p) }
             row.front.setOnLongClickListener { details(p); true }
             h.check.isChecked = p.id in selected

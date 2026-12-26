@@ -99,6 +99,32 @@ CREATE TABLE IF NOT EXISTS doc_labels (
   PRIMARY KEY (hash, doc_v)
 );
 
+-- "Move to cloud": who may use it, and which files are kept (the files lie in CLOUD_DIR).
+CREATE TABLE IF NOT EXISTS accounts (
+  id          TEXT PRIMARY KEY,
+  email       TEXT NOT NULL UNIQUE,
+  pass        TEXT NOT NULL,
+  recovery    TEXT NOT NULL,
+  created_at  INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS cloud_files (
+  id          TEXT PRIMARY KEY,
+  account_id  TEXT NOT NULL,
+  sha256      TEXT NOT NULL,
+  size        INTEGER NOT NULL,
+  name        TEXT NOT NULL,
+  path        TEXT NOT NULL,
+  kind        TEXT NOT NULL,
+  taken_at    INTEGER NOT NULL,
+  state       TEXT NOT NULL,
+  thumb       INTEGER NOT NULL,
+  created_at  INTEGER NOT NULL,
+  updated_at  INTEGER NOT NULL,
+  done_at     INTEGER NOT NULL,
+  UNIQUE (account_id, sha256)
+);
+CREATE INDEX IF NOT EXISTS cloud_files_list ON cloud_files (account_id, state, done_at, id);
+
 CREATE TABLE IF NOT EXISTS llm_calls (
   id               INTEGER PRIMARY KEY AUTOINCREMENT,
   ts               INTEGER NOT NULL,
@@ -148,13 +174,14 @@ export function openSqliteStore(file) {
   // Install id lets a reinstalled app get its own device (and settings) back.
   const devCols = db.prepare('PRAGMA table_info(devices)').all().map((c) => c.name);
   if (!devCols.includes('install_id')) db.exec('ALTER TABLE devices ADD COLUMN install_id TEXT');
+  if (!devCols.includes('account_id')) db.exec('ALTER TABLE devices ADD COLUMN account_id TEXT');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS devices_install ON devices (install_id) WHERE install_id IS NOT NULL');
 
   const q = {
     insertDevice: db.prepare('INSERT INTO devices (id, name, token_hash, created_at, install_id) VALUES (?, ?, ?, ?, ?)'),
-    deviceByToken: db.prepare('SELECT id, name FROM devices WHERE token_hash = ?'),
+    deviceByToken: db.prepare('SELECT id, name, account_id FROM devices WHERE token_hash = ?'),
     deviceByInstall: db.prepare('SELECT id, name FROM devices WHERE install_id = ?'),
-    rotateToken: db.prepare('UPDATE devices SET token_hash = ?, name = ? WHERE id = ?'),
+    rotateToken: db.prepare('UPDATE devices SET token_hash = ?, name = ?, account_id = NULL WHERE id = ?'),
     getSettings: db.prepare('SELECT settings FROM settings WHERE device_id = ?'),
     putSettings: db.prepare(`
       INSERT INTO settings (device_id, settings, updated_at) VALUES (?, ?, ?)
@@ -329,6 +356,41 @@ export function openSqliteStore(file) {
         by_model: byModel,
       };
     },
+
+    // ---- cloud (see cloud.js)
+    addAccount(a) {
+      return db.prepare('INSERT OR IGNORE INTO accounts (id, email, pass, recovery, created_at) VALUES (?, ?, ?, ?, ?)').run(a.id, a.email, a.pass, a.recovery, a.created_at).changes > 0;
+    },
+    accountByEmail(email) { return db.prepare('SELECT * FROM accounts WHERE email = ?').get(email) ?? null; },
+    accountById(id) { return db.prepare('SELECT * FROM accounts WHERE id = ?').get(id) ?? null; },
+    updateAccount(id, { pass, recovery }) { db.prepare('UPDATE accounts SET pass = ?, recovery = ? WHERE id = ?').run(pass, recovery, id); },
+    deleteAccount(id) {
+      db.prepare('UPDATE devices SET account_id = NULL WHERE account_id = ?').run(id);
+      db.prepare('DELETE FROM cloud_files WHERE account_id = ?').run(id);
+      db.prepare('DELETE FROM accounts WHERE id = ?').run(id);
+    },
+    linkDevice(deviceId, accountId) { db.prepare('UPDATE devices SET account_id = ? WHERE id = ?').run(accountId, deviceId); },
+    unlinkDevices(accountId) { db.prepare('UPDATE devices SET account_id = NULL WHERE account_id = ?').run(accountId); },
+    /** False when this account has the file already. */
+    addCloudFile(f) {
+      const cols = Object.keys(f);
+      return db.prepare(`INSERT OR IGNORE INTO cloud_files (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).run(...Object.values(f)).changes > 0;
+    },
+    cloudFile(id) { return db.prepare('SELECT * FROM cloud_files WHERE id = ?').get(id) ?? null; },
+    cloudFileByHash(accountId, sha256) { return db.prepare('SELECT * FROM cloud_files WHERE account_id = ? AND sha256 = ?').get(accountId, sha256) ?? null; },
+    updateCloudFile(id, patch) {
+      db.prepare(`UPDATE cloud_files SET ${Object.keys(patch).map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...Object.values(patch), id);
+    },
+    deleteCloudFile(id) { db.prepare('DELETE FROM cloud_files WHERE id = ?').run(id); },
+    cloudFiles(accountId, before, limit) {
+      const b = before ?? { at: Number.MAX_SAFE_INTEGER, id: '' };
+      return db.prepare("SELECT * FROM cloud_files WHERE account_id = ? AND state = 'done' AND (done_at < ? OR (done_at = ? AND id < ?)) ORDER BY done_at DESC, id DESC LIMIT ?").all(accountId, b.at, b.at, b.id, limit);
+    },
+    /** Of one account, or of all (null). "reserved" also counts uploads that are under way. */
+    cloudUsage(accountId) {
+      return { ...db.prepare("SELECT COALESCE(SUM(state = 'done'), 0) AS files, COALESCE(SUM(CASE WHEN state = 'done' THEN size END), 0) AS bytes, COALESCE(SUM(size), 0) AS reserved FROM cloud_files WHERE ?1 IS NULL OR account_id = ?1").get(accountId) };
+    },
+    stalledUploads(before) { return db.prepare("SELECT * FROM cloud_files WHERE state = 'up' AND updated_at < ?").all(before); },
 
     close() {
       db.close();

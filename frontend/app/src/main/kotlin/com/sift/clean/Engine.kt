@@ -266,6 +266,26 @@ object Engine {
         return b
     }
 
+    /** Does the user want files deleted at once, without the Trash? The automatic clean always uses the Trash. */
+    fun direct(ctx: Context) = prefs(ctx).getBoolean("direct_delete", false)
+    fun setDirect(ctx: Context, on: Boolean) { prefs(ctx).edit().putBoolean("direct_delete", on).apply(); CleanLog.add("delete without the Trash: $on") }
+
+    /** Deletes files chosen on the screen for good; the items say what is gone, they cannot be restored. */
+    fun deleteChosen(ctx: Context, files: List<Pair<File, String>>, what: String): Batch {
+        val gone = ArrayList<TrashItem>()
+        var bytes = 0L
+        var failed = 0
+        for ((f, kind) in files) {
+            if (Rules.folderKind(f.path) == Rules.CAMERA) continue // never deleted
+            val len = f.length()
+            if (f.isFile && f.delete()) { gone.add(TrashItem(f.path, f, kind, "")); bytes += len } else failed++
+        }
+        if (gone.isNotEmpty()) MediaScannerConnection.scanFile(ctx, gone.map { it.orig }.toTypedArray(), null, null)
+        ServerSync.report(ctx, "delete_forever", gone.size, bytes, failed, gone.groupingBy { it.kind }.eachCount(), what = what)
+        CleanLog.add("DELETED FOR GOOD: ${gone.size} ($what), failed=$failed")
+        return Batch(gone.size, failed, bytes, gone)
+    }
+
     /** Moves the chosen images to SiftTrash/<day> (kept TRASH_DAYS days, restorable). */
     fun moveToTrash(ctx: Context, chosen: List<Pick>): String {
         val picks = chosen.filter { !it.isCamera }
@@ -621,7 +641,7 @@ object Engine {
         return true
     }
 
-    private fun freeName(f: File): File {
+    fun freeName(f: File): File {
         if (!f.exists()) return f
         val stem = f.nameWithoutExtension
         val ext = if (f.extension.isEmpty()) "" else ".${f.extension}"

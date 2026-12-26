@@ -81,7 +81,7 @@ All `/v1` calls except register need `Authorization: Bearer <token>`.
 | `POST /v1/inventory` `{sync_id, hashes:[...], done}` | after each scan | Which photos are on the phone, in parts of up to 5000 hashes with the same `sync_id`. The part with `done:true` replaces the old list (`{stored, removed, total}`) |
 | `GET /v1/summary` | Home: hero and counts | `{gallery, labeled, not_labeled, with_text, ready_to_clean, ready_by_kind, by_kind:{kind:{photos, with_text, would_clean}}, kept, settings}`. Same rules as the phone: ID cards, documents and personal photos (score >= 0.5) and restored photos are never ready to clean |
 | `GET /v1/photos?kind=&q=&ready=1&limit=&offset=&format=csv` | Photo list, CSV | This phone's labeled photos `{hash, kind, conf, protected, caption, text}`. `q` searches the caption and the text in the photo. `format=csv` downloads all matches |
-| `POST /v1/events` `{events:[...]}` | Trash, clean runs | History: `{type, at, count, bytes, failed, kinds:{kind:n}, test_mode, hashes?}`, type `trash`, `delete_forever`, `restore`, `trash_deleted`, `clean_run` or `scan`. Hashes sent with `restore` are kept out of "ready to clean" |
+| `POST /v1/events` `{events:[...]}` | Trash, clean runs | History: `{type, at, count, bytes, failed, kinds:{kind:n}, test_mode, hashes?}`, type `trash`, `delete_forever`, `restore`, `trash_deleted`, `clean_run`, `scan` or `cloud`. Hashes sent with `restore` are kept out of "ready to clean" |
 | `GET /v1/history?days=7` | Trash | `{totals:{trashed, restored, deleted_forever, bytes_freed, clean_runs}, events:[...]}` |
 | `GET /v1/rules`, `PUT /v1/rules` | (older app versions) | `[{category, action:"trash", min_conf, schedule?}]`, stored per device |
 
@@ -102,6 +102,25 @@ Settings, the photo list and history are per device. Labels stay shared: a photo
 
 Labels are a confidence from 0 to 1 for every category, so a new rule never needs a re-run: `wishes_greeting, god_religious, festival, document, id_card, screenshot, person_photo, food, nature, meme_forward, other`.
 
+### Move to cloud
+
+People move files to this server and the app then deletes them from the phone, so **back up `CLOUD_DIR` and the database together**. Off until `CLOUD_DIR` is set; `GET /health` says `cloud: {on}` and the app hides its buttons until then. Anyone who can reach the server can make an account, so `CLOUD_GB_PER_USER`, `CLOUD_GB_TOTAL` and `CLOUD_KEEP_FREE_GB` limit what they can use. Files lie as they are in `CLOUD_DIR/<account>/<file id>.bin`, not encrypted.
+
+All calls need the phone's token; the ones for files also a phone that is signed in.
+
+| Call | What it does |
+|---|---|
+| `GET /v1/cloud` | `{on, signed_in, email, files, used_bytes, quota_bytes, max_file_bytes, chunk_bytes}` |
+| `POST /v1/cloud/account` `{email, password}` | Makes an account and signs this phone in. Returns a `recovery_code`, shown once |
+| `POST /v1/cloud/login`, `/logout`, `/reset` `{email, recovery_code, password}` | Sign in and out; a new password with the recovery code (signs other phones out). 10 tries in 15 minutes |
+| `POST /v1/cloud/account/code`, `/account/delete` `{password}` | A new recovery code; deletes the account with all its files |
+| `POST /v1/cloud/files` `{sha256, size, name, path, kind, taken_at}` | Starts an upload or goes on with one: `{id, offset, done}` |
+| `PUT /v1/cloud/files/<id>?offset=<n>` | The next part, up to `chunk_bytes`. Returns the new `offset`; 409 with the right `offset` if it does not fit |
+| `POST /v1/cloud/files/<id>/finish` | Reads the stored file back. `{done:true, sha256, size}` only if every byte is right; 422 if not (send it again). **The phone deletes its file only after this** |
+| `GET /v1/cloud/files?limit=&before=` | The files, newest first, with `next` for the next page |
+| `GET /v1/cloud/files/<id>`, `/thumb` | The file (`Range` works), its small picture |
+| `PUT /v1/cloud/files/<id>/thumb`, `DELETE /v1/cloud/files/<id>` | Stores the small picture (JPEG under 200 KB); deletes the file |
+
 ## How it is built
 
 - `src/server.js`: HTTP routes, auth, upload limits.
@@ -111,6 +130,7 @@ Labels are a confidence from 0 to 1 for every category, so a new rule never need
 - `src/taxonomy.js`: categories, prompt and JSON schema. Bump `TAXONOMY_V` to re-classify everything.
 - `src/documents.js`: document kinds, prompt, JSON schema and the checks on what the phone sends.
 - `src/library.js`: the app screens' rules on the server: which kind a photo is, what is ready to clean, summary counts, settings and history checks. Keep it in step with `Rules.kt` / `Engine.kt` in the app.
+- `src/cloud.js`: Move to cloud: accounts, uploads in parts, the check before "done", limits, clearing uploads left alone for 7 days. `src/http.js`: helpers shared by the routes.
 - `src/store/`: storage. `mongo.js` (MongoDB driver) when `MONGO_DB_URL` is set, else `sqlite.js` (Node's built-in `node:sqlite`). Both have the same methods. `mongo.js` retries the `mongodb+srv` DNS lookup on public DNS when Windows' Node resolver refuses it.
 
 ## Cost

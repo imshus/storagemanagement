@@ -44,7 +44,7 @@ class CallsTab(private val host: MainActivity) : Kit(host), Tab {
     private val auto = AutoRow(host)
 
     // ---- one person
-    private class ClipRow(val swipe: SwipeRow, val root: LinearLayout, val play: View, val at: TextView, val sub: TextView, val size: TextView, val check: CheckDot)
+    private class ClipRow(val swipe: SwipeRow, val root: LinearLayout, val play: View, val at: TextView, val sub: TextView, val check: CheckDot)
     private val oneTotal = total()
     private val all = CheckDot(ctx)
     private val clips: CardList<Audio.Clip, ClipRow> = CardList(this, ::makeClip, ::bindClip)
@@ -204,21 +204,18 @@ class CallsTab(private val host: MainActivity) : Kit(host), Tab {
     private fun makeClip(card: LinearLayout): ClipRow {
         val play = badge(R.drawable.ic_play, Ui.ACCENT, Ui.SOFT)
         val r = rowView(play, "", "")
-        val size = text("", 13f, weight = 700).apply { fontFeatureSettings = "tnum" }
         val check = CheckDot(ctx)
-        r.root.addView(size, lp(WRAP, WRAP, l = 12))
         r.root.addView(FrameLayout(ctx).apply { setPadding(dp(12), dp(10), dp(2), dp(10)); addView(check) }, lp(WRAP, WRAP))
         val swipe = SwipeRow(ctx, r.root)
         card.addView(swipe)
-        return ClipRow(swipe, r.root, play, r.title, r.sub.oneLine(), size, check)
+        return ClipRow(swipe, r.root, play, r.title, r.sub.oneLine(), check)
     }
 
     private fun bindClip(h: ClipRow, c: Audio.Clip) {
         h.at.text = time(c.at)
-        h.sub.text = listOfNotNull(Audio.duration(c.durationMs), c.direction, c.number?.takeIf { it != open }).joinToString(" · ")
-        h.size.text = Ui.size(c.size)
+        h.sub.text = lead(Ui.size(c.size), Audio.duration(c.durationMs), c.direction, c.number?.takeIf { it != open })
         h.check.checked = c.path in picked
-        h.swipe.bind(c.path, if (FileGroups.onCard(c.path)) null else ({ host.askMove(listOf(Stock.ofClip(c)), "Call recordings", all = false) }))
+        h.swipe.bind(c.path, time(c.at), if (FileGroups.onCard(c.path)) null else ({ host.askMove(listOf(Stock.ofClip(c)), "Call recordings", all = false) }))
         h.root.setOnClickListener { play(c) }
         fun pick() {
             if (!picked.remove(c.path)) picked.add(c.path)
@@ -241,8 +238,8 @@ class CallsTab(private val host: MainActivity) : Kit(host), Tab {
         val from = if (open != null) person()?.clips.orEmpty() else people.flatMap { it.clips }
         val sel = from.filter { it.path in picked }
         if (from.isEmpty()) return null
-        if (sel.isEmpty()) return Dock("Delete all ${Ui.count(from.size, "recording")} · ${Ui.size(from.sumOf { it.size })}") { host.askMove(from.map { Stock.ofClip(it) }, "Call recordings", all = true) }
-        return Dock("Move ${fmt(sel.size)} to Trash · ${Ui.size(sel.sumOf { it.size })}") {
+        if (sel.isEmpty()) return Dock("Delete all ${Ui.count(from.size, "recording")} · ${Ui.size(from.sumOf { it.size })}", cloud = host.toCloud(from.map { Stock.ofClip(it) })) { host.askMove(from.map { Stock.ofClip(it) }, "Call recordings", all = true) }
+        return Dock("${toTrash(fmt(sel.size))} · ${Ui.size(sel.sumOf { it.size })}", cloud = host.toCloud(sel.map { Stock.ofClip(it) }) { picked.removeAll(sel.map { it.path }.toSet()); update(); host.dockChanged() }) {
             host.askMove(sel.map { Stock.ofClip(it) }, "Call recordings", all = false) {
                 picked.removeAll(sel.map { it.path }.toSet())
                 host.dockChanged()

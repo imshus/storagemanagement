@@ -51,7 +51,7 @@ object FileGroups {
     private fun sentAs(ext: String): String = when (ext.lowercase(Locale.ROOT)) {
         "apk", "xapk", "apks", "apkm", "aab" -> "f_apk"
         "zip", "rar", "7z", "tar", "gz" -> "f_zip"
-        "mp4", "mkv", "mov", "avi", "3gp", "webm" -> "f_video"
+        "mp4", "mkv", "mov", "avi", "3gp", "3g2", "webm", "m4v", "mpg", "mpeg", "ts", "mts", "m2ts", "flv", "wmv" -> "f_video"
         "jpg", "jpeg", "png", "webp", "gif", "heic", "bmp" -> "f_photo"
         "mp3", "wav", "m4a", "opus", "aac", "ogg", "amr", "flac" -> "f_audio"
         else -> "f_other"
