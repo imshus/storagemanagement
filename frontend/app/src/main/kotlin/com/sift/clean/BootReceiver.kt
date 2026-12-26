@@ -1,22 +1,25 @@
 package com.sift.clean
 
+import android.app.AlarmManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 
-/** Re-arms the saved alarm after a reboot (alarms are wiped on reboot). */
+/**
+ * Puts the alarm of the clean back after a restart, after an update of the app and when "Alarms &
+ * reminders" is allowed (then it becomes an exact one). A run missed meanwhile starts at once.
+ */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
-        CleanLog.init(ctx)
-        val nextAt = ctx.getSharedPreferences("clean", Context.MODE_PRIVATE).getLong("next_at", 0L)
-        if (nextAt <= 0L) {
-            CleanLog.add("BOOT: no saved schedule")
-            return
+        val what = when (intent.action) {
+            Intent.ACTION_BOOT_COMPLETED -> "BOOT"
+            Intent.ACTION_MY_PACKAGE_REPLACED -> "UPDATED"
+            AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED -> "EXACT ALARMS"
+            else -> return
         }
-        if (nextAt < System.currentTimeMillis()) ctx.getSharedPreferences("clean", Context.MODE_PRIVATE).edit().putBoolean("missed", true).apply()
-        val delay = maxOf(nextAt - System.currentTimeMillis(), 15_000L)
-        val ok = Scheduler.arm(ctx, delay)
-        CleanLog.add("BOOT: alarm re-armed in ${delay / 1000}s, armed=$ok")
+        CleanLog.init(ctx)
+        val missed = Scheduler.ensure(ctx)
+        CleanLog.add("$what: schedule ${Scheduler.freq(ctx)}, ${if (missed) "a run was missed, starting it now" else "alarm set again"}")
+        if (missed) Cleaner.start(ctx, late = true)
     }
 }

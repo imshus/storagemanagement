@@ -21,8 +21,8 @@ object Stock {
     const val OTHER = "other"
     const val TRASH = "trash"
     const val FREE = "free"
-    const val WA_AUDIO = "waaudio"
-    const val WA_STICKERS = "waother"
+    const val WA_AUDIO = AutoRules.WA_AUDIO
+    const val WA_STICKERS = AutoRules.WA_STICKERS
 
     val PHONE_KEYS = listOf(PHOTOS, VIDEOS, CALLS, DOCS, OTHER, TRASH, FREE)
     val WA_KEYS = listOf(AutoRules.WA_PHOTOS, AutoRules.WA_VIDEOS, AutoRules.WA_VOICE, WA_AUDIO, AutoRules.WA_DOCS, WA_STICKERS)
@@ -94,21 +94,27 @@ object Stock {
         val clips: List<Audio.Clip> = emptyList(),
         val docs: List<Docs.Item> = emptyList(),
         val wa: List<WhatsApp.WaFile> = emptyList(),
+        /** Parts the phone did not give an answer for ("photos"): their numbers are missing, not zero. */
+        val failed: Set<String> = emptySet(),
     ) {
         fun size(key: String) = sizes[key] ?: 0L
         val used: Long get() = total - size(FREE)
         val waTotal: Long get() = WA_KEYS.sumOf { size(it) }
         val labeled: Int get() = catalog.count { it.labeled }
+        /** Photos the AI has still to read. */
+        val unread: List<Engine.Pick> get() = catalog.filter { !it.labeled && it.group != Engine.UNREADABLE }
+        /** Bytes of a part on the memory card; they are not in [size]. */
+        fun onCard(key: String): Long = files[key].orEmpty().filter { it.card }.sumOf { it.size }
 
         /** The same picture without files that were just moved, so lists are right before the next reading. */
         fun without(gone: Set<String>, trashed: Long): Snapshot {
             val left = files.mapValues { (_, l) -> l.filter { it.path !in gone } }
             val s = HashMap(sizes)
             for ((k, l) in files) s[k] = maxOf(0L, size(k) - l.filter { it.path in gone && !it.card }.sumOf { it.size })
-            s[TRASH] = size(TRASH) + trashed
+            s[TRASH] = maxOf(0L, size(TRASH) + trashed)
             val part = s.filterKeys { it in PHONE_KEYS && it != OTHER && it != FREE }.values.sum()
             s[OTHER] = maxOf(0L, total - part - size(FREE))
-            return Snapshot(s, total, left, galleryTotal, catalog.filter { it.path !in gone }, clips.filter { it.path !in gone }, docs.filter { it.doc.path !in gone }, wa.filter { it.path !in gone })
+            return Snapshot(s, total, left, galleryTotal, catalog.filter { it.path !in gone }, clips.filter { it.path !in gone }, docs.filter { it.doc.path !in gone }, wa.filter { it.path !in gone }, failed)
         }
     }
 
@@ -134,12 +140,28 @@ object Stock {
     private fun docRead(l: Docs.Label?): WaAuto.Read =
         if (l == null) WaAuto.Read.NOT_YET else if (l.important) WaAuto.Read.IMPORTANT else WaAuto.Read.FINE
 
+    fun ofClip(c: Audio.Clip, kept: Set<String> = emptySet()) =
+        Item(c.path, c.size, c.at, c.kind, seen = maxOf(c.modified, c.at), id = c.id, who = c.title, kept = c.path in kept)
+
+    fun ofDoc(d: Docs.Item, kept: Set<String> = emptySet()) =
+        Item(d.doc.path, d.doc.size, d.doc.modified, d.kind, seen = maxOf(d.doc.modified, d.doc.added), id = d.doc.id, kept = d.doc.path in kept, read = docRead(d.label), tag = d.label?.kind ?: "")
+
+    fun ofPhoto(p: Engine.Pick) =
+        Item(p.path, p.size, p.modified, p.tag.ifEmpty { "photo" }, id = p.id, hash = p.hash, camera = p.isCamera, kept = p.kept, read = photoRead(p), tag = p.tag)
+
     /** Reads everything. Takes a few seconds on a full phone: never on the main thread. */
     fun load(ctx: Context): Snapshot {
         val kept = Rules.keptFiles(ctx)
         val trash = Engine.trashRoot.absolutePath
-        fun <T> safe(what: String, none: T, work: () -> T): T = try { work() } catch (e: Exception) {
-            CleanLog.add("STORAGE: could not read $what (${e.javaClass.simpleName})"); none
+        // The phone's media service restarts now and then, and the first question to it then fails: ask twice.
+        val failed = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        fun <T> safe(what: String, none: T, work: () -> T): T {
+            for (i in 1..2) try { return work() } catch (e: Exception) {
+                CleanLog.add("STORAGE: could not read $what, try $i (${e.javaClass.simpleName}: ${e.message?.take(120)})")
+                if (i == 1) Thread.sleep(700)
+            }
+            failed.add(what)
+            return none
         }
 
         // The slow parts do not depend on each other.
@@ -164,18 +186,14 @@ object Stock {
         files[PHOTOS] = imgs.filter { it.path.isNotBlank() && !it.path.startsWith(trash) && counts(it.path) && File(it.path).isFile }.map { im ->
             val p = pick[im.path]
             Item(
-                im.path, im.size, im.modified * 1000, p?.group ?: "photo", seen = maxOf(im.modified, im.added) * 1000, id = im.id, hash = p?.hash ?: "",
+                im.path, im.size, im.modified * 1000, p?.tag?.ifEmpty { null } ?: "photo", seen = maxOf(im.modified, im.added) * 1000, id = im.id, hash = p?.hash ?: "",
                 camera = Rules.folderKind(im.path) == Rules.CAMERA, kept = p?.kept == true || im.path in kept, read = photoRead(p),
-                tag = p?.group ?: "",
+                tag = p?.tag ?: "",
             )
         }.sortedByDescending { it.modified }
         files[VIDEOS] = videos
-        files[CALLS] = clips.filter { it.kind == "call_recording" }.map {
-            Item(it.path, it.size, it.at, it.kind, seen = maxOf(it.modified, it.at), id = it.id, who = it.title, kept = it.path in kept)
-        }
-        files[DOCS] = docs.filter { counts(it.doc.path) }.map {
-            Item(it.doc.path, it.doc.size, it.doc.modified, it.kind, seen = maxOf(it.doc.modified, it.doc.added), id = it.doc.id, kept = it.doc.path in kept, read = docRead(it.label), tag = it.label?.kind ?: "")
-        }
+        files[CALLS] = clips.filter { it.kind == "call_recording" }.map { ofClip(it, kept) }
+        files[DOCS] = docs.filter { counts(it.doc.path) }.map { ofDoc(it, kept) }
         files[FileGroups.INSTALLERS] = rest[FileGroups.INSTALLERS].orEmpty()
         val docOf = docs.associateBy { it.doc.path }
         val byKind = wa.groupBy { WA_KIND[it.kind] ?: WA_STICKERS }
@@ -185,7 +203,7 @@ object Stock {
                 w.path, w.size, w.modified, "whatsapp_${w.kind}", id = p?.id ?: -1, hash = p?.hash ?: "",
                 who = if (w.sent || w.sender == "You") "Sent by you" + (w.chat?.let { " to $it" } ?: "") else if (w.isGroup && w.sender != null) "${w.chat}: ${w.sender}" else w.chat,
                 byMe = w.sent || w.sender == "You", kept = p?.kept == true || w.path in kept,
-                tag = when (w.kind) { "image" -> p?.group; "document" -> docOf[w.path]?.label?.kind; else -> null } ?: FileGroups.untagged(w.kind, w.path, Docs.isDoc(w.file)),
+                tag = when (w.kind) { "image" -> p?.tag?.ifEmpty { null }; "document" -> docOf[w.path]?.label?.kind; else -> null } ?: FileGroups.untagged(w.kind, w.path, Docs.isDoc(w.file)),
                 chat = w.chat?.let { WaAuto.key(it, w.isGroup) },
                 read = when (w.kind) { "image" -> photoRead(p); "document" -> docRead(docOf[w.path]?.label); else -> WaAuto.Read.NOT_NEEDED },
             )
@@ -198,7 +216,8 @@ object Stock {
         sizes[TRASH] = safe("trash", 0L) { Engine.trashSize().second }
         sizes[FREE] = free
         sizes[OTHER] = maxOf(0L, total - free - listOf(PHOTOS, VIDEOS, CALLS, DOCS, TRASH).sumOf { sizes[it] ?: 0L })
-        return Snapshot(sizes, total, files, cat.first, cat.second, clips, docs, wa).also { save(ctx, it) }
+        return Snapshot(sizes, total, files, cat.first, cat.second, clips, docs, wa, failed)
+            .also { if (failed.isEmpty()) save(ctx, it) } // a part that could not be read must not be remembered as 0
     }
 
     /** WhatsApp's files have their own wheel; an old copy of its folder on the memory card has not. */
@@ -235,9 +254,10 @@ object Stock {
         )?.use { c ->
             while (c.moveToNext()) {
                 val path = c.getString(1) ?: continue
+                val size = c.getLong(2).let { if (it > 0) it else File(path).length() }
                 if (path.startsWith(trash) || !counts(path) || !File(path).isFile) continue
                 val at = c.getLong(3) * 1000
-                out.add(Item(path, c.getLong(2), at, "video", seen = maxOf(at, c.getLong(4) * 1000), id = c.getLong(0), camera = Rules.folderKind(path) == Rules.CAMERA, kept = path in kept))
+                out.add(Item(path, size, at, "video", seen = maxOf(at, c.getLong(4) * 1000), id = c.getLong(0), camera = Rules.folderKind(path) == Rules.CAMERA, kept = path in kept))
             }
         }
         return out
@@ -265,9 +285,17 @@ object Stock {
 
     fun saveRules(ctx: Context, rules: List<AutoRules.Rule>) = prefs(ctx).edit().putString("auto_rules", AutoRules.encode(rules)).apply()
 
+    /** "WhatsApp photos", "Videos": how a part is called outside its own page. */
+    fun fullName(key: String): String = (NAMES[key] ?: "Files").let { if (key in WA_KEYS) "WhatsApp " + it.lowercase() else it }
+
+    /** The same inside a sentence: "photos", "WhatsApp photos". */
+    fun inText(key: String): String = if (key in WA_KEYS) fullName(key) else fullName(key).lowercase()
+
     /** The files a rule would move now. The scheduled clean uses exactly this list. */
-    fun going(s: Snapshot, type: String, days: Int, now: Long = System.currentTimeMillis()): List<Item> =
-        s.files[type].orEmpty().filter { AutoRules.mayGo(days, if (it.seen <= 0) -1 else now - it.seen, it.camera, it.byMe, it.kept, it.read) && !it.card }
+    fun going(s: Snapshot, r: AutoRules.Rule): List<Item> = going(s, r.type, r.days, r.group)
+
+    fun going(s: Snapshot, type: String, days: Int, group: String? = null, now: Long = System.currentTimeMillis()): List<Item> =
+        Groups.items(s, type, group).filter { AutoRules.mayGo(days, if (it.seen <= 0) -1 else now - it.seen, it.camera, it.byMe, it.kept, it.read) && !it.card }
 
     // ------------------------------------------------------- the next clean
 
@@ -296,7 +324,7 @@ object Stock {
         if (chats.isNotEmpty()) for (w in WhatsApp.autoPlan(ctx, s.wa, chats, s.catalog, s.docs).go) {
             add(Item(w.path, w.size, w.modified, "whatsapp_${w.kind}"), w.chat ?: "WhatsApp", Ui.DOCS)
         }
-        for (r in rules(ctx)) if (r.on) for (i in going(s, r.type, r.days)) add(i, (if (r.page == 1) "WhatsApp " else "") + AutoRules.NAMES[r.type], color(r.type))
+        for (r in rules(ctx)) if (r.on) for (i in going(s, r)) add(i, r.group?.let { Groups.nameOf(it) } ?: fullName(r.type), color(r.type))
         return out.values.toList()
     }
 }
@@ -332,7 +360,7 @@ object Kinds {
         "food" -> R.drawable.ic_food
         "nature" -> R.drawable.ic_leaf
         Rules.CAMERA -> R.drawable.ic_camera
-        FileGroups.HIDDEN_PHOTO, "f_photo" -> R.drawable.ic_photo
+        FileGroups.HIDDEN_PHOTO, "f_photo", "photo" -> R.drawable.ic_photo
         "f_video" -> R.drawable.ic_video
         "f_audio" -> R.drawable.ic_audio
         "f_apk" -> R.drawable.ic_apps

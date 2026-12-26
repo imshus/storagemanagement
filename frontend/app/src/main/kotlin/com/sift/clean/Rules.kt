@@ -85,6 +85,18 @@ object Rules {
         if (paths.isNotEmpty()) prefs(ctx).edit().putStringSet("kept_files", keptFiles(ctx) + paths).apply()
     }
 
+    /** The user agreed that new documents are read by the AI before each cleanup. */
+    fun docsAtNight(ctx: Context): Boolean = prefs(ctx).getBoolean("docs_at_night", false)
+
+    fun setDocsAtNight(ctx: Context) = prefs(ctx).edit().putBoolean("docs_at_night", true).apply()
+
+    /** Fingerprints of photos that could not be opened, so the AI never gets them. */
+    fun unreadable(ctx: Context): Set<String> = prefs(ctx).getStringSet("unreadable", null)?.toSet() ?: emptySet()
+
+    fun addUnreadable(ctx: Context, hashes: Collection<String>) {
+        if (hashes.isNotEmpty()) prefs(ctx).edit().putStringSet("unreadable", unreadable(ctx) + hashes).apply()
+    }
+
     /** May the automatic clean move this audio file or document? Important documents always stay. */
     fun mayMoveFile(kind: String, on: Set<String>, important: Boolean, ageMs: Long, kept: Boolean): Boolean =
         kind in on && !important && !kept && ageMs >= FILE_MIN_AGE_MS

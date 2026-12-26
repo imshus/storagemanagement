@@ -13,7 +13,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 
-/** The two panels that slide up from the bottom: "Review next cleanup" and "Add auto cleanup". */
+/** The panels that slide up from the bottom: "Review next cleanup", "Add auto cleanup" and "Delete files". */
 class Sheets(private val host: MainActivity) : Kit(host) {
     private val scrim = View(ctx).apply { setBackgroundColor(Ui.SCRIM); alpha = 0f; isClickable = true; contentDescription = "Close"; setOnClickListener { close() } }
     private val panel = column().apply {
@@ -97,16 +97,51 @@ class Sheets(private val host: MainActivity) : Kit(host) {
             val chosen = what.chosen().map { types[it] }
             if (chosen.isEmpty()) return@setOnClickListener
             val days = AutoRules.AGES[age.chosen().first()]
-            Stock.saveRules(ctx, AutoRules.add(Stock.rules(ctx), chosen, days))
-            val names = (if (page == 1) "WhatsApp: " else "") + chosen.joinToString { AutoRules.NAMES[it] ?: it }
-            CleanLog.add("auto rule added: $names, ${if (days == 0) "any age" else "older than $days days"}")
-            Feed.add(ctx, "gear", "Auto cleanup added", "$names, ${if (days == 0) "any age" else "older than $days days"}")
-            close()
-            host.home.showCats()
-            host.replan()
-            if (Scheduler.freq(ctx) == Scheduler.Freq.OFF) host.toast("Switch on Schedule, so it can run")
+            host.docsAtNight(chosen, { save(page, chosen, days) })
         }
         panel.addView(add)
+        update()
+        show()
+    }
+
+    private fun save(page: Int, chosen: List<String>, days: Int) {
+        Stock.saveRules(ctx, AutoRules.add(Stock.rules(ctx), chosen, days))
+        val names = (if (page == 1) "WhatsApp: " else "") + chosen.joinToString { AutoRules.NAMES[it] ?: it }
+        CleanLog.add("auto rule added: $names, ${if (days == 0) "any age" else "older than $days days"}")
+        Feed.add(ctx, "gear", "Auto cleanup added", "$names, ${if (days == 0) "any age" else "older than $days days"}")
+        close()
+        host.home.showCats()
+        host.replan()
+        host.needSchedule()
+    }
+
+    // -------------------------------------------------------- Delete files
+
+    /** Whole parts at once: all photos, all documents, or everything of the page. */
+    fun deleteParts(page: Int) {
+        val s = host.snap ?: return
+        val parts = AutoRules.TYPES[page].filter { k -> s.files[k].orEmpty().any { !it.camera && !it.card } }
+        if (parts.isEmpty()) return host.toast("Nothing to delete here")
+        start("Delete files")
+        val go = button("", Style.DANGER) {}
+        lateinit var what: Seg
+        fun files() = what.chosen().flatMap { Groups.items(s, parts[it], null) }.distinctBy { it.path }
+        fun update() {
+            val l = files().filter { !it.camera }
+            paintButton(go, Style.DANGER, l.isNotEmpty())
+            go.text = if (l.isEmpty()) "Choose what to delete" else "Move ${Ui.count(l.size, "file")} to Trash · ${Ui.size(l.sumOf { it.size })}"
+        }
+        what = Seg(ctx, parts.map { k -> "${AutoRules.NAMES[k]} · ${Ui.size(Groups.items(s, k, null).filter { !it.camera }.sumOf { it.size })}" }, columns = 1, multi = true) { update() }
+        panel.addView(field("What to move to the Trash (select one or more)"), lp(l = 4, b = 6))
+        panel.addView(what, lp(b = 6))
+        panel.addView(link("Select everything") { what.chooseAll(); update() }, lp(WRAP, WRAP, b = 6))
+        panel.addView(field("Camera photos and videos always stay. Files stay in the Trash for 7 days, where you can restore them."), lp(l = 4, r = 4, b = 14))
+        go.setOnClickListener {
+            val l = files()
+            val one = what.chosen().singleOrNull()?.let { Stock.fullName(parts[it]) }
+            host.askMove(l, one ?: if (page == 1) "WhatsApp files" else "Files", all = true) { close() }
+        }
+        panel.addView(go)
         update()
         show()
     }
@@ -122,7 +157,7 @@ class Sheets(private val host: MainActivity) : Kit(host) {
             title.text = "${fmt(on.size)} selected · ${Ui.size(on.sumOf { it.item.size })}"
             go.text = if (on.isEmpty()) "Keep all" else "Move to Trash"
         }
-        panel.addView(field("Untick what you want to keep. Swift will not clean those files again."), lp(l = 4, r = 4, b = 12))
+        panel.addView(field("Untick what you want to keep. Swift will not clean those files again. Hold a picture to see it large."), lp(l = 4, r = 4, b = 12))
         val grid = GridView(ctx).apply {
             numColumns = 3
             horizontalSpacing = dp(8)
@@ -177,7 +212,7 @@ class Sheets(private val host: MainActivity) : Kit(host) {
                 paint()
                 changed()
             }
-            sq.setOnLongClickListener { host.openFile(x.item); true }
+            sq.setOnLongClickListener { host.view(l.map { it.item }, x.item, "Cleanup"); true }
             return sq
         }
     }

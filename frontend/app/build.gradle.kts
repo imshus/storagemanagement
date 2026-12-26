@@ -36,8 +36,8 @@ android {
         applicationId = "com.sift.clean"
         minSdk = 26
         targetSdk = 36
-        versionCode = 32
-        versionName = "3.0.2"
+        versionCode = 34
+        versionName = "3.2.0"
         buildConfigField("String", "BACKEND_URL", "\"$backendUrl\"")
     }
 

@@ -57,6 +57,12 @@
             android:name=".PhotosActivity"
             android:exported="false" />
 
+        <!-- One file on the whole screen: swipe to the next, zoom, delete. -->
+        <activity
+            android:name=".ViewerActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
+            android:exported="false" />
+
         <activity
             android:name=".AudioActivity"
             android:exported="false" />
@@ -111,8 +117,16 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
             </intent-filter>
         </receiver>
+
+        <!-- Does the scheduled clean when the alarm did not come or its service may not start. -->
+        <service
+            android:name=".CleanJob"
+            android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <service
             android:name=".CleanService"

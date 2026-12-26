@@ -1,6 +1,5 @@
 package com.sift.clean
 
-import android.content.Context
 import android.content.Intent
 import android.text.Editable
 import android.text.TextWatcher
@@ -42,9 +41,10 @@ class CallsTab(private val host: MainActivity) : Kit(host), Tab {
     private val list: CardList<Person, PersonRow> = CardList(this, ::makePerson, ::bindPerson)
     private val listPage = column()
     private var max = 1L
+    private val auto = AutoRow(host)
 
     // ---- one person
-    private class ClipRow(val root: LinearLayout, val play: View, val at: TextView, val sub: TextView, val size: TextView, val check: CheckDot)
+    private class ClipRow(val swipe: SwipeRow, val root: LinearLayout, val play: View, val at: TextView, val sub: TextView, val size: TextView, val check: CheckDot)
     private val oneTotal = total()
     private val all = CheckDot(ctx)
     private val clips: CardList<Audio.Clip, ClipRow> = CardList(this, ::makeClip, ::bindClip)
@@ -74,6 +74,7 @@ class CallsTab(private val host: MainActivity) : Kit(host), Tab {
         listPage.addView(box, lp(l = 16, t = 8, r = 16, b = 4))
         val top = column()
         top.addView(total.root)
+        top.addView(auto.view)
         top.addView(seg, lp(b = 12))
         list.header(top)
         list.footer(button("All audio, name folders and more") {
@@ -104,7 +105,10 @@ class CallsTab(private val host: MainActivity) : Kit(host), Tab {
 
     private fun person() = people.firstOrNull { it.key == open }
 
+    override fun shown() = auto.show(Stock.CALLS, null)
+
     override fun update() {
+        auto.show(Stock.CALLS, null)
         val s = host.snap
         val rec = s?.clips.orEmpty().filter { it.kind == "call_recording" }
         // One person per contact; a number seen with a name anywhere joins that name.
@@ -203,10 +207,10 @@ class CallsTab(private val host: MainActivity) : Kit(host), Tab {
         val size = text("", 13f, weight = 700).apply { fontFeatureSettings = "tnum" }
         val check = CheckDot(ctx)
         r.root.addView(size, lp(WRAP, WRAP, l = 12))
-        r.root.addView(check, lp(WRAP, WRAP, l = 12))
-        ripple(r.root)
-        card.addView(r.root)
-        return ClipRow(r.root, play, r.title, r.sub.oneLine(), size, check)
+        r.root.addView(FrameLayout(ctx).apply { setPadding(dp(12), dp(10), dp(2), dp(10)); addView(check) }, lp(WRAP, WRAP))
+        val swipe = SwipeRow(ctx, r.root)
+        card.addView(swipe)
+        return ClipRow(swipe, r.root, play, r.title, r.sub.oneLine(), size, check)
     }
 
     private fun bindClip(h: ClipRow, c: Audio.Clip) {
@@ -214,31 +218,35 @@ class CallsTab(private val host: MainActivity) : Kit(host), Tab {
         h.sub.text = listOfNotNull(Audio.duration(c.durationMs), c.direction, c.number?.takeIf { it != open }).joinToString(" · ")
         h.size.text = Ui.size(c.size)
         h.check.checked = c.path in picked
-        h.root.setOnClickListener {
+        h.swipe.bind(c.path, if (FileGroups.onCard(c.path)) null else ({ host.askMove(listOf(Stock.ofClip(c)), "Call recordings", all = false) }))
+        h.root.setOnClickListener { play(c) }
+        fun pick() {
             if (!picked.remove(c.path)) picked.add(c.path)
             h.check.checked = c.path in picked
             all.checked = person()?.clips?.all { it.path in picked } == true
             host.dockChanged()
         }
+        h.root.setOnLongClickListener { pick(); true }
+        (h.check.parent as View).apply { contentDescription = "Select this recording"; setOnClickListener { pick() } }
         h.play.contentDescription = "Listen"
         h.play.setOnClickListener { play(c) }
     }
 
     private fun play(c: Audio.Clip) {
-        val uri = Audio.uri(c) ?: return host.toast("Open it from the Files app: ${c.name}")
-        try {
-            ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "audio/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-        } catch (_: Exception) { host.toast("No app to play this recording") }
+        val l = person()?.clips.orEmpty()
+        ViewerActivity.open(host, l.map { Stock.ofClip(it) }, l.indexOf(c), "Call recordings", listen = true)
     }
 
     override fun dock(): Dock? {
         val from = if (open != null) person()?.clips.orEmpty() else people.flatMap { it.clips }
         val sel = from.filter { it.path in picked }
-        if (sel.isEmpty()) return null
+        if (from.isEmpty()) return null
+        if (sel.isEmpty()) return Dock("Delete all ${Ui.count(from.size, "recording")} · ${Ui.size(from.sumOf { it.size })}") { host.askMove(from.map { Stock.ofClip(it) }, "Call recordings", all = true) }
         return Dock("Move ${fmt(sel.size)} to Trash · ${Ui.size(sel.sumOf { it.size })}") {
-            host.move(sel.map { Stock.Item(it.path, it.size, it.at, it.kind) }, "Call recordings")
-            picked.removeAll(sel.map { it.path }.toSet())
-            host.dockChanged()
+            host.askMove(sel.map { Stock.ofClip(it) }, "Call recordings", all = false) {
+                picked.removeAll(sel.map { it.path }.toSet())
+                host.dockChanged()
+            }
         }
     }
 

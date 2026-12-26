@@ -119,9 +119,16 @@ class TrashTab(private val host: MainActivity) : Kit(host), Tab {
             (sq.getChildAt(0) as android.widget.TextView).text = "${t.file.extension.uppercase(Locale.ROOT)}\n${t.file.nameWithoutExtension}"
             Thumbs.into(ctx, sq.getChildAt(1) as ImageView, t.file.path, -1, dp(120)) {}
             sq.contentDescription = t.file.name
-            sq.setOnClickListener { ask(t) }
+            sq.setOnClickListener { view(t) }
+            sq.setOnLongClickListener { ask(t); true }
             return sq
         }
+    }
+
+    /** The file on the whole screen, with Restore and Delete forever; swipe for the others of this group. */
+    private fun view(t: Engine.TrashItem) {
+        val l = open?.items.orEmpty()
+        ViewerActivity.open(host, l.map { Stock.Item(it.file.path, it.file.length(), it.file.lastModified(), it.kind) }, l.indexOf(t), title, l.associateBy { it.file.path })
     }
 
     private fun ask(t: Engine.TrashItem) = AlertDialog.Builder(ctx)

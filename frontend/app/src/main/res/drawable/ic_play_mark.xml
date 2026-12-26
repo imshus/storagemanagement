@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lies on the small picture of a video. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="22dp" android:height="22dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:pathData="M12 1a11 11 0 1 0 0 22a11 11 0 1 0 0 -22z" android:fillColor="#99000000" />
+    <path android:pathData="M9.5 7.5l7.5 4.5-7.5 4.5z" android:fillColor="#FFFFFFFF" />
+</vector>

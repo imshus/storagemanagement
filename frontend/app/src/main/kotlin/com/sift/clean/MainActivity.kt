@@ -3,7 +3,6 @@ package com.sift.clean
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
-import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -17,20 +16,17 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
-import android.provider.MediaStore
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
-import android.webkit.MimeTypeMap
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
-import java.util.Locale
 
 /**
  * The app screen, built to the design in sift-clean/preview/index.html: a header, one page at a
@@ -403,11 +399,15 @@ class MainActivity : Activity() {
         super.onStart()
         Feed.onChange = { showBell(); if (page == Page.ACTIVITY) activity.show() }
         Scans.onChange = { ended -> home.showScans(); if (ended) refresh() else dockChanged() }
+        Cleaner.onDone = { home.showSchedule(); refresh() }
+        // Puts the alarm back if the phone dropped it. A run that was missed is made up for now.
+        if (allFiles() && Scheduler.ensure(this) && !Cleaner.running) Cleaner.start(this, late = true)
     }
 
     override fun onStop() {
         Feed.onChange = null
         Scans.onChange = null
+        Cleaner.onDone = null
         Feed.open = false
         super.onStop()
     }
@@ -415,6 +415,12 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         Feed.open = page == Page.ACTIVITY
+        val gone = ViewerActivity.takeGone()
+        if (gone.isNotEmpty()) { // files deleted in the viewer leave the lists at once
+            sheets.close()
+            if (reading) readAgain = true
+            snap?.let { numbers(it.without(gone.keys, gone.values.sum()), plan?.filter { p -> p.item.path !in gone }) }
+        }
         tabs[page]?.shown()
         showBell()
         refresh()
@@ -466,6 +472,19 @@ class MainActivity : Activity() {
         lastPlan = p
         for (t in tabs.values) t.update()
         titleChanged()
+        readNew(s)
+    }
+
+    /**
+     * New photos are read by the AI when the app opens, so the categories are complete without a tap
+     * on Scan. Only after a first scan by hand (small copies go to the server), and only a few: a big
+     * number means that the user stopped a scan.
+     */
+    private fun readNew(s: Stock.Snapshot) {
+        val now = System.currentTimeMillis()
+        if (s.labeled == 0 || s.unread.size !in 1..NEW_PHOTOS || Scans.photosRunning || now - lastRead < 30 * 60_000L) return
+        lastRead = now
+        Scans.photos(this)
     }
 
     private var planNo = 0
@@ -495,6 +514,33 @@ class MainActivity : Activity() {
         CleanLog.add("rules saved: ${rules.joinToString { it.category }.ifEmpty { "(none)" }}")
         ServerSync.pushSettings(this)
         replan()
+    }
+
+    /**
+     * Moves files to the Trash. Asks first for [all] files of a part or category, and when some of
+     * the files look important. [done] runs once they are on their way. [what] is the part for the
+     * history, which also goes to the server; [name] is only shown (it can be the name of a chat).
+     */
+    fun askMove(files: List<Stock.Item>, what: String, all: Boolean, name: String? = null, done: () -> Unit = {}) {
+        val can = files.filter { !it.camera && !it.card }
+        if (can.isEmpty()) return toast(if (files.isEmpty()) "Nothing to delete" else if (files.any { it.camera }) "Camera files are always kept" else "Files on the SD card cannot go to the Trash")
+        val normal = can.filter { it.read != WaAuto.Read.IMPORTANT }
+        val risky = can.size - normal.size
+        fun go(l: List<Stock.Item>) { move(l, what); done() }
+        if (!all && risky == 0) return go(can)
+        val msg = StringBuilder("${Ui.size(can.sumOf { it.size })} goes to the Trash. You can restore it for 7 days; then it is deleted for good.")
+        if (risky > 0) msg.append("\n\n${Ui.count(risky, "file")} of these look like ID cards, important papers or photos of people.")
+        val unread = can.count { it.read == WaAuto.Read.NOT_YET }
+        if (unread > 0) msg.append("\n\nThe AI has not read ${Ui.count(unread, "file")} yet, so Swift cannot tell if they are important.")
+        val camera = files.count { it.camera }
+        if (camera > 0) msg.append("\n\n${Ui.count(camera, "camera file")} will stay.")
+        val b = AlertDialog.Builder(this)
+            .setTitle((if (name != null) "$name: move" else "Move") + " ${if (all && can.size > 1) "all " else ""}${Ui.count(can.size, "file")} to Trash?")
+            .setMessage(msg.toString())
+            .setPositiveButton(if (risky > 0) "Move all" else "Move to Trash") { _, _ -> go(can) }
+            .setNegativeButton("Cancel", null)
+        if (risky > 0 && normal.isNotEmpty()) b.setNeutralButton("Keep important") { _, _ -> go(normal) }
+        b.show()
     }
 
     /** Moves files to the trash at once and offers Undo. [keep]: files the automatic clean must leave alone from now on. */
@@ -571,9 +617,9 @@ class MainActivity : Activity() {
         v.clearFocus()
     }
 
-    fun openPhotos(group: String?, minPct: Int) {
+    fun openPhotos(group: String?) {
         if (!galleryOk()) return needs("photos")
-        startActivity(Intent(this, PhotosActivity::class.java).putExtra(PhotosActivity.EXTRA_GROUP, group).putExtra(PhotosActivity.EXTRA_MIN_PCT, minPct))
+        startActivity(Intent(this, PhotosActivity::class.java).putExtra(PhotosActivity.EXTRA_GROUP, group))
     }
 
     fun openWhatsApp(folder: Int) {
@@ -581,20 +627,31 @@ class MainActivity : Activity() {
         startActivity(Intent(this, WhatsAppActivity::class.java).putExtra(WhatsAppActivity.EXTRA_SHOW, folder))
     }
 
-    /** Shows a file in the phone's own viewer. */
-    fun openFile(f: Stock.Item) {
-        work({
-            contentResolver.query(
-                MediaStore.Files.getContentUri("external"), arrayOf(MediaStore.Files.FileColumns._ID),
-                "${MediaStore.Files.FileColumns.DATA} = ?", arrayOf(f.path), null,
-            )?.use { c -> if (c.moveToFirst()) ContentUris.withAppendedId(MediaStore.Files.getContentUri("external"), c.getLong(0)) else null }
-        }) { uri ->
-            if (uri == null) return@work toast("Not in the phone's file list; open it from the Files app")
-            val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(f.file.extension.lowercase(Locale.ROOT)) ?: "*/*"
-            try {
-                startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-            } catch (_: Exception) { toast("No app to open this file") }
-        }
+    /** Shows [f] on the whole screen; swiping goes through [list]. */
+    fun view(list: List<Stock.Item>, f: Stock.Item, what: String) = ViewerActivity.open(this, list, list.indexOf(f), what)
+
+    /** Auto delete does nothing without the schedule: offers to switch it on. */
+    fun needSchedule(done: () -> Unit = {}) {
+        if (Scheduler.freq(this) != Scheduler.Freq.OFF) return
+        AlertDialog.Builder(this)
+            .setTitle("Switch on the schedule?")
+            .setMessage("Auto delete runs with the schedule, and that is off. Swift can clean every day at ${kit.clock(Scheduler.minute(this))}.")
+            .setPositiveButton("Switch on") { _, _ -> home.schedule(Scheduler.Freq.DAILY); done() }
+            .setNegativeButton("Not now", null).show()
+    }
+
+    /**
+     * Auto delete of documents needs the AI to read the new ones each night, or it could not tell the
+     * important ones. That sends their words to the server, so it is said once before the first switch.
+     */
+    fun docsAtNight(types: Collection<String>, go: () -> Unit, no: () -> Unit = {}) {
+        if (types.none { it == Stock.DOCS || it == AutoRules.WA_DOCS } || Rules.docsAtNight(this)) return go()
+        AlertDialog.Builder(this)
+            .setTitle("New documents are read by the AI")
+            .setMessage(DOCS_AT_NIGHT + "\n\nImportant papers and ID cards always stay.")
+            .setPositiveButton("OK, turn on") { _, _ -> Rules.setDocsAtNight(this); go() }
+            .setNegativeButton("Cancel") { _, _ -> no() }
+            .setOnCancelListener { no() }.show()
     }
 
     fun scanPhotos() {
@@ -640,6 +697,15 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Opens a page of the phone's Settings. */
+    private fun settings(action: String) {
+        try { startActivity(Intent(action, Uri.parse("package:$packageName"))) } catch (_: Exception) { toast("Open this in your phone's Settings, Apps, Swift") }
+    }
+
+    @android.annotation.SuppressLint("BatteryLife")
+    fun requestBattery() = settings(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+    fun requestExact() { if (Build.VERSION.SDK_INT >= 31) settings(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM) }
+
     /** Contacts, only to show saved names in the WhatsApp lists. */
     fun requestContacts() {
         // After "Don't allow" twice Android shows no question any more: open App info instead.
@@ -680,6 +746,11 @@ class MainActivity : Activity() {
     companion object {
         private const val RUNTIME = 1
         private const val CONTACTS = 9
+        /** So many unread photos are taken for new ones and read without asking. */
+        private const val NEW_PHOTOS = 300
+        private var lastRead = 0L
+        const val DOCS_AT_NIGHT = "For this, Swift has new documents read before each cleanup, so it knows which ones are important. " +
+            "Their words go to the Swift server and its AI; long numbers such as account or ID numbers are masked on the phone first."
         /** Kept while the app runs, so a rebuilt screen (light to dark) is filled at once. */
         private var lastSnap: Stock.Snapshot? = null
         private var lastPlan: List<Stock.Planned>? = null

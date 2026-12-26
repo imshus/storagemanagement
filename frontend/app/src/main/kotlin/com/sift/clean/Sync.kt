@@ -91,7 +91,8 @@ object Sync {
         }
 
         // 2. Labels the server already has (earlier run, or the same image elsewhere).
-        val missing = byHash.keys.filter { !store.hasLabel(it) }
+        val broken = Rules.unreadable(ctx)
+        val missing = byHash.keys.filter { !store.hasLabel(it) && it !in broken }
         val unknown = ArrayList<String>()
         var fromServer = 0
         for (chunk in missing.chunked(1000)) {
@@ -120,6 +121,9 @@ object Sync {
         val thumbs = HashMap<String, ByteArray>()
         var bytes = 0
         val retry = LinkedHashSet<String>()
+        // Photos no program can open: listed as such, and not tried again every night.
+        val noPicture = ArrayList<String>()
+        val whyFailed = HashMap<String, Int>()
 
         fun flush(): String? {
             if (items.isEmpty()) return null
@@ -152,8 +156,10 @@ object Sync {
             val im = byHash[h] ?: continue
             val t = try {
                 Gallery.thumbJpeg(ctx, im)
-            } catch (_: Exception) {
+            } catch (e: Throwable) { // also a photo too large for the memory: the rest goes on
                 failed++
+                if (e is Gallery.Unreadable) noPicture.add(h)
+                whyFailed[e.javaClass.simpleName] = (whyFailed[e.javaClass.simpleName] ?: 0) + 1
                 continue
             }
             if (items.isNotEmpty() && (items.size >= MAX_ITEMS || bytes + t.size > MAX_BYTES)) {
@@ -165,6 +171,8 @@ object Sync {
             bytes += t.size
         }
         if (stop == null) stop = flush()
+        if (whyFailed.isNotEmpty()) progress("sync: no small picture for ${whyFailed.values.sum()} photos: $whyFailed")
+        Rules.addUnreadable(ctx, noPicture)
 
         // 4. Images the server was still working on, or whose upload timed out: the server
         //    usually finished them, so first just ask for their labels (no upload, no tokens),
@@ -204,7 +212,7 @@ object Sync {
                 val before = classified
                 for (h in again) {
                     val im = byHash[h]
-                    val t = if (im == null) null else try { Gallery.thumbJpeg(ctx, im) } catch (_: Exception) { null }
+                    val t = if (im == null) null else try { Gallery.thumbJpeg(ctx, im) } catch (_: Throwable) { null }
                     if (im == null || t == null) { failed++; continue }
                     if (items.isNotEmpty() && (items.size >= MAX_ITEMS || bytes + t.size > MAX_BYTES)) {
                         stop = flush()

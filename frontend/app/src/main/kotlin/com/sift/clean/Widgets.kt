@@ -195,6 +195,8 @@ class Seg(
         paintAll()
     }
 
+    fun chooseAll() { on.fill(true); paintAll() }
+
     fun chosen(): List<Int> = on.indices.filter { on[it] }
 
     private fun paintAll() = buttons.forEachIndexed { i, b ->

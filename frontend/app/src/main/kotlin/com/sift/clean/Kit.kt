@@ -50,6 +50,9 @@ open class Kit(val ctx: Context) {
     fun day(ms: Long): String = SimpleDateFormat("MMM d, yyyy", Locale.US).format(Date(ms))
     fun time(ms: Long): String = SimpleDateFormat("MMM d, h:mm a", Locale.US).format(Date(ms))
 
+    /** "2:00 AM" from minutes after midnight. */
+    fun clock(minute: Int): String = String.format(Locale.US, "%d:%02d %s", (minute / 60 + 11) % 12 + 1, minute % 60, if (minute < 12 * 60) "AM" else "PM")
+
     /** [weight] 400 normal, 600 half bold, 700 bold. */
     fun text(t: CharSequence, size: Float, color: Int = Ui.INK, weight: Int = 400) = TextView(ctx).apply {
         text = t
@@ -153,6 +156,15 @@ open class Kit(val ctx: Context) {
     fun row(list: LinearLayout, lead: View?, title: CharSequence, sub: CharSequence?, right: List<View> = emptyList(), onClick: (() -> Unit)? = null): Row {
         if (list.childCount > 0) list.addView(line(), LinearLayout.LayoutParams(MATCH, maxOf(1, dp(1))))
         return rowView(lead, title, sub, right, onClick).also { list.addView(it.root) }
+    }
+
+    /** The trash can at the end of a category: everything in it, after a question. */
+    fun bin(name: String, onClick: () -> Unit) = FrameLayout(ctx).apply {
+        contentDescription = "Delete $name"
+        layoutParams = LinearLayout.LayoutParams(dp(36), dp(44))
+        addView(icon(R.drawable.ic_trash, Ui.MUTED))
+        setOnClickListener { onClick() }
+        ripple(this)
     }
 
     fun arrow() = text("›", 20f, Ui.MUTED).apply { setPadding(0, 0, dp(2), dp(2)) }

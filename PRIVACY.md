@@ -1,6 +1,6 @@
 # Sift Clean: Privacy Policy
 
-Last updated: 22 December 2026
+Last updated: 25 December 2026
 
 Sift Clean ("the app") helps you clean your Android phone: it sorts photos, documents and audio, and moves the ones you choose to a trash folder on your phone. This policy explains what the app reads, what it sends, and what is kept.
 
@@ -27,8 +27,8 @@ You can delete all of this by clearing the app's storage or uninstalling it. Fil
 The app connects to the Sift server (`phoneclean.amitaash.com`) to sort photos and documents with AI.
 
 - **Device registration:** a random install ID and the phone's maker and model (for example "OPPO CPH2213"). The server gives the phone a token; no account, name, email or phone number is asked for.
-- **Photos you scan:** a small, reduced copy of each photo, its folder name, size and dimensions, and a fingerprint (hash) of the file. The server asks an AI model what kind of photo it is (for example "good morning wish", "screenshot", "festival greeting") and stores the result: the kind, a short caption, any words seen in the photo, and the fingerprint. **The photo copy itself is not stored.**
-- **Documents you sort:** words read from the document on the phone (long numbers such as account or ID numbers are masked first, keeping only the last 4 digits), or, for a scanned page, a reduced image of the first page. The server stores only the result: the kind (for example "bill", "bank", "ID proof"), a short title and summary, and the fingerprint. **The document text and image are not stored.**
+- **Photos you scan** (when you tap Scan; before each scheduled clean; and, after your first scan, new photos when you open the app): a small, reduced copy of each photo, its folder name, size and dimensions, and a fingerprint (hash) of the file. The server asks an AI model what kind of photo it is (for example "good morning wish", "screenshot", "festival greeting") and stores the result: the kind, a short caption, any words seen in the photo, and the fingerprint. **The photo copy itself is not stored.**
+- **Documents you sort** (when you tap Sort; and before each scheduled clean, but only if you switched on auto delete for documents or for a WhatsApp chat with documents and agreed that new documents are read): words read from the document on the phone (long numbers such as account or ID numbers are masked first, keeping only the last 4 digits), or, for a scanned page, a reduced image of the first page. The server stores only the result: the kind (for example "bill", "bank", "ID proof"), a short title and summary, and the fingerprint. **The document text and image are not stored.**
 - **Your clean settings:** how often to clean, which kinds to clean, and test mode.
 - **Clean history:** counts of files moved to trash, restored or deleted, their total size, their kinds and fingerprints. No file names or contents.
 
@@ -44,7 +44,7 @@ To sort photos and documents, the server sends the reduced photo or the masked d
 
 ## Automatic clean
 
-The automatic clean is on from the start, and the app says so the first time it opens. Every night it moves wishes, religious images, memes and forwards, festival greetings, food photos and nature photos to the trash. They can be restored for 7 days and are then deleted for good. Audio and document kinds, and files received in a WhatsApp chat, are cleaned only if you switch them on. Which chats you switch on is kept on your phone only. You can switch off any kind, change how often it runs, or turn it off on the Home screen.
+The automatic clean is on from the start, and the app says so the first time it opens. Every night it moves wishes, religious images, memes and forwards, festival greetings, food photos and nature photos to the trash. They can be restored for 7 days and are then deleted for good. Everything else (videos, audio, documents, other photos, WhatsApp files, single folders or chats) is cleaned only if you switch on auto delete for it. Which folders and chats you switch on is kept on your phone only. If a clean could not run at its time, it runs the next time the phone or the app starts. You can switch off any kind, change how often it runs, or turn it off on the Home screen.
 
 ## Permissions
 
@@ -54,6 +54,7 @@ The automatic clean is on from the start, and the app says so the first time it 
 - **Contacts** (optional): to show saved names instead of phone numbers in the WhatsApp lists.
 - **Usage access** (optional): to show how much space each app takes.
 - **Alarms & reminders:** to run the scheduled clean at the time you set.
+- **Ignoring battery optimization** (optional): so the phone does not stop the scheduled clean.
 - **Notifications:** to tell you when a clean has run.
 - **Internet:** to reach the Sift server.
 

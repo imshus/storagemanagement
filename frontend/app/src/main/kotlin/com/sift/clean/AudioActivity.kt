@@ -184,8 +184,8 @@ class AudioActivity : Activity() {
         list = ListView(this).apply {
             adapter = this@AudioActivity.adapter
             divider = null
-            setOnItemClickListener { _, _, pos, _ -> if (inFolderList) openFolder(shownFolders[pos]) else toggle(shown[pos]) }
-            setOnItemLongClickListener { _, _, pos, _ -> if (inFolderList) openFolder(shownFolders[pos]) else details(shown[pos]); true }
+            setOnItemClickListener { _, _, pos, _ -> if (inFolderList) openFolder(shownFolders[pos]) }
+            setOnItemLongClickListener { _, _, pos, _ -> if (inFolderList) openFolder(shownFolders[pos]); true }
         }
         root.addView(list, LinearLayout.LayoutParams(MATCH, 0, 1f))
 
@@ -217,6 +217,7 @@ class AudioActivity : Activity() {
         root.addView(bottom)
 
         setContentView(root)
+        bin.tip()
         load()
     }
 
@@ -341,8 +342,8 @@ class AudioActivity : Activity() {
                 selected.retainAll(all.map { it.path }.toSet())
                 buildFolders()
                 if (folders.none { it.key == folder }) folder = null
-                // Every kind, the most storage first; kinds with 0 files stay listed so the one tapped on Home is always the one selected.
-                val ordered = Audio.KINDS.keys.sortedByDescending { k -> r.byKind[k]?.sumOf { it.size } ?: 0L }
+                // Only kinds with files, the most storage first; the one that was opened stays even when it is empty now.
+                val ordered = Audio.KINDS.keys.filter { !r.byKind[it].isNullOrEmpty() || it == wantKind }.sortedByDescending { k -> r.byKind[k]?.sumOf { it.size } ?: 0L }
                 kinds = listOf<String?>(null) + ordered
                 val labels = listOf("All audio (${Ui.size(all.sumOf { it.size })})") + ordered.map { k -> "${Audio.KINDS[k]} (${Ui.size(r.byKind[k]?.sumOf { it.size } ?: 0L)})" }
                 kindSpinner.onItemSelectedListener = null
@@ -443,6 +444,14 @@ class AudioActivity : Activity() {
         }.start()
     }
 
+    private val bin by lazy { Bin.on(this) }
+
+    /** Swiped away: to the trash, with Undo. */
+    private fun remove(c: Audio.Clip) {
+        if (playing == c.path) stop()
+        bin.delete(Stock.ofClip(c), Audio.KINDS[c.kind] ?: "Audio", gone = { selected.remove(c.path); load() }, back = { load() })
+    }
+
     private fun toggle(c: Audio.Clip) {
         if (!selected.remove(c.path)) selected.add(c.path)
         selectionChanged()
@@ -454,12 +463,13 @@ class AudioActivity : Activity() {
         status.text = (if (inFolderList) "${Ui.count(shownFolders.size, "contact")}  •  " else "") +
             "${Ui.count(shown.size, "file")}  •  ${mb(shown.sumOf { it.size })}  •  ${Audio.duration(dur)} total" +
             "  •  selected ${sel.size} (${mb(sel.sumOf { it.size })})"
-        trashBtn.text = "Move to trash (${sel.size})"
+        val move = forTrash()
+        trashBtn.text = if (sel.isEmpty()) "Move all to trash (${move.size})" else "Move to trash (${sel.size})"
         foreverBtn.text = "Delete forever (${sel.size})"
         val on = sel.isNotEmpty()
-        trashBtn.isEnabled = on
+        trashBtn.isEnabled = move.isNotEmpty()
         foreverBtn.isEnabled = on
-        trashBtn.alpha = if (on) 1f else 0.5f
+        trashBtn.alpha = if (move.isNotEmpty()) 1f else 0.5f
         foreverBtn.alpha = if (on) 1f else 0.5f
         adapter.notifyDataSetChanged()
         folderAdapter.notifyDataSetChanged()
@@ -538,13 +548,16 @@ class AudioActivity : Activity() {
 
     // ------------------------------------------------------------- remove
 
+    /** The ticked files, or all that are shown when none is ticked. */
+    private fun forTrash() = selectedClips().ifEmpty { shown.filter { !FileGroups.onCard(it.path) } }
+
     private fun confirmTrash() {
-        val sel = selectedClips()
+        val sel = forTrash()
         if (sel.isEmpty()) return
         val calls = sel.count { it.kind == "call_recording" }
         AlertDialog.Builder(this)
             .setTitle("Move ${Ui.count(sel.size, "file")} to trash?")
-            .setMessage("${mb(sel.sumOf { it.size })} goes to /SiftTrash. The Trash tab brings it back for 7 days." +
+            .setMessage("${mb(sel.sumOf { it.size })} goes to the Trash. You can restore it for 7 days." +
                 if (calls > 0) "\n\n$calls of them are call recordings." else "")
             .setPositiveButton("Move to trash") { _, _ -> runRemove(sel, forever = false) }
             .setNegativeButton("Cancel", null)
@@ -596,9 +609,12 @@ class AudioActivity : Activity() {
         override fun getItemId(position: Int) = position.toLong()
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-            val row = convertView ?: makeRow()
+            val row = convertView as? SwipeRow ?: makeRow()
             val h = row.tag as Holder
             val c = shown[position]
+            row.bind(c.path, if (FileGroups.onCard(c.path)) null else ({ remove(c) }))
+            row.front.setOnClickListener { toggle(c) }
+            row.front.setOnLongClickListener { details(c); true }
             h.path = c.path
             h.check.isChecked = c.path in selected
             h.title.text = c.title
@@ -615,7 +631,7 @@ class AudioActivity : Activity() {
             return row
         }
 
-        private fun makeRow(): View {
+        private fun makeRow(): SwipeRow {
             val r = LinearLayout(this@AudioActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -641,8 +657,7 @@ class AudioActivity : Activity() {
             texts.addView(sub)
             texts.addView(third)
             r.addView(texts, LinearLayout.LayoutParams(0, WRAP, 1f))
-            r.tag = Holder(check, play, title, sub, third)
-            return r
+            return SwipeRow(this@AudioActivity, r).apply { tag = Holder(check, play, title, sub, third) }
         }
     }
 

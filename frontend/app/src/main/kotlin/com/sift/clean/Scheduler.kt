@@ -7,6 +7,8 @@ import android.content.Intent
 import android.os.Build
 
 object Scheduler {
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("clean", Context.MODE_PRIVATE)
+
     private fun pi(ctx: Context): PendingIntent = PendingIntent.getBroadcast(
         ctx, 0, Intent(ctx, AlarmReceiver::class.java),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
@@ -17,57 +19,92 @@ object Scheduler {
         return Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
     }
 
+    /** The planned time of the next clean, 0 = none. */
+    fun nextAt(ctx: Context): Long = prefs(ctx).getLong("next_at", 0L)
+
     /**
-     * Sets the next clean. Exact when "Alarms & reminders" is allowed for Sift; otherwise an
+     * Sets the next clean. Exact when "Alarms & reminders" is allowed for Swift; otherwise an
      * inexact alarm, which Android may run a little later (it still runs while the phone sleeps).
+     * A background job shortly after it takes over when the alarm never comes.
      */
-    fun arm(ctx: Context, delayMs: Long): Boolean {
+    fun arm(ctx: Context, planned: Long) {
         val am = ctx.getSystemService(AlarmManager::class.java)
-        val at = System.currentTimeMillis() + delayMs
-        if (canExact(ctx)) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi(ctx))
-        else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi(ctx))
-        ctx.getSharedPreferences("clean", Context.MODE_PRIVATE).edit().putLong("next_at", at).apply()
-        return true
+        val at = maxOf(planned, System.currentTimeMillis() + 5_000)
+        prefs(ctx).edit().putLong("next_at", planned).apply()
+        try {
+            if (canExact(ctx)) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi(ctx))
+            else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi(ctx))
+        } catch (e: SecurityException) { // the permission was taken away a moment ago
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi(ctx))
+        }
+        CleanJob.backup(ctx, at)
     }
 
     fun cancel(ctx: Context) {
         ctx.getSystemService(AlarmManager::class.java).cancel(pi(ctx))
-        ctx.getSharedPreferences("clean", Context.MODE_PRIVATE).edit().remove("next_at").apply()
+        CleanJob.cancel(ctx)
+        prefs(ctx).edit().remove("next_at").apply()
+    }
+
+    /** A run starts now: plans the one after it, at the same time of day. */
+    fun started(ctx: Context) {
+        val days = prefs(ctx).getInt("repeat_min", 0) / (24 * 60)
+        val now = System.currentTimeMillis()
+        if (days <= 0) {
+            CleanJob.cancel(ctx)
+            prefs(ctx).edit().remove("next_at").apply()
+            return
+        }
+        val planned = nextAt(ctx).takeIf { it > 0 } ?: now
+        // Never earlier than what is planned already: two wake-ups for one run count once.
+        arm(ctx, if (planned > now) planned else RunTimes.following(planned, days, now))
+    }
+
+    /**
+     * Puts the alarm back. A force stop, a battery saver, an app update or taking away "Alarms &
+     * reminders" removes it, and Android says nothing: so this runs each time the app or the phone
+     * starts. True when a planned run was missed.
+     */
+    fun ensure(ctx: Context): Boolean {
+        if (freq(ctx) == Freq.OFF) return false
+        val now = System.currentTimeMillis()
+        val next = nextAt(ctx)
+        if (next <= 0) {
+            if (prefs(ctx).getInt("repeat_min", 0) > 0) arm(ctx, RunTimes.nextAt(minute(ctx), now))
+            return false // a clean planned once is done
+        }
+        if (RunTimes.missed(next, now)) return true
+        arm(ctx, next)
+        return false
     }
 
     /** How often the clean runs: off, daily, every 3 days, weekly or custom. */
     enum class Freq(val days: Int) { OFF(0), DAILY(1), EVERY_3_DAYS(3), WEEKLY(7), CUSTOM(0) }
 
     fun freq(ctx: Context): Freq = try {
-        Freq.valueOf(ctx.getSharedPreferences("clean", Context.MODE_PRIVATE).getString("freq", "OFF") ?: "OFF")
+        Freq.valueOf(prefs(ctx).getString("freq", "OFF") ?: "OFF")
     } catch (_: Exception) {
         Freq.OFF
     }
 
-    /** The next 2:00 AM from now. */
-    fun nextNight(): Long {
-        val c = java.util.Calendar.getInstance().apply {
-            set(java.util.Calendar.HOUR_OF_DAY, 2)
-            set(java.util.Calendar.MINUTE, 0)
-            set(java.util.Calendar.SECOND, 0)
-            set(java.util.Calendar.MILLISECOND, 0)
-        }
-        if (c.timeInMillis <= System.currentTimeMillis()) c.add(java.util.Calendar.DAY_OF_MONTH, 1)
-        return c.timeInMillis
-    }
+    /** The time of day of the clean, in minutes after midnight; 2:00 AM until another is chosen. */
+    fun minute(ctx: Context): Int = prefs(ctx).getInt("run_minute", 2 * 60).coerceIn(0, 24 * 60 - 1)
+
+    /** The first run for [freq] at the chosen time of day: tomorrow, or after 3 or 7 days. */
+    fun firstRun(ctx: Context, freq: Freq, minute: Int = minute(ctx)): Long =
+        RunTimes.nextAt(minute, System.currentTimeMillis(), maxOf(0, freq.days - 1))
 
     /**
      * Sets the schedule: first run at [firstAt], then every [repeatDays] days (0 = once).
      * OFF cancels it. Exact when allowed, else a little later (see arm).
      */
-    fun plan(ctx: Context, freq: Freq, firstAt: Long = nextNight(), repeatDays: Int = freq.days): Boolean {
-        val p = ctx.getSharedPreferences("clean", Context.MODE_PRIVATE)
+    fun plan(ctx: Context, freq: Freq, firstAt: Long = firstRun(ctx, freq), repeatDays: Int = freq.days) {
         if (freq == Freq.OFF) {
             cancel(ctx)
-            p.edit().putString("freq", freq.name).putInt("repeat_min", 0).apply()
-            return true
+            prefs(ctx).edit().putString("freq", freq.name).putInt("repeat_min", 0).apply()
+            return
         }
-        p.edit().putString("freq", freq.name).putInt("repeat_min", repeatDays * 24 * 60).apply()
-        return arm(ctx, (firstAt - System.currentTimeMillis()).coerceAtLeast(5_000))
+        prefs(ctx).edit().putString("freq", freq.name).putInt("repeat_min", repeatDays * 24 * 60).putInt("run_minute", RunTimes.minuteOf(firstAt)).apply()
+        arm(ctx, firstAt)
     }
 }

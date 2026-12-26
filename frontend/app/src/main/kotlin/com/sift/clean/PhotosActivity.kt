@@ -2,18 +2,12 @@ package com.sift.clean
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.os.Build
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
-import android.util.LruCache
-import android.util.Size
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -30,20 +24,16 @@ import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import java.util.Locale
-import java.util.concurrent.Executors
 
 /**
- * Every photo the AI labeled, with thumbnail, kind, confidence, caption and the text it read
- * in the image. Filter by kind or search the text, tick photos, then move them to trash or
- * delete them for good.
+ * Every photo on the phone, with its kind, confidence, caption and the text the AI read in it (once
+ * it has). Filter by kind or search the text. Tap a photo to see it large, swipe it to the left to
+ * move it to the trash, tick photos for the buttons below, or move all that are shown.
  */
 class PhotosActivity : Activity() {
 
     companion object {
         const val EXTRA_GROUP = "group"
-        const val EXTRA_MIN_PCT = "min_pct"
-        /** Show only the photos the current clean rules would remove ("Review before cleaning"). */
-        const val EXTRA_RULES = "rules"
     }
 
     private val ink get() = Ui.INK
@@ -52,7 +42,6 @@ class PhotosActivity : Activity() {
     private val accent get() = Ui.ACCENT
     private val bad get() = Ui.BAD
     private val good get() = Ui.GOOD
-    private var rulesMode = false
 
     private var all: List<Engine.Pick> = emptyList()
     private var shown: List<Engine.Pick> = emptyList()
@@ -62,30 +51,19 @@ class PhotosActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var search: EditText
     private lateinit var kindSpinner: Spinner
-    /**
-     * Opened from a What to clean row on Home: a kind then lists exactly the photos counted
-     * on that row (main kind, AI at least the set confidence). From All photos: every photo.
-     */
-    private val sureMode: Boolean get() = minPct > 0 && !rulesMode
     private lateinit var list: ListView
     private lateinit var trashBtn: Button
     private lateinit var foreverBtn: Button
     private val adapter = PhotoAdapter()
 
-    private var minPct = 0
     private var wantGroup: String? = null
-
-    private val pool = Executors.newFixedThreadPool(3)
-    private val cache = object : LruCache<Long, Bitmap>(24 * 1024 * 1024) {
-        override fun sizeOf(key: Long, value: Bitmap) = value.byteCount
-    }
+    /** Why the photos could not be read; null when they were. */
+    private var problem: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         Ui.start(this)
         super.onCreate(savedInstanceState)
         wantGroup = intent.getStringExtra(EXTRA_GROUP)
-        minPct = intent.getIntExtra(EXTRA_MIN_PCT, 0)
-        rulesMode = intent.getBooleanExtra(EXTRA_RULES, false)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -96,8 +74,9 @@ class PhotosActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(14), dp(16), dp(6))
         }
-        head.addView(Ui.header(this, text(if (rulesMode) "Ready to clean" else "All photos", 24f, ink, bold = true)))
+        head.addView(Ui.header(this, text("Photos", 24f, ink, bold = true)))
         status = text("Loading…", 13f, muted).also { head.addView(it) }
+        status.setOnClickListener { if (problem != null) load() }
 
         search = EditText(this).apply {
             hint = "Search file name, caption or text in the photo"
@@ -126,8 +105,6 @@ class PhotosActivity : Activity() {
         list = ListView(this).apply {
             adapter = this@PhotosActivity.adapter
             divider = null
-            setOnItemClickListener { _, _, pos, _ -> toggle(shown[pos]) }
-            setOnItemLongClickListener { _, _, pos, _ -> details(shown[pos]); true }
         }
         root.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
@@ -143,33 +120,50 @@ class PhotosActivity : Activity() {
         root.addView(bottom)
 
         setContentView(root)
+        bin.tip()
         load()
     }
 
-    override fun onDestroy() {
-        pool.shutdownNow()
-        super.onDestroy()
+    override fun onResume() {
+        super.onResume()
+        val gone = ViewerActivity.takeGone()
+        if (gone.isEmpty()) return
+        all = all.filter { it.path !in gone }
+        applyFilter()
+        list.postDelayed({ if (!isDestroyed) load() }, 1500)
     }
+
+    private val bin by lazy { Bin.on(this) }
+
+    /** Swiped away: to the trash, with Undo. */
+    private fun remove(p: Engine.Pick) {
+        val before = all
+        bin.delete(Stock.ofPhoto(p), "Photos", gone = { selected.remove(p.id); all = all.filter { it.path != p.path }; applyFilter() }, back = { all = Bin.with(all, before, p) { it.path }; applyFilter() })
+    }
+
+    /** The photo on the whole screen; swipe goes through the photos shown here. */
+    private fun view(p: Engine.Pick) = ViewerActivity.open(this, shown.map { Stock.ofPhoto(it) }, shown.indexOf(p), "Photos")
 
     // ------------------------------------------------------------- data
 
     private fun load() {
         status.text = "Loading…"
         Thread {
-            val (total, everything) = try { Engine.catalog(this) } catch (e: Exception) { 0 to emptyList() }
-            val items = if (rulesMode) {
-                val rules = Rules.load(this)
-                everything.filter { it.matches(rules) != null }
-            } else {
-                everything
+            var error: String? = null
+            val items = try { Engine.catalog(this).second } catch (e: Exception) {
+                CleanLog.add("PHOTOS: ${e.javaClass.simpleName}: ${e.message}")
+                error = "The photos could not be read (${e.message ?: e.javaClass.simpleName}). Tap here to try again."
+                emptyList()
             }
             runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                problem = error
+                if (error != null && all.isNotEmpty()) return@runOnUiThread selectionChanged() // keep what is on screen
                 all = items
                 selected.retainAll(items.map { it.id }.toSet())
-                // Every kind stays listed (even with 0 photos) so the kind tapped on Home is the
-                // one selected; sizes match what the list shows for that kind.
-                val sizes = (listOf(Rules.CAMERA, Rules.SCREENSHOT) + (Rules.TRASHABLE.keys - Rules.SCREENSHOT) + Rules.PROTECTED).distinct().associateWith { k -> items.filter { inKind(it, k) }.sumOf { it.size } }
-                // The kind that takes the most space first.
+                // Only kinds with photos, the most space first; the one that was opened stays even when it is empty now.
+                val sizes = HashMap(items.groupBy { it.group }.mapValues { (_, l) -> l.sumOf { it.size } })
+                wantGroup?.let { sizes.putIfAbsent(it, 0L) }
                 val kinds = sizes.keys.sortedByDescending { sizes[it] }
                 groups = listOf<String?>(null) + kinds
                 val names = listOf("All kinds (${Ui.size(items.sumOf { it.size })})") + kinds.map { k -> "${Engine.kindName(k)} (${Ui.size(sizes[k] ?: 0L)})" }
@@ -183,26 +177,16 @@ class PhotosActivity : Activity() {
                     }
                     override fun onNothingSelected(p: AdapterView<*>?) {}
                 }
-                status.tag = "$total"
                 applyFilter()
             }
         }.start()
     }
 
-    private fun floor() = (if (minPct > 0) minPct else 90) / 100.0
-
-    /**
-     * Is this photo in kind [k]? Opened from a What to clean row, a cleanable kind
-     * means "this switch would clean it" (the count shown on Home); otherwise its main kind.
-     */
-    private fun inKind(p: Engine.Pick, k: String): Boolean =
-        if (sureMode && k in Rules.TRASHABLE) p.wouldClean(k, floor()) else p.group == k
-
     private fun applyFilter() {
         val q = search.text.toString().trim().lowercase(Locale.ROOT)
         val kind = wantGroup
         shown = all.filter { p ->
-            (kind == null || inKind(p, kind)) &&
+            (kind == null || p.group == kind) &&
                 (q.isEmpty() || p.name.lowercase(Locale.ROOT).contains(q) ||
                     p.caption.lowercase(Locale.ROOT).contains(q) || p.ocr.lowercase(Locale.ROOT).contains(q))
         }.sortedByDescending { it.size }
@@ -211,6 +195,9 @@ class PhotosActivity : Activity() {
     }
 
     private fun selectedPicks() = all.filter { it.id in selected }
+
+    /** The ticked photos, or all that are shown when none is ticked. Camera photos stay. */
+    private fun forTrash() = selectedPicks().ifEmpty { shown.filter { !it.isCamera } }
 
     private fun toggle(p: Engine.Pick) {
         if (p.isCamera) {
@@ -223,14 +210,15 @@ class PhotosActivity : Activity() {
 
     private fun selectionChanged() {
         val sel = selectedPicks()
-        val total = status.tag as? String ?: "?"
-        status.text = (if (rulesMode) "${Ui.count(all.size, "photo")} the clean would remove" else "${String.format(Locale.US, "%,d", all.count { it.labeled })} of ${Ui.count(total.toIntOrNull() ?: 0, "photo")} labeled by the AI") + "  •  showing ${shown.size}  •  selected ${sel.size} (${mb(sel.sumOf { it.size })})"
-        trashBtn.text = "Move to trash (${sel.size})"
+        status.text = problem ?: ("${Ui.count(shown.size, "photo")} (${mb(shown.sumOf { it.size })})  •  the AI has read ${String.format(Locale.US, "%,d", all.count { it.labeled })} of ${String.format(Locale.US, "%,d", all.size)}" +
+            if (sel.isEmpty()) "" else "  •  selected ${sel.size} (${mb(sel.sumOf { it.size })})")
+        val move = forTrash()
+        trashBtn.text = if (sel.isEmpty()) "Move all to trash (${move.size})" else "Move to trash (${sel.size})"
         foreverBtn.text = "Delete forever (${sel.size})"
         val on = sel.isNotEmpty()
-        trashBtn.isEnabled = on
+        trashBtn.isEnabled = move.isNotEmpty()
         foreverBtn.isEnabled = on
-        trashBtn.alpha = if (on) 1f else 0.5f
+        trashBtn.alpha = if (move.isNotEmpty()) 1f else 0.5f
         foreverBtn.alpha = if (on) 1f else 0.5f
         adapter.notifyDataSetChanged()
     }
@@ -239,15 +227,17 @@ class PhotosActivity : Activity() {
 
     private fun warning(sel: List<Engine.Pick>): String {
         val prot = sel.count { it.isProtected }
-        return if (prot == 0) "" else "\n\nWarning: $prot of them look like ID cards, documents or personal photos."
+        val unread = sel.count { !it.labeled }
+        return (if (prot == 0) "" else "\n\nWarning: $prot of them look like ID cards, documents or personal photos.") +
+            if (unread == 0) "" else "\n\nThe AI has not read $unread of them yet, so Swift cannot tell if they are important."
     }
 
     private fun confirmTrash() {
-        val sel = selectedPicks()
+        val sel = forTrash()
         if (sel.isEmpty()) return
         AlertDialog.Builder(this)
             .setTitle("Move ${Ui.count(sel.size, "photo")} to trash?")
-            .setMessage("${mb(sel.sumOf { it.size })} leaves the gallery and goes to /SiftTrash. 'Restore last clean' on the main screen brings it back for 7 days.${warning(sel)}")
+            .setMessage("${mb(sel.sumOf { it.size })} leaves the gallery. You can restore it from the Trash for 7 days.${warning(sel)}")
             .setPositiveButton("Move to trash") { _, _ -> runDelete(sel, forever = false) }
             .setNegativeButton("Cancel", null)
             .show()
@@ -294,26 +284,13 @@ class PhotosActivity : Activity() {
             .setTitle(p.name)
             .setMessage(sb.toString())
             .setPositiveButton("Close", null)
-            .setNeutralButton("Open photo") { _, _ -> openPhoto(p) }
+            .setNeutralButton("Open photo") { _, _ -> view(p) }
             .show()
-    }
-
-    private fun openPhoto(p: Engine.Pick) {
-        try {
-            startActivity(
-                Intent(Intent.ACTION_VIEW).setDataAndType(Gallery.uri(p.id), "image/*")
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
-            )
-        } catch (e: Exception) {
-            Toast.makeText(this, "No app to open photos", Toast.LENGTH_SHORT).show()
-        }
     }
 
     // ------------------------------------------------------------- list
 
-    private class Holder(val check: CheckBox, val img: ImageView, val title: TextView, val sub: TextView, val ocr: TextView) {
-        var id = -1L
-    }
+    private class Holder(val check: CheckBox, val img: ImageView, val title: TextView, val sub: TextView, val ocr: TextView)
 
     private inner class PhotoAdapter : BaseAdapter() {
         override fun getCount() = shown.size
@@ -321,44 +298,36 @@ class PhotosActivity : Activity() {
         override fun getItemId(position: Int) = shown[position].id
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-            val row = convertView ?: makeRow()
+            val row = convertView as? SwipeRow ?: makeRow()
             val h = row.tag as Holder
             val p = shown[position]
-            h.id = p.id
+            row.bind(p.path, if (p.isCamera || FileGroups.onCard(p.path)) null else ({ remove(p) }))
+            row.front.setOnClickListener { view(p) }
+            row.front.setOnLongClickListener { details(p); true }
             h.check.isChecked = p.id in selected
+            h.check.setOnClickListener { toggle(p) }
+            h.check.contentDescription = "Select ${p.name}"
             h.check.visibility = if (p.isCamera) View.INVISIBLE else View.VISIBLE
             h.title.text = p.name
             h.sub.text = String.format(Locale.US, "%s  •  %s%s",
-                if (p.isCamera) "Camera, always kept" else if (p.folder != null) Engine.kindName(p.group) else String.format(Locale.US, "%s %.0f%%", Engine.kindName(p.group), p.conf * 100),
+                if (p.isCamera) "Camera, always kept" else if (p.folder != null || !p.labeled) Engine.kindName(p.group) else String.format(Locale.US, "%s %.0f%%", Engine.kindName(p.group), p.conf * 100),
                 mb(p.size),
                 if (p.caption.isNotBlank()) "\n${p.caption}" else "")
             h.sub.setTextColor(if (p.isProtected) good else muted)
             h.ocr.visibility = if (p.ocr.isBlank()) View.GONE else View.VISIBLE
             h.ocr.text = "“${p.ocr}”"
-            h.img.setOnClickListener { openPhoto(p) }
-            val bmp = cache.get(p.id)
-            if (bmp != null) {
-                h.img.setImageBitmap(bmp)
-            } else {
-                h.img.setImageDrawable(null)
-                val want = p.id
-                pool.execute {
-                    val b = thumb(p) ?: return@execute
-                    cache.put(want, b)
-                    runOnUiThread { if (h.id == want) h.img.setImageBitmap(b) }
-                }
-            }
+            Thumbs.into(this@PhotosActivity, h.img, p.path, p.id, dp(72)) {}
             return row
         }
 
-        private fun makeRow(): View {
+        private fun makeRow(): SwipeRow {
             val r = LinearLayout(this@PhotosActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(8), dp(6), dp(10), dp(6))
                 background = shape(Ui.CARD, 0, null)
             }
-            val check = CheckBox(this@PhotosActivity).apply { isClickable = false; isFocusable = false }
+            val check = CheckBox(this@PhotosActivity).apply { isFocusable = false } // focusable, it would stop taps on the row
             r.addView(check)
             val img = ImageView(this@PhotosActivity).apply {
                 scaleType = ImageView.ScaleType.CENTER_CROP
@@ -373,23 +342,8 @@ class PhotosActivity : Activity() {
             texts.addView(sub)
             texts.addView(ocr)
             r.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            r.tag = Holder(check, img, title, sub, ocr)
-            return r
+            return SwipeRow(this@PhotosActivity, r).apply { tag = Holder(check, img, title, sub, ocr) }
         }
-    }
-
-    private fun thumb(p: Engine.Pick): Bitmap? = try {
-        if (Build.VERSION.SDK_INT >= 29) {
-            contentResolver.loadThumbnail(Gallery.uri(p.id), Size(dp(72), dp(72)), null)
-        } else {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(p.path, bounds)
-            var s = 1
-            while (maxOf(bounds.outWidth, bounds.outHeight) / (s * 2) >= dp(72)) s *= 2
-            BitmapFactory.decodeFile(p.path, BitmapFactory.Options().apply { inSampleSize = s })
-        }
-    } catch (_: Exception) {
-        null
     }
 
     // -------------------------------------------------------------- UI bits

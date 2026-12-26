@@ -95,19 +95,8 @@ object ServerSync {
                 while (at in 1..System.currentTimeMillis() && step > 0) at += step
                 if (at > System.currentTimeMillis()) Scheduler.plan(ctx, freq, at, days) else Scheduler.plan(ctx, Scheduler.Freq.OFF)
             }
-            else -> Scheduler.plan(ctx, freq, nextAt(h, m), freq.days)
+            else -> Scheduler.plan(ctx, freq, Scheduler.firstRun(ctx, freq, h * 60 + m), freq.days)
         }
-    }
-
-    private fun nextAt(hour: Int, minute: Int): Long {
-        val c = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, hour)
-            set(Calendar.MINUTE, minute)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }
-        if (c.timeInMillis <= System.currentTimeMillis()) c.add(Calendar.DAY_OF_MONTH, 1)
-        return c.timeInMillis
     }
 
     // ------------------------------------------------------------ inventory

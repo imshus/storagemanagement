@@ -3,7 +3,6 @@ package com.sift.clean
 import android.content.ContentUris
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
@@ -48,16 +47,20 @@ object Gallery {
         // RELATIVE_PATH exists from Android 10; on older versions it is derived from DATA.
         val hasRel = Build.VERSION.SDK_INT >= 29
         if (hasRel) proj.add(MediaStore.Images.Media.RELATIVE_PATH)
-        ctx.contentResolver.query(
+        // No answer at all (the media service just restarted) is an error, not an empty gallery.
+        val found = ctx.contentResolver.query(
             MediaStore.Images.Media.EXTERNAL_CONTENT_URI, proj.toTypedArray(), null, null,
             "${MediaStore.Images.Media.DATE_ADDED} DESC",
-        )?.use { c ->
+        ) ?: throw IllegalStateException("the phone's photo list did not answer")
+        found.use { c ->
             while (c.moveToNext()) {
                 val path = c.getString(5) ?: ""
                 val rel = if (hasRel) c.getString(8) ?: "" else File(path).parent ?: ""
+                // Some phones list files that were just copied with no size yet.
+                val size = c.getLong(2).let { if (it > 0 || path.isEmpty()) it else File(path).length() }
                 out.add(
                     Img(
-                        c.getLong(0), c.getString(1) ?: "(none)", c.getLong(2),
+                        c.getLong(0), c.getString(1) ?: "(none)", size,
                         c.getInt(3), c.getInt(4), rel, path, c.getLong(6), c.getLong(7),
                     ),
                 )
@@ -68,12 +71,10 @@ object Gallery {
 
     /** 512px JPEG thumbnail: the only image data that ever leaves the phone. */
     fun thumbJpeg(ctx: Context, im: Img): ByteArray {
-        var bmp: Bitmap = if (Build.VERSION.SDK_INT >= 29) {
+        // Android cannot make its small picture for some photos (odd sizes, broken previews): read the photo itself then.
+        var bmp: Bitmap = (if (Build.VERSION.SDK_INT < 29) null else try {
             ctx.contentResolver.loadThumbnail(uri(im.id), Size(THUMB_PX, THUMB_PX), null)
-        } else {
-            val o = BitmapFactory.Options().apply { inSampleSize = sampleSize(im) }
-            BitmapFactory.decodeFile(im.path, o) ?: throw IllegalStateException("decode failed")
-        }
+        } catch (_: Exception) { null }) ?: Pictures.load(im.path, THUMB_PX) ?: throw Unreadable()
         val longSide = maxOf(bmp.width, bmp.height)
         if (longSide > THUMB_PX) {
             val s = THUMB_PX.toFloat() / longSide
@@ -89,13 +90,8 @@ object Gallery {
         return bos.toByteArray()
     }
 
-    private fun sampleSize(im: Img): Int {
-        val longSide = maxOf(im.width, im.height)
-        if (longSide <= 0) return 4
-        var s = 1
-        while (longSide / (s * 2) >= THUMB_PX) s *= 2
-        return s
-    }
+    /** The file is no picture this phone can show (cut off while copying, or empty). */
+    class Unreadable : Exception("not a readable picture")
 
     /** SHA-256 of the original file bytes, as lowercase hex. */
     fun sha256(ctx: Context, im: Img): String {

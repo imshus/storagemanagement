@@ -156,10 +156,15 @@ object Engine {
         val scores: Map<String, Double> = emptyMap(),
         /** CAMERA or SCREENSHOT when the folder says so, else null. */
         val folder: String? = null,
-        /** False for camera photos and screenshots the AI has not read yet. */
+        /** False for photos the AI has not read yet. */
         val labeled: Boolean = true,
+        /** When the photo was taken or saved (ms). */
+        val modified: Long = 0,
     ) {
         val name: String get() = File(path).name
+
+        /** What the lists sort it under; empty while the AI has still to read it. */
+        val tag: String get() = if (group == UNREAD) "" else group
         val isCamera: Boolean get() = folder == Rules.CAMERA
 
         /** The rule kind that would send this photo to trash, or null to keep it. */
@@ -170,6 +175,10 @@ object Engine {
         fun wouldClean(kind: String, minConf: Double): Boolean =
             labeled && !isProtected && !kept && group == kind && (scores[kind] ?: 0.0) >= maxOf(minConf, Rules.MIN_CONF_FLOOR)
     }
+
+    /** Not a kind of the AI: photos it has not read yet, and photos that cannot be opened. */
+    const val UNREAD = "unread"
+    const val UNREADABLE = "unreadable"
 
     class Review(
         val total: Int,
@@ -184,8 +193,8 @@ object Engine {
     }
 
     /**
-     * Every labeled image in the gallery with its kind, confidence, caption and text, plus every
-     * camera photo and screenshot (known by folder) even when the AI has not read it.
+     * Every photo in the gallery: with its kind, confidence, caption and text once the AI has read
+     * it. Before that, camera photos and screenshots are known by folder and the rest is UNREAD.
      */
     fun catalog(ctx: Context): Pair<Int, List<Pick>> {
         val store = LabelStore.get(ctx)
@@ -193,24 +202,27 @@ object Engine {
         val hashes = store.allHashes()
         val labels = store.allLabels()
         val kept = store.keptHashes()
+        val broken = Rules.unreadable(ctx)
         val trashPath = trashRoot.absolutePath
         val out = ArrayList<Pick>()
         for (im in imgs) {
-            if (im.path.isBlank() || im.path.startsWith(trashPath)) continue
+            // The phone's list still has files that were moved a moment ago.
+            if (im.path.isBlank() || im.path.startsWith(trashPath) || !File(im.path).isFile) continue
             val folder = Rules.folderKind(im.path)
             val h = hashes[im.id]?.takeIf { it.first == im.size && it.second == im.modified }?.third ?: ""
             val l = labels[h]
             if (l == null) {
-                if (folder != null) out.add(Pick(im.id, im.path, im.size, h, folder, 1.0, "", "", folder == Rules.CAMERA, h in kept, emptyMap(), folder, labeled = false))
+                val group = folder ?: if (h.isNotEmpty() && h in broken) UNREADABLE else UNREAD
+                out.add(Pick(im.id, im.path, im.size, h, group, if (folder != null) 1.0 else 0.0, "", "", folder == Rules.CAMERA, h in kept, emptyMap(), folder, labeled = false, modified = im.modified * 1000))
                 continue
             }
             val s = if (folder == Rules.SCREENSHOT) l.scores + (Rules.SCREENSHOT to 1.0) else l.scores
             val prot = Rules.PROTECTED.filter { (s[it] ?: 0.0) >= Rules.PROTECT_AT }.maxByOrNull { s[it] ?: 0.0 }
             val group = folder ?: prot ?: Rules.TRASHABLE.keys.maxByOrNull { s[it] ?: 0.0 } ?: "other"
             val conf = if (folder != null) 1.0 else s[group] ?: 0.0
-            out.add(Pick(im.id, im.path, im.size, h, group, conf, l.caption, l.ocr, prot != null || folder == Rules.CAMERA, h in kept, s, folder))
+            out.add(Pick(im.id, im.path, im.size, h, group, conf, l.caption, l.ocr, prot != null || folder == Rules.CAMERA, h in kept, s, folder, modified = im.modified * 1000))
         }
-        return imgs.size to out
+        return out.size to out
     }
 
     /**
@@ -238,7 +250,7 @@ object Engine {
     /** Display name of any AI kind. */
     fun kindName(cat: String): String =
         FILE_KINDS[cat] ?: Rules.TRASHABLE[cat] ?: Rules.PROTECTED_NAMES[cat] ?: Audio.KINDS[cat] ?: Docs.KINDS[cat]
-            ?: FileGroups.UNTAGGED[cat] ?: if (cat == Docs.UNSORTED) "Document" else cat
+            ?: FileGroups.UNTAGGED[cat] ?: when (cat) { Docs.UNSORTED -> "Document"; UNREAD -> "Not read by the AI yet"; UNREADABLE -> "Cannot be opened"; else -> cat }
 
     /** Moves audio files to today's trash folder (same restore list as photos). */
     fun moveAudio(ctx: Context, files: List<Pair<File, String>>): Batch = moveFiles(ctx, files)
@@ -257,7 +269,7 @@ object Engine {
     /** Moves the chosen images to SiftTrash/<day> (kept TRASH_DAYS days, restorable). */
     fun moveToTrash(ctx: Context, chosen: List<Pick>): String {
         val picks = chosen.filter { !it.isCamera }
-        val r = moveFiles(ctx, picks.map { File(it.path) to it.group })
+        val r = moveFiles(ctx, picks.map { File(it.path) to it.tag.ifEmpty { "photo" } })
         ServerSync.report(
             ctx, "trash", r.moved, r.bytes, r.failed,
             picks.groupingBy { it.group }.eachCount(), what = "Photos",
@@ -292,14 +304,15 @@ object Engine {
 
     /** Writes every label (file, folder, kind, confidence, caption, text in the image) to Download/SiftClean. */
     fun exportCsv(ctx: Context): String {
-        val (total, all) = catalog(ctx)
+        val (total, every) = catalog(ctx)
+        val all = every.filter { it.labeled || it.folder != null }
         val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "SiftClean")
         val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
         val f = if (dir.isDirectory || dir.mkdirs()) File(dir, "sift-labels-$stamp.csv")
         else File(ctx.getExternalFilesDir(null), "sift-labels-$stamp.csv")
         fun q(s: String) = "\"" + s.replace("\"", "\"\"").replace('\n', ' ') + "\""
         f.bufferedWriter(Charsets.UTF_8).use { w ->
-            w.write("﻿file,folder,size_kb,kind,confidence,protected,caption,text_in_image\n")
+            w.write("\uFEFFfile,folder,size_kb,kind,confidence,protected,caption,text_in_image\n")
             for (p in all) {
                 w.write(
                     listOf(
@@ -459,8 +472,9 @@ object Engine {
         var failed = 0
         var bytes = 0L
         val items = ArrayList<TrashItem>()
-        val manifest = StringBuilder()
         val gone = ArrayList<String>()
+        // Written file by file: if Android stops the app halfway, everything moved so far can still be restored.
+        val manifest = File(dayDir, "restore.tsv")
         for ((src, kind) in files) {
             if (src.canonicalPath.startsWith(trashPath)) continue
             if (Rules.folderKind(src.path) == Rules.CAMERA) continue // camera photos and videos are never moved
@@ -470,15 +484,12 @@ object Engine {
                 bytes += dest.length()
                 items.add(TrashItem(src.path, dest, kind, day))
                 gone.add(src.path)
-                manifest.append(src.path).append('\t').append(dest.path).append('\t').append(kind).append('\n')
+                manifest.appendText("${src.path}\t${dest.path}\t$kind\n")
             } else {
                 failed++
             }
         }
-        if (manifest.isNotEmpty()) {
-            File(dayDir, "restore.tsv").appendText(manifest.toString())
-            prefs(ctx).edit().putString("last_trash_day", day).apply()
-        }
+        if (items.isNotEmpty()) prefs(ctx).edit().putString("last_trash_day", day).apply()
         // Tell MediaStore the moved files are gone from the gallery.
         if (gone.isNotEmpty()) MediaScannerConnection.scanFile(ctx, gone.toTypedArray(), null, null)
         return Batch(items.size, failed, bytes, items)
@@ -543,8 +554,9 @@ object Engine {
         if (rules.isEmpty()) return "AUTO RULES: none switched on"
         val s = Stock.load(ctx)
         val pick = LinkedHashMap<String, Stock.Item>()
-        for (r in rules) for (i in Stock.going(s, r.type, r.days)) pick.putIfAbsent(i.path, i)
-        val head = rules.joinToString { "${it.type}>${it.days}d" }
+        for (r in rules) for (i in Stock.going(s, r)) pick.putIfAbsent(i.path, i)
+        // No category names: they can be the name of a chat.
+        val head = rules.joinToString { "${it.type}${if (it.group != null) "(one category)" else ""}>${it.days}d" }
         if (Rules.dryRun(ctx)) return "AUTO RULES (TEST MODE, nothing moved): would move ${pick.size}, $head"
         val b = moveFiles(ctx, pick.values.filter { it.file.isFile }.map { it.file to it.kind }).also { tally.add(it) }
         if (b.moved > 0) ServerSync.report(ctx, "clean_run", b.moved, b.bytes, b.failed)

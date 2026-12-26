@@ -12,13 +12,13 @@ object Groups {
     const val FOLDER = "folder"
     const val TYPE = "type"
     const val CARD = "card"
-    private const val UNREAD = "unread"
+    private const val UNREAD = Engine.UNREAD
 
     val NAMES = mapOf(KIND to "Kind (AI)", CHAT to "Chat", FOLDER to "Folder", TYPE to "File type")
 
     /** How a part can be split; empty = it opens as a plain list. The first is used until another is chosen. */
     fun modes(key: String): List<String> = when (key) {
-        Stock.PHOTOS -> listOf(KIND)
+        Stock.PHOTOS -> listOf(KIND, FOLDER)
         Stock.VIDEOS -> listOf(FOLDER)
         Stock.DOCS -> listOf(KIND, TYPE)
         AutoRules.WA_PHOTOS -> listOf(CHAT, KIND)
@@ -29,7 +29,7 @@ object Groups {
 
     private fun value(mode: String, i: Stock.Item): String = when (mode) {
         KIND -> i.tag.ifEmpty { UNREAD }
-        FOLDER -> FileGroups.video(i.path, i.camera)
+        FOLDER -> FileGroups.folder(i.path, i.camera)
         TYPE -> FileGroups.docType(i.file.extension)
         else -> i.chat ?: if (i.byMe) "me" else "?"
     }
@@ -46,7 +46,7 @@ object Groups {
                     Group(id, if (rest) "Not sorted yet" else Engine.kindName(v), docIcon(v), if (v in FileGroups.UNTAGGED) Kinds.color(v) else next(), l)
                 else Group(id, if (rest) "Not read by the AI yet" else Engine.kindName(v), Kinds.icon(v), Kinds.color(v), l)
                 TYPE -> FileGroups.UNTAGGED.entries.firstOrNull { it.value == v }?.key.let { x -> Group(id, v, docIcon(x ?: v), if (x != null) Kinds.color(x) else typeColor(v), l) }
-                FOLDER -> Group(id, v, when (v) { "Camera" -> R.drawable.ic_camera; "Screen recordings" -> R.drawable.ic_shot; else -> R.drawable.ic_video }, next(), l)
+                FOLDER -> Group(id, v, when (v) { "Camera" -> R.drawable.ic_camera; "Screen recordings", "Screenshots" -> R.drawable.ic_shot; else -> Stock.icon(key) }, next(), l)
                 else -> Group(
                     id, when (v) { "?" -> "No name yet"; "me" -> "Sent by you"; else -> v.substring(2) },
                     if (v.startsWith("g:")) R.drawable.ic_people else if (v == "?") R.drawable.ic_dots else R.drawable.ic_person, next(), l,
@@ -54,6 +54,17 @@ object Groups {
             }
         }
         return if (card.isEmpty()) out else out + Group(CARD, "On the SD card", R.drawable.ic_card, Ui.OTHER, card)
+    }
+
+    /** The name of one category from its id: "folder:Downloads", "chat:g:Family". */
+    fun nameOf(id: String): String {
+        val v = id.substringAfter(':')
+        return when (id.substringBefore(':')) {
+            CARD -> "On the SD card"
+            KIND -> Engine.kindName(v)
+            CHAT -> when (v) { "?" -> "No name yet"; "me" -> "Sent by you"; else -> v.substring(2) }
+            else -> v
+        }
     }
 
     /** A file sent as a document shows what it really is. */

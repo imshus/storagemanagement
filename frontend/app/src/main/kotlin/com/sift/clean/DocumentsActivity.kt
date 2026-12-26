@@ -3,7 +3,6 @@ package com.sift.clean
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
-import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
@@ -18,6 +17,8 @@ import android.widget.BaseAdapter
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.Spinner
@@ -123,8 +124,6 @@ class DocumentsActivity : Activity() {
         list = ListView(this).apply {
             adapter = this@DocumentsActivity.adapter
             divider = null
-            setOnItemClickListener { _, _, pos, _ -> toggle(shown[pos]) }
-            setOnItemLongClickListener { _, _, pos, _ -> details(shown[pos]); true }
         }
         root.addView(list, LinearLayout.LayoutParams(MATCH, 0, 1f))
 
@@ -140,16 +139,37 @@ class DocumentsActivity : Activity() {
         root.addView(bottom)
 
         setContentView(root)
+        bin.tip()
         load()
         if (intent.getBooleanExtra(EXTRA_SORT, false) && !Docs.isRunning()) sortNow()
     }
+
+    override fun onResume() {
+        super.onResume()
+        val gone = ViewerActivity.takeGone()
+        if (gone.isEmpty()) return
+        show(all.filter { it.doc.path !in gone })
+        list.postDelayed({ if (!isDestroyed) load() }, 1500)
+    }
+
+    private val bin by lazy { Bin.on(this) }
+
+    /** Swiped away: to the trash, with Undo. */
+    private fun remove(d: Docs.Item) {
+        if (Docs.isRunning()) { adapter.notifyDataSetChanged(); return toast("Wait until sorting is done, or tap Stop") }
+        val before = all
+        bin.delete(Stock.ofDoc(d), "Documents", gone = { selected.remove(d.doc.path); show(all.filter { it.doc.path != d.doc.path }) }, back = { show(Bin.with(all, before, d) { it.doc.path }) })
+    }
+
+    /** The document on the whole screen; swipe goes through the documents shown here. */
+    private fun view(it: Docs.Item) = ViewerActivity.open(this, shown.map { d -> Stock.ofDoc(d) }, shown.indexOf(it), "Documents")
 
     // ------------------------------------------------------------- data
 
     private fun load() {
         Thread {
-            val items = try { Docs.items(this, Docs.scan(this)) } catch (e: Exception) { emptyList() }
-            runOnUiThread { show(items) }
+            val items = try { Docs.items(this, Docs.scan(this)).filter { it.doc.file.isFile } } catch (e: Exception) { CleanLog.add("DOCS: ${e.javaClass.simpleName}: ${e.message}"); all }
+            runOnUiThread { if (!isDestroyed) show(items) }
         }.start()
     }
 
@@ -157,11 +177,11 @@ class DocumentsActivity : Activity() {
         all = items
         selected.retainAll(all.map { it.doc.path }.toSet())
         val sizes = all.groupBy { it.kind }.mapValues { (_, l) -> l.sumOf { it.doc.size } }
-        // Every kind, the most storage first; kinds with 0 files stay listed so the one tapped on Home is selected.
-        val ordered = Docs.KINDS.keys.sortedByDescending { sizes[it] ?: 0L }
-        kinds = listOf<String?>(null) + ordered + Docs.UNSORTED
+        // Only kinds with files, the most storage first; the one that was opened stays even when it is empty now.
+        val ordered = (Docs.KINDS.keys + Docs.UNSORTED).filter { it in sizes || it == wantKind }.sortedByDescending { if (it == Docs.UNSORTED) -1L else sizes[it] ?: 0L }
+        kinds = listOf<String?>(null) + ordered
         val labels = listOf("All documents (${Ui.size(all.sumOf { it.doc.size })})") +
-            ordered.map { "${Docs.KINDS[it]} (${Ui.size(sizes[it] ?: 0L)})" } + "Not sorted yet (${Ui.size(sizes[Docs.UNSORTED] ?: 0L)})"
+            ordered.map { "${if (it == Docs.UNSORTED) "Not sorted yet" else Docs.KINDS[it]} (${Ui.size(sizes[it] ?: 0L)})" }
         kindSpinner.onItemSelectedListener = null
         kindSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
         kindSpinner.setSelection(kinds.indexOf(wantKind).coerceAtLeast(0), false)
@@ -209,6 +229,9 @@ class DocumentsActivity : Activity() {
 
     private fun selectedItems() = all.filter { it.doc.path in selected }
 
+    /** The ticked documents, or all that are shown when none is ticked. */
+    private fun forTrash() = selectedItems().ifEmpty { shown.filter { !FileGroups.onCard(it.doc.path) } }
+
     private fun toggle(it: Docs.Item) {
         if (!selected.remove(it.doc.path)) selected.add(it.doc.path)
         selectionChanged()
@@ -222,12 +245,13 @@ class DocumentsActivity : Activity() {
                 (if (unsorted > 0) "  •  $unsorted not sorted" else "") +
                 "  •  selected ${sel.size} (${Ui.size(sel.sumOf { it.doc.size })})"
             )
-        trashBtn.text = "Move to trash (${sel.size})"
+        val move = forTrash()
+        trashBtn.text = if (sel.isEmpty()) "Move all to trash (${move.size})" else "Move to trash (${sel.size})"
         foreverBtn.text = "Delete forever (${sel.size})"
         val on = sel.isNotEmpty() && !Docs.isRunning()
-        trashBtn.isEnabled = on
+        trashBtn.isEnabled = move.isNotEmpty() && !Docs.isRunning()
         foreverBtn.isEnabled = on
-        trashBtn.alpha = if (on) 1f else 0.5f
+        trashBtn.alpha = if (trashBtn.isEnabled) 1f else 0.5f
         foreverBtn.alpha = if (on) 1f else 0.5f
         sortBtn.text = if (Docs.isRunning()) "Stop" else "Sort with AI"
         sortBtn.background = if (Docs.isRunning()) Ui.shape(this, Ui.BAD_FILL, 16) else Ui.primary(this)
@@ -297,22 +321,9 @@ class DocumentsActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle(it.title)
             .setMessage(sb.toString())
-            .setPositiveButton("Open") { _, _ -> open(it) }
+            .setPositiveButton("Open") { _, _ -> view(it) }
             .setNegativeButton("Close", null)
             .show()
-    }
-
-    private fun open(it: Docs.Item) {
-        val uri = Docs.uri(it.doc)
-        if (uri == null) {
-            toast("Not in the phone's file list; open it from the Files app")
-            return
-        }
-        try {
-            startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, Docs.mimeOf(it.doc)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-        } catch (_: Exception) {
-            toast("No app to open ${it.doc.ext.uppercase(Locale.ROOT)} files")
-        }
     }
 
     // ------------------------------------------------------------- remove
@@ -323,15 +334,17 @@ class DocumentsActivity : Activity() {
         val parts = ArrayList<String>()
         if (important > 0) parts.add("$important look like important records (ID, bank, tax, medical…)")
         if (sensitive > 0) parts.add("$sensitive have private details")
+        val unread = sel.count { it.label == null }
+        if (unread > 0) parts.add("the AI has not read $unread of them, so they may be important")
         return if (parts.isEmpty()) "" else "\n\nCareful: " + parts.joinToString("; ") + "."
     }
 
     private fun confirmTrash() {
-        val sel = selectedItems()
+        val sel = forTrash()
         if (sel.isEmpty()) return
         AlertDialog.Builder(this)
             .setTitle("Move ${Ui.count(sel.size, "file")} to trash?")
-            .setMessage("${Ui.size(sel.sumOf { it.doc.size })} goes to /SiftTrash. The Trash tab brings it back for 7 days." + warning(sel))
+            .setMessage("${Ui.size(sel.sumOf { it.doc.size })} goes to the Trash. You can restore it for 7 days." + warning(sel))
             .setPositiveButton("Move to trash") { _, _ -> runRemove(sel, forever = false) }
             .setNegativeButton("Cancel", null)
             .show()
@@ -369,7 +382,7 @@ class DocumentsActivity : Activity() {
 
     // ------------------------------------------------------------- list
 
-    private class Holder(val check: CheckBox, val badge: TextView, val title: TextView, val sub: TextView, val third: TextView)
+    private class Holder(val check: CheckBox, val badge: TextView, val img: ImageView, val title: TextView, val sub: TextView, val third: TextView)
 
     private inner class DocAdapter : BaseAdapter() {
         override fun getCount() = shown.size
@@ -377,14 +390,20 @@ class DocumentsActivity : Activity() {
         override fun getItemId(position: Int) = position.toLong()
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-            val row = convertView ?: makeRow()
+            val row = convertView as? SwipeRow ?: makeRow()
             val h = row.tag as Holder
             val item = shown[position]
             val d = item.doc
+            row.bind(d.path, if (FileGroups.onCard(d.path)) null else ({ remove(item) }))
+            row.front.setOnClickListener { view(item) }
+            row.front.setOnLongClickListener { details(item); true }
             h.check.isChecked = d.path in selected
+            h.check.setOnClickListener { toggle(item) }
+            h.check.contentDescription = "Select ${d.name}"
             h.badge.text = d.ext.uppercase(Locale.ROOT).take(4)
             h.badge.background = Ui.shape(this@DocumentsActivity, badgeColor(d.ext), 10)
-            h.badge.setOnClickListener { details(item) }
+            // Page 1 of a PDF as a small picture; the file type for the others.
+            Thumbs.into(this@DocumentsActivity, h.img, d.path, d.id, dp(48)) { there -> h.img.visibility = if (there) View.VISIBLE else View.INVISIBLE }
             h.title.text = item.title
             h.sub.text = "${whenText(d.modified)}  •  ${Ui.size(d.size)}  •  ${d.name}"
             val l = item.label
@@ -398,21 +417,25 @@ class DocumentsActivity : Activity() {
             return row
         }
 
-        private fun makeRow(): View {
+        private fun makeRow(): SwipeRow {
             val r = LinearLayout(this@DocumentsActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(8), dp(8), dp(12), dp(8))
                 setBackgroundColor(Ui.CARD)
             }
-            val check = CheckBox(this@DocumentsActivity).apply { isClickable = false; isFocusable = false }
+            val check = CheckBox(this@DocumentsActivity).apply { isFocusable = false } // focusable, it would stop taps on the row
             r.addView(check)
             val badge = text("", 11f, Color.WHITE, bold = true).apply {
                 gravity = Gravity.CENTER
-                contentDescription = "Details"
                 isFocusable = false
             }
-            r.addView(badge, LinearLayout.LayoutParams(dp(44), dp(44)).apply { rightMargin = dp(12) })
+            val img = ImageView(this@DocumentsActivity).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                background = Ui.shape(context, Color.WHITE, 8, Ui.LINE)
+                clipToOutline = true
+            }
+            r.addView(FrameLayout(this@DocumentsActivity).apply { addView(badge, FrameLayout.LayoutParams(MATCH, MATCH)); addView(img, FrameLayout.LayoutParams(MATCH, MATCH)) }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { rightMargin = dp(12) })
             val texts = LinearLayout(this@DocumentsActivity).apply { orientation = LinearLayout.VERTICAL }
             val title = text("", 15f, Ui.INK).apply {
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -424,8 +447,7 @@ class DocumentsActivity : Activity() {
             texts.addView(sub)
             texts.addView(third)
             r.addView(texts, LinearLayout.LayoutParams(0, WRAP, 1f))
-            r.tag = Holder(check, badge, title, sub, third)
-            return r
+            return SwipeRow(this@DocumentsActivity, r).apply { tag = Holder(check, badge, img, title, sub, third) }
         }
     }
 

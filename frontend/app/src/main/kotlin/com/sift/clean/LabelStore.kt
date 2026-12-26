@@ -91,6 +91,10 @@ class LabelStore private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "sift
             if (!c.moveToFirst()) null else Label(c.getString(0), c.getString(1), scoresOf(c.getString(2)), c.getString(3) ?: "")
         }
 
+    /** The label of the photo with this MediaStore id, for its details. */
+    fun labelOf(id: Long): Label? =
+        readableDatabase.rawQuery("SELECT hash FROM media WHERE id = ?", arrayOf(id.toString())).use { c -> if (c.moveToFirst()) c.getString(0) else null }?.let { label(it) }
+
     /** Every label on the phone, by hash (one query, for lists over the whole gallery). */
     fun allLabels(): Map<String, Label> {
         val out = HashMap<String, Label>()

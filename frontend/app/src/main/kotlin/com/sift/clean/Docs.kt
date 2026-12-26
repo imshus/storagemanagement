@@ -221,15 +221,7 @@ object Docs {
                     locked = info.second
                     if (locked) "" else pdfText(f)
                 }
-                "docx" -> zipXml(f) { it == "word/document.xml" }
-                "xlsx" -> zipXml(f) { it == "xl/sharedStrings.xml" || Regex("""xl/worksheets/sheet\d+\.xml""").matches(it) }
-                "pptx" -> zipXml(f) { Regex("""ppt/slides/slide\d+\.xml""").matches(it) }
-                "odt", "ods", "odp" -> zipXml(f) { it == "content.xml" }
-                "epub" -> epub(f)
-                "htm", "html" -> html(head(f, 300_000))
-                "rtf" -> rtf(head(f, 300_000))
-                "doc", "xls", "ppt" -> oleText(f)
-                else -> head(f, 64_000)
+                else -> words(f, d.ext, MAX_TEXT * 2)
             }
         } catch (e: Exception) {
             ""
@@ -242,6 +234,34 @@ object Docs {
         }
         val truncated = raw.length > MAX_TEXT
         return Extract(mask(raw.take(MAX_TEXT)), truncated, pages, locked, image)
+    }
+
+    /** The words of a file that is no PDF, about [max] letters at most. */
+    private fun words(f: File, ext: String, max: Int): String = when (ext) {
+        "docx" -> zipXml(f, max) { it == "word/document.xml" }
+        "xlsx" -> SheetText.read(f, max)
+        "pptx" -> zipXml(f, max) { Regex("""ppt/slides/slide\d+\.xml""").matches(it) }
+        "odt", "ods", "odp" -> zipXml(f, max) { it == "content.xml" }
+        "epub" -> epub(f, max)
+        "htm", "html" -> html(head(f, 300_000))
+        "rtf" -> rtf(head(f, 300_000))
+        "doc", "xls", "ppt" -> oleText(f)
+        else -> head(f, maxOf(64_000, max))
+    }
+
+    /** Most letters the viewer shows: more would make the page slow. */
+    private const val MAX_SHOWN = 60_000
+
+    /**
+     * The words of a document for the viewer, which stay on the phone (so nothing is masked); null
+     * when there are none this phone can read. Not for PDFs: their pages are shown.
+     */
+    fun preview(f: File): String? {
+        val ext = f.extension.lowercase(Locale.ROOT)
+        val s = try { tidy(words(f, ext, MAX_SHOWN)) } catch (_: Exception) { "" }
+        // The old Office files are searched for words, which can also find noise.
+        if (s.isBlank() || ext in setOf("doc", "xls", "ppt") && !readable(s)) return null
+        return if (s.length <= MAX_SHOWN) s else s.take(MAX_SHOWN).substringBeforeLast(' ') + "…\n\nThis is only the first part. Tap Open for the rest."
     }
 
     private fun pdfInfo(f: File): Pair<Int, Boolean> = try {
@@ -302,19 +322,19 @@ object Docs {
     }
 
     /** Text from XML parts inside a zip (Word, Excel, PowerPoint, OpenDocument). */
-    private fun zipXml(f: File, want: (String) -> Boolean): String {
+    private fun zipXml(f: File, max: Int, want: (String) -> Boolean): String {
         val sb = StringBuilder()
         ZipFile(f).use { z ->
             val names = z.entries().asSequence().map { it.name }.filter(want)
                 .sortedWith(compareBy({ it.length }, { it })).toList() // slide2 before slide10
             for (name in names) {
-                if (sb.length > MAX_TEXT * 2) break
+                if (sb.length > max) break
                 z.getInputStream(z.getEntry(name)).use { input ->
                     val p = Xml.newPullParser()
                     p.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
                     p.setInput(input, null)
                     var ev = p.eventType
-                    while (ev != XmlPullParser.END_DOCUMENT && sb.length <= MAX_TEXT * 2) {
+                    while (ev != XmlPullParser.END_DOCUMENT && sb.length <= max) {
                         when (ev) {
                             XmlPullParser.TEXT -> sb.append(p.text)
                             XmlPullParser.START_TAG -> when (p.name.substringAfter(':')) {
@@ -335,13 +355,13 @@ object Docs {
         return sb.toString()
     }
 
-    private fun epub(f: File): String {
+    private fun epub(f: File, max: Int): String {
         val sb = StringBuilder()
         ZipFile(f).use { z ->
             val names = z.entries().asSequence().map { it.name }
                 .filter { it.endsWith(".xhtml") || it.endsWith(".html") || it.endsWith(".htm") }.sorted().toList()
             for (name in names) {
-                if (sb.length > MAX_TEXT * 2) break
+                if (sb.length > max) break
                 val bytes = z.getInputStream(z.getEntry(name)).use { it.readBytes() }
                 sb.append(html(String(bytes, Charsets.UTF_8).take(200_000))).append('\n')
             }
@@ -454,8 +474,9 @@ object Docs {
     /**
      * Sorts every document with the AI: phone cache first, then the server's cache (/v1/documents/lookup),
      * then reads the rest on the phone and sends their words (/v1/documents/classify). Outside the main thread.
+     * It ends by itself at [until]; what is left waits for the next time.
      */
-    fun sortAll(ctx: Context, progress: (String) -> Unit): SortResult {
+    fun sortAll(ctx: Context, until: Long = Long.MAX_VALUE, progress: (String) -> Unit): SortResult {
         if (running) return SortResult(0, 0, 0, 0, false, "already running")
         running = true
         stopAsked = false
@@ -518,7 +539,7 @@ object Docs {
             }
 
             for ((n, h) in todo.withIndex()) {
-                if (stopAsked || fatal != null) break
+                if (stopAsked || fatal != null || System.currentTimeMillis() > until) break
                 val d = byHash[h] ?: continue
                 progress("Step 2/2: AI reading ${n + 1} of ${todo.size} (${d.name.take(40)})")
                 val x = extract(d)
@@ -536,7 +557,7 @@ object Docs {
 
             // Labels the server was still working on: pick them up.
             var round = 0
-            while (pending.isNotEmpty() && round < 3 && !stopAsked) {
+            while (pending.isNotEmpty() && round < 3 && !stopAsked && System.currentTimeMillis() < until) {
                 round++
                 progress("Waiting for ${pending.size} labels from the AI…")
                 Thread.sleep(20_000)

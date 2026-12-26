@@ -1,0 +1,140 @@
+package com.sift.clean
+
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.view.VelocityTracker
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import kotlin.math.abs
+
+/** A row of a list that is deleted by swiping it to the left. [front] is the row itself; it needs its own click listener. */
+@SuppressLint("ViewConstructor")
+class SwipeRow(ctx: Context, val front: View) : FrameLayout(ctx) {
+    private var key: Any? = null
+    /** Null: this row cannot be deleted, so it does not move. */
+    private var delete: (() -> Unit)? = null
+
+    private val red = Paint().apply { color = Ui.BAD_FILL }
+    private val can = ctx.getDrawable(R.drawable.ic_trash)?.mutate()?.apply { setTint(Color.WHITE) }
+    private val slop = ViewConfiguration.get(ctx).scaledTouchSlop
+    private var downX = 0f
+    private var downY = 0f
+    private var dragging = false
+    private var leaving = false
+    private var far = false
+    private var speed: VelocityTracker? = null
+    private var anim: ValueAnimator? = null
+    private val back = Runnable { if (leaving) { leaving = false; slide(0f) } }
+
+    init {
+        setWillNotDraw(false)
+        addView(front, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        Kit(ctx).ripple(front)
+    }
+
+    /** Shows another file ([key]) in this row; the same file again leaves a swipe that is under way alone. */
+    fun bind(key: Any, delete: (() -> Unit)?) {
+        this.delete = delete
+        if (key == this.key) return
+        this.key = key
+        removeCallbacks(back)
+        anim?.cancel()
+        dragging = false
+        leaving = false
+        move(0f)
+    }
+
+    private fun move(x: Float) {
+        front.translationX = x
+        val now = -x > width * FAR
+        if (now != far) { far = now; if (dragging) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
+        invalidate()
+    }
+
+    private fun slide(to: Float, done: () -> Unit = {}) {
+        anim?.cancel()
+        anim = ValueAnimator.ofFloat(front.translationX, to).apply {
+            duration = 180
+            interpolator = EASE
+            addUpdateListener { move(it.animatedValue as Float) }
+            addListener(object : AnimatorListenerAdapter() {
+                private var stopped = false
+                override fun onAnimationCancel(a: Animator) { stopped = true }
+                override fun onAnimationEnd(a: Animator) { if (!stopped) done() }
+            })
+            start()
+        }
+    }
+
+    override fun onDraw(c: Canvas) {
+        val open = -front.translationX
+        if (open <= 0f) return
+        c.save()
+        c.clipRect(width - open, 0f, width.toFloat(), height.toFloat())
+        c.drawPaint(red)
+        val s = Ui.dp(context, if (far) 26 else 22)
+        val x = width - Ui.dp(context, 32)
+        can?.setBounds(x - s / 2, (height - s) / 2, x + s / 2, (height + s) / 2)
+        can?.draw(c)
+        c.restore()
+    }
+
+    private fun drags(e: MotionEvent): Boolean {
+        if (dragging) return true
+        if (delete == null || leaving || e.pointerCount > 1) return false
+        val dx = e.x - downX
+        if (dx > -slop || abs(dx) < abs(e.y - downY) * 1.5f) return false
+        dragging = true
+        downX = e.x
+        parent?.requestDisallowInterceptTouchEvent(true) // or the list starts to scroll
+        return true
+    }
+
+    override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) {
+            downX = e.x
+            downY = e.y
+            dragging = false
+            speed?.recycle()
+            speed = VelocityTracker.obtain()
+        }
+        speed?.addMovement(e)
+        return e.actionMasked == MotionEvent.ACTION_MOVE && drags(e)
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (!dragging) return super.onTouchEvent(e)
+        speed?.addMovement(e)
+        when (e.actionMasked) {
+            MotionEvent.ACTION_MOVE -> move((e.x - downX).coerceIn(-width.toFloat(), 0f))
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                speed?.computeCurrentVelocity(1000)
+                val quick = (speed?.xVelocity ?: 0f) < -Ui.dp(context, 700) && -front.translationX > Ui.dp(context, 40)
+                val go = delete
+                val leave = e.actionMasked == MotionEvent.ACTION_UP && (far || quick) && go != null
+                dragging = false
+                if (!leave) return true.also { slide(0f) }
+                leaving = true
+                slide(-width.toFloat()) {
+                    go()
+                    // Still here after a moment: the file was not moved, or a question is open.
+                    postDelayed(back, 900)
+                }
+            }
+        }
+        return true
+    }
+
+    companion object { private const val FAR = 0.38f }
+}

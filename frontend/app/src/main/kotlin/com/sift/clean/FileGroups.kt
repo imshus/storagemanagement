@@ -14,8 +14,8 @@ object FileGroups {
         "youtube" to "YouTube", "snaptube" to "SnapTube", "sharechat" to "ShareChat", "inshot" to "InShot", "capcut" to "CapCut",
     )
 
-    /** Videos by where they came from: Camera, Screen recordings, Downloads, an app, or the folder's own name. */
-    fun video(path: String, camera: Boolean): String {
+    /** Photos and videos by where they came from: Camera, Screen recordings, Downloads, an app, or the folder's own name. */
+    fun folder(path: String, camera: Boolean): String {
         if (camera) return "Camera"
         val dirs = path.split('/').filter { it.isNotEmpty() }.dropLast(1)
         val low = dirs.map { it.lowercase(Locale.ROOT) }

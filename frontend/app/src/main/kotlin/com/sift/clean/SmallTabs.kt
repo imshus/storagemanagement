@@ -52,7 +52,17 @@ class KindsTab(private val host: MainActivity, private val docs: Boolean) : Kit(
     private val body = column()
     override val view = page(body)
 
+    private var showEmpty = false
+
     override fun shown() = update()
+
+    /** Everything on this page, as files that can be moved. */
+    private fun files(): List<Stock.Item> = host.snap.let { s -> if (s == null) emptyList() else if (docs) s.docs.map { Stock.ofDoc(it) } else s.clips.map { Stock.ofClip(it) } }
+
+    override fun dock(): Dock? {
+        val can = files().filter { !it.card }
+        return if (can.isEmpty()) null else Dock("Delete all ${if (docs) "documents" else "audio"} · ${Ui.size(can.sumOf { it.size })}") { host.askMove(files(), title, all = true) }
+    }
 
     override fun update() {
         body.removeAllViews()
@@ -66,14 +76,26 @@ class KindsTab(private val host: MainActivity, private val docs: Boolean) : Kit(
         t.small.text = if (s == null) "" else Ui.count(all.values.sumOf { it.first }, "file")
         body.addView(text("Switch on = every cleanup moves that kind to the trash once it is a day old.", 12f, Ui.MUTED), lp(l = 4, r = 4, b = 10))
         val names = if (docs) Docs.KINDS else Audio.KINDS
+        if (s == null) return body.addView(none("Reading…"))
         val l = list(body)
-        for (k in names.keys.sortedByDescending { all[it]?.second ?: 0L }) {
+        val (used, empty) = names.keys.partition { (all[it]?.first ?: 0) > 0 }
+        for (k in used.sortedByDescending { all[it]?.second ?: 0L } + if (showEmpty) empty else emptyList()) {
             val (n, bytes) = all[k] ?: (0 to 0L)
-            row(l, badge(if (docs) R.drawable.ic_doc else R.drawable.ic_audio, if (docs) Ui.DOCS else Ui.AUDIO), names[k] ?: k, "${Ui.count(n, "file")} · ${Ui.size(bytes)}", listOf(toggle(k))) { open(k) }
+            row(l, badge(if (docs) R.drawable.ic_doc else R.drawable.ic_audio, if (docs) Ui.DOCS else Ui.AUDIO), names[k] ?: k, "${Ui.count(n, "file")} · ${Ui.size(bytes)}", listOfNotNull(clear(k, n), toggle(k))) { open(k) }.title.apply { isSingleLine = false; maxLines = 2 }
         }
         val left = all[Docs.UNSORTED]?.first ?: 0
-        if (docs && left > 0) row(l, badge(R.drawable.ic_dots, Ui.OTHER, Ui.SOFT), "Not sorted yet", "${Ui.count(left, "file")} the AI has not read", listOf(arrow())) { open(Docs.UNSORTED) }
+        if (docs && left > 0) row(l, badge(R.drawable.ic_dots, Ui.OTHER, Ui.SOFT), "Not sorted yet", "${Ui.count(left, "file")} the AI has not read", listOfNotNull(clear(Docs.UNSORTED, left), arrow())) { open(Docs.UNSORTED) }
+        if (l.childCount == 0) l.addView(none(if (docs) "No documents on this phone" else "No audio on this phone"))
+        if (empty.isNotEmpty()) body.addView(link(if (showEmpty) "Hide empty categories" else "Show ${Ui.count(empty.size, "empty category", "empty categories")}") { showEmpty = !showEmpty; update() }, lp(l = 4, b = 6))
         body.addView(button(if (docs) "All documents" else "All audio") { open(null) }, lp(t = 4))
+    }
+
+    /** The trash can of one kind. */
+    private fun clear(kind: String, n: Int): View? = if (n == 0) null else Engine.kindName(kind).let { name ->
+        bin("all in $name") {
+            val s = host.snap ?: return@bin
+            host.askMove(if (docs) s.docs.filter { it.kind == kind }.map { Stock.ofDoc(it) } else s.clips.filter { it.kind == kind }.map { Stock.ofClip(it) }, title, all = true, name = if (kind == Docs.UNSORTED) "Not sorted yet" else name)
+        }
     }
 
     private fun open(kind: String?) {
@@ -101,14 +123,15 @@ class KindsTab(private val host: MainActivity, private val docs: Boolean) : Kit(
                     .setMessage(
                         "Every automatic clean moves all files of this kind that are more than 1 day old to the trash, old ones too. " +
                             "You can restore them for 7 days; then they are deleted for good." +
-                            (if (docs) "\n\nDocuments the AI marked Important always stay." else "") +
-                            (if (Scheduler.freq(ctx) == Scheduler.Freq.OFF) "\n\nThe automatic clean is off now: switch on Schedule on Home." else ""),
+                            (if (docs) "\n\nDocuments the AI marked Important always stay. " + MainActivity.DOCS_AT_NIGHT else ""),
                     )
                     .setPositiveButton("Turn on") { _, _ ->
                         Rules.setFileKind(ctx, kind, true)
+                        if (docs) Rules.setDocsAtNight(ctx)
                         CleanLog.add("auto delete on: $kind")
                         t.checked = true
                         host.replan()
+                        host.needSchedule()
                     }
                     .setNegativeButton("Cancel") { _, _ -> t.checked = false }
                     .setOnCancelListener { t.checked = false }
@@ -139,13 +162,9 @@ class SettingsTab(private val host: MainActivity) : Kit(host), Tab {
 
         val p = list(body)
         perm(p, "All files access", null, { host.allFiles() }) { host.requestAllFiles() }
-        perm(p, "Battery unrestricted", null, { host.batteryOk() }) {
-            start(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}")))
-        }
+        perm(p, "Battery unrestricted", "So the schedule can run", { host.batteryOk() }) { host.requestBattery() }
         perm(p, "Notifications and gallery", null, { host.notifOk() && host.galleryOk() && host.audioOk() }) { host.requestRuntimePerms() }
-        perm(p, "Exact alarms", null, { Scheduler.canExact(ctx) }) {
-            if (Build.VERSION.SDK_INT >= 31) start(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${ctx.packageName}")))
-        }
+        perm(p, "Exact alarms", "So the schedule runs on time", { Scheduler.canExact(ctx) }) { host.requestExact() }
         if (WhatsApp.hasReader) perm(p, "Notification access", "Who sent each new WhatsApp file", { WhatsApp.accessOn(ctx) }) { start(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
         perm(p, "Contacts", "Names instead of numbers", { WaContacts.allowed(ctx) }) { host.requestContacts() }
         perm(p, "Usage access", "Sizes of your apps", { AppSizes.allowed(ctx) }) { AppsTab.ask(host) }

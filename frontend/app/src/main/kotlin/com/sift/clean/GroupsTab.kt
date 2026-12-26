@@ -7,12 +7,15 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 
-/** One category in a list: icon, name, number of files, its share as a bar, and its size. */
+/** One category in a list: icon, name, number of files, its share as a bar, its size, and a trash can for all of it. */
 class GroupRow(private val kit: Kit, card: LinearLayout) {
     private val ctx = kit.ctx
     private val badge = kit.badge(R.drawable.ic_doc, Ui.ACCENT)
     private val icon = badge.getChildAt(0) as ImageView
-    private val row = kit.rowView(badge, "", "", listOf(kit.arrow()))
+    private val arrow = kit.arrow()
+    private var clear: (() -> Unit)? = null
+    private val bin = kit.bin("") { clear?.invoke() }
+    private val row = kit.rowView(badge, "", "", listOf(arrow, bin))
     private val bar = View(ctx)
     private val rest = View(ctx)
     private val track = LinearLayout(ctx).apply { background = Ui.shape(ctx, Ui.LINE, 2); clipToOutline = true }
@@ -22,13 +25,17 @@ class GroupRow(private val kit: Kit, card: LinearLayout) {
         track.addView(bar, kit.lp(0, kit.MATCH, 1f))
         track.addView(rest, kit.lp(0, kit.MATCH, 0f))
         (row.title.parent as LinearLayout).addView(track, LinearLayout.LayoutParams(kit.MATCH, kit.dp(4)).apply { topMargin = kit.dp(6) })
-        row.root.addView(size, row.root.childCount - 1, kit.lp(kit.WRAP, kit.WRAP, l = 12))
+        row.root.addView(size, row.root.childCount - 2, kit.lp(kit.WRAP, kit.WRAP, l = 12))
         kit.ripple(row.root)
         card.addView(row.root)
     }
 
-    /** [share]: 0 to 1 of the biggest category; null = no bar. */
-    fun show(pic: Int, color: Int, name: String, sub: String, bytes: Long, share: Double?, tap: () -> Unit) {
+    /** [share]: 0 to 1 of the biggest category; null = no bar. [clear] deletes all of it; null = it always stays. */
+    fun show(pic: Int, color: Int, name: String, sub: String, bytes: Long, share: Double?, clear: (() -> Unit)?, tap: () -> Unit) {
+        this.clear = clear
+        bin.contentDescription = "Delete all in $name"
+        bin.visibility = if (clear == null) View.GONE else View.VISIBLE
+        arrow.visibility = if (clear == null) View.VISIBLE else View.GONE
         badge.background = Ui.shape(ctx, Ui.tint(color), 14)
         icon.setImageResource(pic)
         icon.setColorFilter(color)
@@ -53,6 +60,7 @@ class GroupsTab(private val host: MainActivity) : Kit(host), Tab {
     private val total = total()
     private val split = SplitBar(ctx)
     private val how = FrameLayout(ctx)
+    private val auto = AutoRow(host)
     private val list: CardList<Groups.Group, GroupRow> = CardList(this, { GroupRow(this, it) }, ::bind)
     private var max = 1L
 
@@ -62,6 +70,7 @@ class GroupsTab(private val host: MainActivity) : Kit(host), Tab {
         val head = column()
         head.addView(total.root)
         head.addView(split, lp(MATCH, dp(12), l = 4, r = 4, b = 14))
+        head.addView(auto.view)
         head.addView(how)
         total.small.setTextColor(Ui.ACCENT)
         total.small.typeface = Ui.semi()
@@ -90,7 +99,10 @@ class GroupsTab(private val host: MainActivity) : Kit(host), Tab {
         list.view.setSelection(0)
     }
 
+    override fun shown() = auto.show(key, null)
+
     override fun update() {
+        auto.show(key, null)
         val s = host.snap?.takeIf { it.files.isNotEmpty() }
         val l = if (s == null) emptyList() else Groups.of(s, key, mode)
         val own = l.filter { !it.card }
@@ -103,9 +115,16 @@ class GroupsTab(private val host: MainActivity) : Kit(host), Tab {
         list.show(l, if (s == null) "Reading…" else if (!host.allFiles()) "Allow All files access in Settings first" else "Nothing here")
     }
 
+    override fun dock(): Dock? {
+        val l = host.snap?.let { Groups.items(it, key, null) }.orEmpty()
+        val can = l.filter { !it.camera }
+        return if (can.isEmpty()) null else Dock("Delete all ${Stock.inText(key)} · ${Ui.size(can.sumOf { it.size })}") { host.askMove(l, Stock.fullName(key), all = true) }
+    }
+
     private fun bind(h: GroupRow, g: Groups.Group) = h.show(
         g.icon, g.color, g.name,
         Ui.count(g.items.size, "file") + if (g.id == "${Groups.KIND}:${Rules.CAMERA}") " · never cleaned" else if (g.card) " · not part of the phone's storage" else "",
         g.bytes, if (g.card) null else g.bytes.toDouble() / max,
+        if (g.items.all { it.camera || it.card }) null else ({ host.askMove(g.items, Stock.fullName(key), all = true, name = g.name) }),
     ) { host.openGroup(key, g.id) }
 }
