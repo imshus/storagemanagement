@@ -9,8 +9,8 @@ An Android app that cleans the photo gallery on a schedule. It is written in Kot
 | Scheduled job while the phone is locked | Done. Tested once on Android 16 |
 | Restart the schedule after a reboot | Done. Not tested |
 | Gallery scan and speed test | Done. No results recorded yet |
-| New screen design | Preview only (`preview/index.html`). Not in the app yet |
-| WhatsApp storage, call recordings, auto rules, activity history | Preview only, with sample data |
+| New screen design | Design only, in `design/`. Sample data. Not in the app yet |
+| Older design preview | `preview/index.html`, kept for reference |
 | Image classification and backend | Not started. See `HANDOFF-BACKEND.md` |
 
 ## What you need
@@ -18,7 +18,7 @@ An Android app that cleans the photo gallery on a schedule. It is written in Kot
 - JDK 17 or newer
 - Android Studio, or the Android SDK with platform 36
 - An Android phone or tablet (Android 8 or newer)
-- Python 3 (only for the screen preview)
+- Python 3 (only for the design preview)
 
 ## Setup
 
@@ -67,19 +67,34 @@ Open the app. In the Setup section, allow every item until each one is green:
 
 The test passed if the log shows `locked=true` and `moved=20 failed=0`.
 
-### 7. See the new screen design (optional)
-    python -m http.server 5190 --directory preview
+## Screen design
+The current design is in `design/`. It is a web page that looks and behaves like the app. All names, files and numbers are sample data.
 
-Open http://localhost:5190. All numbers and names there are sample data.
+    python -m http.server 5191 --directory design
 
-The preview shows:
-- **Home:** two storage wheels, Phone and WhatsApp. Swipe or use the dots to switch.
-- **Storage labels:** tap a label under a wheel to see the files.
-- **Auto cleanup:** turn categories on or off, or add rules with **+ Auto**. You can select more than one type.
-- **Schedule:** daily, every 3 days, weekly or a custom date and time.
-- **Activity (bell icon):** past runs with files scanned, files moved and space freed.
-- **Trash:** restore or empty.
-- **Settings:** light, dark or system theme, and logs.
+- http://localhost:5191/mobile.html shows the app only, as on a phone.
+- http://localhost:5191/swift-3.6.html also shows a list of screens beside the phone.
+
+### What the design has
+| Area | Behaviour |
+|---|---|
+| Home | Three tabs: Phone, WhatsApp, Google. One storage wheel each. No app name at the top |
+| Auto delete | Switches for kinds of files, groups and people, with search |
+| Photos and videos | Grid by day, check box at the top left of each item |
+| Selecting | Some items: **Move to cloud** and **Delete**. Select all: **Move to cloud** only |
+| WhatsApp media | Search and sort on one line in Photos, Videos, Voice notes and Documents. After a search, **Select all** also offers **Delete** |
+| Title bar | Total size and file count are on the right of the title |
+| Files | PDF and sheet files open inside the app |
+| Trash | Restore deleted files within 7 days |
+| Theme | Light and dark. Navy and gold colours. Switch in Settings |
+
+### Design rules
+- Camera photos are never deleted.
+- Keep text short. Use calm motion.
+
+### Not real yet
+- The Google tab shows sample numbers only. Its labels do not open anything.
+- Cloud upload, deletion and search work on sample data in the page only.
 
 ## Backend work
 Read `HANDOFF-BACKEND.md`. It describes the data flow, the API, what to store and the accuracy check.
@@ -91,7 +106,7 @@ Suggested order:
 4. Measure accuracy on a labelled test set before any file is deleted.
 
 ## Project files
-All app code is in `app/src/main/kotlin/com/sift/clean`.
+All app code is in `app/src/main/kotlin/com/sift/clean`. The design is in `design/`.
 
 | File | Purpose |
 |---|---|

@@ -19,13 +19,13 @@ class GroupRow(private val kit: Kit, card: LinearLayout) {
     private val bar = View(ctx)
     private val rest = View(ctx)
     private val track = LinearLayout(ctx).apply { background = Ui.shape(ctx, Ui.LINE, 2); clipToOutline = true }
-    private val size: TextView = kit.text("", 13f, weight = 700).apply { gravity = Gravity.END; fontFeatureSettings = "tnum" }
+    private val size: TextView = kit.text("", 11.5f, weight = 700).apply { gravity = Gravity.END; fontFeatureSettings = "tnum" }
 
     init {
         track.addView(bar, kit.lp(0, kit.MATCH, 1f))
         track.addView(rest, kit.lp(0, kit.MATCH, 0f))
         (row.title.parent as LinearLayout).addView(track, LinearLayout.LayoutParams(kit.MATCH, kit.dp(4)).apply { topMargin = kit.dp(6) })
-        row.root.addView(size, row.root.childCount - 2, kit.lp(kit.WRAP, kit.WRAP, l = 12))
+        row.root.addView(size, row.root.childCount - 2, kit.lp(kit.WRAP, kit.WRAP, l = 8))
         kit.ripple(row.root)
         card.addView(row.root)
     }
@@ -36,7 +36,7 @@ class GroupRow(private val kit: Kit, card: LinearLayout) {
         bin.contentDescription = "Delete all in $name"
         bin.visibility = if (clear == null) View.GONE else View.VISIBLE
         arrow.visibility = if (clear == null) View.VISIBLE else View.GONE
-        badge.background = Ui.shape(ctx, Ui.tint(color), 14)
+        badge.background = Ui.shape(ctx, Ui.tint(color), 10)
         icon.setImageResource(pic)
         icon.setColorFilter(color)
         row.title.text = name
@@ -55,9 +55,11 @@ class GroupRow(private val kit: Kit, card: LinearLayout) {
 class GroupsTab(private val host: MainActivity) : Kit(host), Tab {
     private var key = Stock.PHOTOS
     private var mode = Groups.KIND
-    override val title: String get() = (if (key in Stock.WA_KEYS) "WhatsApp " + (Stock.NAMES[key] ?: "").lowercase() else Stock.NAMES[key]) ?: "Files"
+    override val title: String get() = Groups.title(key)
 
-    private val total = total()
+    private var meta: Pair<String, String>? = null
+    override fun meta() = meta
+    private val everything = link("") { host.openGroup(key, null) }.apply { gravity = Gravity.CENTER; minimumHeight = dp(44) }
     private val split = SplitBar(ctx)
     private val how = FrameLayout(ctx)
     private val auto = AutoRow(host)
@@ -68,33 +70,20 @@ class GroupsTab(private val host: MainActivity) : Kit(host), Tab {
 
     init {
         val head = column()
-        head.addView(total.root)
-        head.addView(split, lp(MATCH, dp(12), l = 4, r = 4, b = 14))
+        head.addView(split, lp(MATCH, dp(12), l = 4, t = 4, r = 4, b = 14))
         head.addView(auto.view)
         head.addView(how)
-        total.small.setTextColor(Ui.ACCENT)
-        total.small.typeface = Ui.semi()
-        total.small.setPadding(dp(12), dp(10), 0, dp(5))
-        total.small.setOnClickListener { host.openGroup(key, null) }
         list.header(head)
+        list.footer(everything)
         list.start()
         view = list.view
     }
 
     fun open(k: String) {
         key = k
-        val modes = Groups.modes(k)
-        mode = prefs().getString("group_$k", null)?.takeIf { it in modes } ?: modes.first()
+        mode = Groups.mode(ctx, k)?.takeIf { it != Groups.ALL } ?: Groups.modes(k).first { it != Groups.ALL }
         how.removeAllViews()
-        if (modes.size > 1) {
-            val seg = Seg(ctx, modes.map { Groups.NAMES[it] ?: it }) { i ->
-                mode = modes[i]
-                prefs().edit().putString("group_$k", mode).apply()
-                update()
-            }
-            seg.choose(modes.indexOf(mode))
-            how.addView(seg, FrameLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(12) })
-        }
+        Groups.seg(host, k, mode) { host.openMode(k, it) }?.let { how.addView(it, FrameLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(12) }) }
         update()
         list.view.setSelection(0)
     }
@@ -106,24 +95,19 @@ class GroupsTab(private val host: MainActivity) : Kit(host), Tab {
         val s = host.snap?.takeIf { it.files.isNotEmpty() }
         val l = if (s == null) emptyList() else Groups.of(s, key, mode)
         val own = l.filter { !it.card }
-        total.big.text = if (s == null) "…" else Ui.size(own.sumOf { it.bytes })
-        val n = own.sumOf { it.items.size }
-        total.small.text = if (n == 0) "" else "See all ${fmt(n)} ›"
+        val n = own.sumOf { it.items.size + it.away.size }
+        meta = if (s == null) null else Ui.size(own.sumOf { it.bytes }) to filesText(own.sumOf { it.items.size }, own.sumOf { it.away.size })
+        everything.text = "Show all ${Ui.count(n, "file")}"
+        everything.visibility = if (n == 0) View.GONE else View.VISIBLE
         max = maxOf(1L, own.maxOfOrNull { it.bytes } ?: 1L)
         split.set(own.map { it.color to it.bytes })
         split.visibility = if (own.isEmpty()) View.GONE else View.VISIBLE
         list.show(l, if (s == null) "Reading…" else if (!host.allFiles()) "Allow All files access in Settings first" else "Nothing here")
     }
 
-    override fun dock(): Dock? {
-        val l = host.snap?.let { Groups.items(it, key, null) }.orEmpty()
-        val can = l.filter { !it.camera }
-        return if (can.isEmpty()) null else Dock("Delete all ${Stock.inText(key)} · ${Ui.size(can.sumOf { it.size })}", cloud = host.toCloud(l)) { host.askMove(l, Stock.fullName(key), all = true) }
-    }
-
     private fun bind(h: GroupRow, g: Groups.Group) = h.show(
         g.icon, g.color, g.name,
-        Ui.count(g.items.size, "file") + if (g.id == "${Groups.KIND}:${Rules.CAMERA}") " · never cleaned" else if (g.card) " · not part of the phone's storage" else "",
+        Cloud.count(g.items.size, g.away.size) + if (g.id == "${Groups.KIND}:${Rules.CAMERA}") " · never cleaned" else if (g.card) " · not part of the phone's storage" else "",
         g.bytes, if (g.card) null else g.bytes.toDouble() / max,
         if (g.items.all { it.camera || it.card }) null else ({ host.askMove(g.items, Stock.fullName(key), all = true, name = g.name) }),
     ) { host.openGroup(key, g.id) }

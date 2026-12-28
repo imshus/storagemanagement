@@ -73,11 +73,17 @@ object Stock {
         val tag: String = "",
         /** "g:Family" or "p:Rahul", when known. */
         val chat: String? = null,
+        /** Set for a file that is not on the phone but in the cloud. */
+        val cloud: CloudStored? = null,
     ) {
         /** On the memory card: shown, but not counted as phone storage and never moved (the trash is on the phone). */
         val card: Boolean = FileGroups.onCard(path)
         val file: File get() = File(path)
         val name: String get() = path.substringAfterLast('/')
+        /** Cannot be deleted from the phone: a camera file, on the memory card, or not here at all. */
+        val stays: Boolean get() = camera || card || cloud != null
+        /** The same file, on the phone again. Brought back on purpose, so the automatic clean leaves it alone. */
+        fun here() = Item(path, size, modified, kind, seen, id, hash, who, camera, byMe, kept = true, read = read, tag = tag, chat = chat)
     }
 
     /** A file the next clean moves, and under which name it is listed. */
@@ -116,7 +122,30 @@ object Stock {
             s[OTHER] = maxOf(0L, total - part - size(FREE))
             return Snapshot(s, total, left, galleryTotal, catalog.filter { it.path !in gone }, clips.filter { it.path !in gone }, docs.filter { it.doc.path !in gone }, wa.filter { it.path !in gone }, failed)
         }
+
+        /** The same picture with files that have just come back from the cloud. */
+        fun with(back: CloudAway): Snapshot {
+            if (back.files.isEmpty()) return this
+            val all = HashMap(files)
+            val s = HashMap(sizes)
+            for ((k, l) in back.files) {
+                val have = all[k].orEmpty()
+                val new = Cloud.plus(have, l) { it.path }
+                if (new.size == have.size) continue
+                all[k] = new.sortedByDescending { it.modified }
+                s[k] = size(k) + new.drop(have.size).filter { !it.card }.sumOf { it.size }
+            }
+            val part = s.filterKeys { it in PHONE_KEYS && it != OTHER && it != FREE }.values.sum()
+            s[OTHER] = maxOf(0L, total - part - size(FREE))
+            return Snapshot(
+                s, total, all, galleryTotal, Cloud.plus(catalog, back.photos) { it.path }, Cloud.plus(clips, back.clips) { it.path }.sortedByDescending { it.at },
+                Cloud.plus(docs, back.docs) { it.doc.path }, Cloud.plus(wa, back.wa) { it.path }, failed,
+            )
+        }
     }
+
+    /** Pictures and videos: shown as a grid. */
+    val PICTURES = setOf(PHOTOS, VIDEOS, AutoRules.WA_PHOTOS, AutoRules.WA_VIDEOS, WA_STICKERS)
 
     // --------------------------------------------------------------- reading
 
@@ -131,26 +160,38 @@ object Stock {
         StatFs(Environment.getDataDirectory().path).let { it.totalBytes to it.availableBytes }
     }
 
-    private fun photoRead(p: Engine.Pick?): WaAuto.Read = when {
+    fun photoRead(p: Engine.Pick?): WaAuto.Read = when {
         p == null || !p.labeled -> WaAuto.Read.NOT_YET
         Rules.PROTECTED.any { (p.scores[it] ?: 0.0) >= Rules.PROTECT_AT } -> WaAuto.Read.IMPORTANT
         else -> WaAuto.Read.FINE
     }
 
-    private fun docRead(l: Docs.Label?): WaAuto.Read =
+    fun docRead(l: Docs.Label?): WaAuto.Read =
         if (l == null) WaAuto.Read.NOT_YET else if (l.important) WaAuto.Read.IMPORTANT else WaAuto.Read.FINE
 
-    fun ofClip(c: Audio.Clip, kept: Set<String> = emptySet()) =
-        Item(c.path, c.size, c.at, c.kind, seen = maxOf(c.modified, c.at), id = c.id, who = c.title, kept = c.path in kept)
+    fun ofClip(c: Audio.Clip, kept: Set<String> = emptySet(), cloud: CloudStored? = null) =
+        Item(c.path, c.size, c.at, c.kind, seen = maxOf(c.modified, c.at), id = c.id, who = c.title, kept = c.path in kept, cloud = cloud)
 
-    fun ofDoc(d: Docs.Item, kept: Set<String> = emptySet()) =
-        Item(d.doc.path, d.doc.size, d.doc.modified, d.kind, seen = maxOf(d.doc.modified, d.doc.added), id = d.doc.id, kept = d.doc.path in kept, read = docRead(d.label), tag = d.label?.kind ?: "")
+    fun ofDoc(d: Docs.Item, kept: Set<String> = emptySet(), cloud: CloudStored? = null) =
+        Item(d.doc.path, d.doc.size, d.doc.modified, d.kind, seen = maxOf(d.doc.modified, d.doc.added), id = d.doc.id, kept = d.doc.path in kept, read = docRead(d.label), tag = d.label?.kind ?: "", cloud = cloud)
 
-    fun ofPhoto(p: Engine.Pick) =
-        Item(p.path, p.size, p.modified, p.tag.ifEmpty { "photo" }, id = p.id, hash = p.hash, camera = p.isCamera, kept = p.kept, read = photoRead(p), tag = p.tag)
+    fun ofPhoto(p: Engine.Pick, cloud: CloudStored? = null) =
+        Item(p.path, p.size, p.modified, p.tag.ifEmpty { "photo" }, id = p.id, hash = p.hash, camera = p.isCamera, kept = p.kept, read = photoRead(p), tag = p.tag, cloud = cloud)
+
+    /** A WhatsApp file with what the AI says about the photo or the document in it. */
+    fun ofWa(w: WhatsApp.WaFile, p: Engine.Pick?, d: Docs.Item?, kept: Set<String> = emptySet(), cloud: CloudStored? = null) = Item(
+        w.path, w.size, w.modified, "whatsapp_${w.kind}", id = p?.id ?: -1, hash = p?.hash ?: "",
+        who = if (w.sent || w.sender == "You") "Sent by you" + (w.chat?.let { " to $it" } ?: "") else if (w.isGroup && w.sender != null) "${w.chat}: ${w.sender}" else w.chat,
+        byMe = w.sent || w.sender == "You", kept = p?.kept == true || w.path in kept,
+        tag = when (w.kind) { "image" -> p?.tag?.ifEmpty { null }; "document" -> d?.label?.kind; else -> null } ?: FileGroups.untagged(w.kind, w.path, Docs.isDoc(w.file)),
+        chat = w.chat?.let { WaAuto.key(it, w.isGroup) },
+        read = when (w.kind) { "image" -> photoRead(p); "document" -> docRead(d?.label); else -> WaAuto.Read.NOT_NEEDED },
+        cloud = cloud,
+    )
 
     /** Reads everything. Takes a few seconds on a full phone: never on the main thread. */
     fun load(ctx: Context): Snapshot {
+        Cloud.sort(ctx) // a file may be here again, or gone
         val kept = Rules.keptFiles(ctx)
         val trash = Engine.trashRoot.absolutePath
         // The phone's media service restarts now and then, and the first question to it then fails: ask twice.
@@ -197,17 +238,7 @@ object Stock {
         files[FileGroups.INSTALLERS] = rest[FileGroups.INSTALLERS].orEmpty()
         val docOf = docs.associateBy { it.doc.path }
         val byKind = wa.groupBy { WA_KIND[it.kind] ?: WA_STICKERS }
-        for (key in WA_KEYS) files[key] = byKind[key].orEmpty().map { w ->
-            val p = pick[w.path]
-            Item(
-                w.path, w.size, w.modified, "whatsapp_${w.kind}", id = p?.id ?: -1, hash = p?.hash ?: "",
-                who = if (w.sent || w.sender == "You") "Sent by you" + (w.chat?.let { " to $it" } ?: "") else if (w.isGroup && w.sender != null) "${w.chat}: ${w.sender}" else w.chat,
-                byMe = w.sent || w.sender == "You", kept = p?.kept == true || w.path in kept,
-                tag = when (w.kind) { "image" -> p?.tag?.ifEmpty { null }; "document" -> docOf[w.path]?.label?.kind; else -> null } ?: FileGroups.untagged(w.kind, w.path, Docs.isDoc(w.file)),
-                chat = w.chat?.let { WaAuto.key(it, w.isGroup) },
-                read = when (w.kind) { "image" -> photoRead(p); "document" -> docRead(docOf[w.path]?.label); else -> WaAuto.Read.NOT_NEEDED },
-            )
-        }
+        for (key in WA_KEYS) files[key] = byKind[key].orEmpty().map { ofWa(it, pick[it.path], docOf[it.path], kept) }
 
         val (total, free) = space(ctx)
         val sizes = HashMap<String, Long>()
@@ -243,22 +274,31 @@ object Stock {
         return out.groupBy { FileGroups.other(it.path) }
     }
 
+    /** How long the videos are, by path, as Android has read them. */
+    @Volatile private var lengths: Map<String, Long> = emptyMap()
+
+    /** "0:42" for a video, when it is known. */
+    fun length(f: Item): String? = lengths[f.path]?.let(Audio::duration)
+
     /** Videos outside WhatsApp and the trash, newest first. */
     private fun videos(ctx: Context, kept: Set<String>): List<Item> {
         val out = ArrayList<Item>()
         val trash = Engine.trashRoot.absolutePath
         ctx.contentResolver.query(
             MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-            arrayOf(MediaStore.Video.Media._ID, MediaStore.Video.Media.DATA, MediaStore.Video.Media.SIZE, MediaStore.Video.Media.DATE_MODIFIED, MediaStore.Video.Media.DATE_ADDED),
+            arrayOf(MediaStore.Video.Media._ID, MediaStore.Video.Media.DATA, MediaStore.Video.Media.SIZE, MediaStore.Video.Media.DATE_MODIFIED, MediaStore.Video.Media.DATE_ADDED, MediaStore.Video.Media.DURATION),
             null, null, "${MediaStore.Video.Media.DATE_MODIFIED} DESC",
         )?.use { c ->
+            val long = HashMap<String, Long>()
             while (c.moveToNext()) {
                 val path = c.getString(1) ?: continue
+                c.getLong(5).let { if (it > 0) long[path] = it }
                 val size = c.getLong(2).let { if (it > 0) it else File(path).length() }
                 if (path.startsWith(trash) || !counts(path) || !File(path).isFile) continue
                 val at = c.getLong(3) * 1000
                 out.add(Item(path, size, at, "video", seen = maxOf(at, c.getLong(4) * 1000), id = c.getLong(0), camera = Rules.folderKind(path) == Rules.CAMERA, kept = path in kept))
             }
+            lengths = long
         }
         return out
     }
@@ -337,17 +377,17 @@ object Kinds {
         "god_religious" -> Ui.VIOLET
         Rules.SCREENSHOT -> Ui.SKY
         "meme_forward" -> Ui.TRASH
-        "food" -> android.graphics.Color.parseColor("#F97316")
-        "nature" -> Ui.DOCS
+        "food" -> Ui.DOCS
+        "nature" -> Ui.OLIVE
         Rules.CAMERA, "f_photo" -> Ui.PHOTOS
         FileGroups.SENT_PHOTO -> Ui.VIOLET
         "f_video" -> Ui.VIDEOS
         "f_audio" -> Ui.AUDIO
-        "f_apk" -> android.graphics.Color.parseColor("#0891B2")
-        "f_zip" -> android.graphics.Color.parseColor("#CA8A04")
-        "person_photo" -> android.graphics.Color.parseColor("#14B8A6")
-        "id_card" -> android.graphics.Color.parseColor("#DC2626")
-        "document" -> android.graphics.Color.parseColor("#2563EB")
+        "f_apk" -> Ui.SKY
+        "f_zip" -> Ui.OLIVE
+        "person_photo" -> Ui.SKY
+        "id_card" -> Ui.RED
+        "document" -> Ui.PHOTOS
         else -> Ui.OTHER
     }
 

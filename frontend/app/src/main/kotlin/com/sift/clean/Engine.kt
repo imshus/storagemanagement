@@ -208,21 +208,33 @@ object Engine {
         for (im in imgs) {
             // The phone's list still has files that were moved a moment ago.
             if (im.path.isBlank() || im.path.startsWith(trashPath) || !File(im.path).isFile) continue
-            val folder = Rules.folderKind(im.path)
             val h = hashes[im.id]?.takeIf { it.first == im.size && it.second == im.modified }?.third ?: ""
-            val l = labels[h]
-            if (l == null) {
-                val group = folder ?: if (h.isNotEmpty() && h in broken) UNREADABLE else UNREAD
-                out.add(Pick(im.id, im.path, im.size, h, group, if (folder != null) 1.0 else 0.0, "", "", folder == Rules.CAMERA, h in kept, emptyMap(), folder, labeled = false, modified = im.modified * 1000))
-                continue
-            }
-            val s = if (folder == Rules.SCREENSHOT) l.scores + (Rules.SCREENSHOT to 1.0) else l.scores
-            val prot = Rules.PROTECTED.filter { (s[it] ?: 0.0) >= Rules.PROTECT_AT }.maxByOrNull { s[it] ?: 0.0 }
-            val group = folder ?: prot ?: Rules.TRASHABLE.keys.maxByOrNull { s[it] ?: 0.0 } ?: "other"
-            val conf = if (folder != null) 1.0 else s[group] ?: 0.0
-            out.add(Pick(im.id, im.path, im.size, h, group, conf, l.caption, l.ocr, prot != null || folder == Rules.CAMERA, h in kept, s, folder, modified = im.modified * 1000))
+            out.add(pick(im.id, im.path, im.size, h, labels[h], h in kept, h.isNotEmpty() && h in broken, im.modified * 1000))
         }
         return out.size to out
+    }
+
+    private fun pick(id: Long, path: String, size: Long, h: String, l: LabelStore.Label?, kept: Boolean, broken: Boolean, modified: Long): Pick {
+        val folder = Rules.folderKind(path)
+        if (l == null) {
+            val group = folder ?: if (broken) UNREADABLE else UNREAD
+            return Pick(id, path, size, h, group, if (folder != null) 1.0 else 0.0, "", "", folder == Rules.CAMERA, kept, emptyMap(), folder, labeled = false, modified = modified)
+        }
+        val s = if (folder == Rules.SCREENSHOT) l.scores + (Rules.SCREENSHOT to 1.0) else l.scores
+        val prot = Rules.PROTECTED.filter { (s[it] ?: 0.0) >= Rules.PROTECT_AT }.maxByOrNull { s[it] ?: 0.0 }
+        val group = folder ?: prot ?: Rules.TRASHABLE.keys.maxByOrNull { s[it] ?: 0.0 } ?: "other"
+        val conf = if (folder != null) 1.0 else s[group] ?: 0.0
+        return Pick(id, path, size, h, group, conf, l.caption, l.ocr, prot != null || folder == Rules.CAMERA, kept, s, folder, modified = modified)
+    }
+
+    /** Photos that are only in the cloud, by the path they had, with what the AI said when they were here. */
+    fun away(ctx: Context, files: Map<String, CloudStored>): List<Pick> {
+        if (files.isEmpty()) return emptyList()
+        val store = LabelStore.get(ctx)
+        val labels = store.allLabels()
+        val kept = store.keptHashes()
+        var id = -1L // the phone's own ids are not negative
+        return files.map { (path, s) -> pick(--id, path, s.size, s.sha256, labels[s.sha256], s.sha256 in kept, false, s.second) }
     }
 
     /**
@@ -252,12 +264,6 @@ object Engine {
         FILE_KINDS[cat] ?: Rules.TRASHABLE[cat] ?: Rules.PROTECTED_NAMES[cat] ?: Audio.KINDS[cat] ?: Docs.KINDS[cat]
             ?: FileGroups.UNTAGGED[cat] ?: when (cat) { Docs.UNSORTED -> "Document"; UNREAD -> "Not read by the AI yet"; UNREADABLE -> "Cannot be opened"; else -> cat }
 
-    /** Moves audio files to today's trash folder (same restore list as photos). */
-    fun moveAudio(ctx: Context, files: List<Pair<File, String>>): Batch = moveFiles(ctx, files)
-
-    /** Moves other files (documents) to today's trash folder (same restore list as photos). */
-    fun moveOther(ctx: Context, files: List<Pair<File, String>>): Batch = moveFiles(ctx, files)
-
     /** Moves files chosen on the screen to the trash. The result can be undone with restoreItems. */
     fun moveChosen(ctx: Context, files: List<Pair<File, String>>, what: String): Batch {
         val b = moveFiles(ctx, files)
@@ -284,42 +290,6 @@ object Engine {
         ServerSync.report(ctx, "delete_forever", gone.size, bytes, failed, gone.groupingBy { it.kind }.eachCount(), what = what)
         CleanLog.add("DELETED FOR GOOD: ${gone.size} ($what), failed=$failed")
         return Batch(gone.size, failed, bytes, gone)
-    }
-
-    /** Moves the chosen images to SiftTrash/<day> (kept TRASH_DAYS days, restorable). */
-    fun moveToTrash(ctx: Context, chosen: List<Pick>): String {
-        val picks = chosen.filter { !it.isCamera }
-        val r = moveFiles(ctx, picks.map { File(it.path) to it.tag.ifEmpty { "photo" } })
-        ServerSync.report(
-            ctx, "trash", r.moved, r.bytes, r.failed,
-            picks.groupingBy { it.group }.eachCount(), what = "Photos",
-        )
-        return "DELETE: moved ${r.moved} images to SiftTrash (restorable for $TRASH_DAYS days), failed=${r.failed}"
-    }
-
-    /** Deletes the chosen images for good. Cannot be undone. */
-    fun deleteForever(ctx: Context, chosen: List<Pick>): String {
-        val picks = chosen.filter { !it.isCamera }
-        var deleted = 0
-        var failed = 0
-        var bytes = 0L
-        val gone = ArrayList<String>()
-        val kinds = HashMap<String, Int>()
-        for (p in picks) {
-            val f = File(p.path)
-            val len = f.length()
-            if (f.isFile && f.delete()) {
-                deleted++
-                bytes += len
-                gone.add(p.path)
-                kinds[p.group] = (kinds[p.group] ?: 0) + 1
-            } else {
-                failed++
-            }
-        }
-        if (gone.isNotEmpty()) MediaScannerConnection.scanFile(ctx, gone.toTypedArray(), null, null)
-        ServerSync.report(ctx, "delete_forever", deleted, bytes, failed, kinds)
-        return "DELETED FOR GOOD: $deleted images (${bytes / 1_048_576} MB freed), failed=$failed"
     }
 
     /** Writes every label (file, folder, kind, confidence, caption, text in the image) to Download/SiftClean. */
@@ -381,6 +351,7 @@ object Engine {
     class Batch(val moved: Int, val failed: Int, val bytes: Long, val items: List<TrashItem>) {
         operator fun component1() = moved
         operator fun component2() = failed
+        val paths: Set<String> get() = items.mapTo(HashSet()) { it.orig }
     }
 
     /** Adds up one run of the scheduled clean, for the Activity page. */

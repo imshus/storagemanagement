@@ -3,28 +3,15 @@ package com.sift.clean
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
-import android.graphics.Color
-import android.graphics.Typeface
-import android.content.Context
 import android.media.MediaPlayer
 import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
-import android.text.Editable
-import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
-import android.widget.BaseAdapter
-import android.widget.Button
-import android.widget.CheckBox
-import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ListView
-import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import java.io.File
@@ -36,9 +23,10 @@ import java.util.Locale
  * Audio files found by the audio scan (no AI): call recordings with number, name, call time
  * and length, voice notes, music and the rest. Play them here, see details, tick and remove.
  * Call recordings open as one folder per contact (most recordings on top); a folder shows that
- * person's recordings with their details, and can be saved as a CSV file.
+ * person's recordings with their details, and can be saved as a CSV file. Files that are only in the
+ * cloud are listed too, with a green cloud.
  */
-class AudioActivity : Activity() {
+class AudioActivity : Activity(), PickBar.Page {
 
     companion object {
         const val EXTRA_KIND = "kind"
@@ -46,6 +34,9 @@ class AudioActivity : Activity() {
 
     private var all: List<Audio.Clip> = emptyList()
     private var shown: List<Audio.Clip> = emptyList()
+    /** The paths in [shown] that are only in the cloud. [all] never has them, so nothing here can delete them. */
+    private var far: Set<String> = emptySet()
+    private fun here() = shown.filter { it.path !in far }
     private val selected = HashSet<String>()
     private var kinds: List<String?> = listOf(null)
     private var wantKind: String? = null
@@ -56,38 +47,48 @@ class AudioActivity : Activity() {
     private var sortMode = 0
     private var folderSort = 0
 
+    private lateinit var kit: Kit
+    private lateinit var heading: TextView
+    private lateinit var meta: Kit.Meta
+    private lateinit var find: SearchBox
+    private lateinit var kindOf: Kit.Drop
+    private lateinit var order: Kit.Drop
+    /** "Scanning audio…", while it lasts. */
     private lateinit var status: TextView
-    private lateinit var search: EditText
-    private lateinit var kindSpinner: Spinner
-    private lateinit var sortSpinner: Spinner
     private lateinit var folderBar: LinearLayout
     private lateinit var callBar: LinearLayout
     private lateinit var callInfo: TextView
     private lateinit var folderInfo: TextView
-    private lateinit var list: ListView
-    private lateinit var emptyText: TextView
-    private lateinit var trashBtn: Button
-    private lateinit var foreverBtn: Button
+    /** The files, and the people with call recordings; one of the two is on screen. */
+    private lateinit var list: CardList<Audio.Clip, FileRow>
+    private lateinit var people: CardList<Folder, Person>
+    private lateinit var allClips: CheckDot
+    private lateinit var allPeople: CheckDot
+    private lateinit var allClipsRow: View
+    private lateinit var allPeopleRow: View
     private lateinit var playerBar: LinearLayout
     private lateinit var playerTitle: TextView
     private lateinit var playerTime: TextView
-    private val adapter = ClipAdapter()
-    private val folderAdapter = FolderAdapter()
+
+    private class Person(val row: Kit.Row, val letter: TextView, val size: TextView, val check: CheckDot, val tick: View)
 
     /** All call recordings of one contact (or one number when the name is not known). */
-    class Folder(val key: String, val clips: List<Audio.Clip>) {
-        val name: String = clips.firstNotNullOfOrNull { it.contact } ?: clips.firstNotNullOfOrNull { it.number } ?: key
-        val numbers: List<String> = clips.mapNotNull { it.number }.distinct()
+    class Folder(val key: String, val clips: List<Audio.Clip>, val far: List<Audio.Clip>) {
+        private val both = clips + far
+        val name: String = both.firstNotNullOfOrNull { it.contact } ?: both.firstNotNullOfOrNull { it.number } ?: key
+        val numbers: List<String> = both.mapNotNull { it.number }.distinct()
         val totalMs: Long = clips.sumOf { it.durationMs }
         val bytes: Long = clips.sumOf { it.size }
-        val last: Long = clips.maxOf { it.at }
-        val first: Long = clips.minOf { it.at }
-        val incoming: Int = clips.count { it.direction == "Incoming" }
-        val outgoing: Int = clips.count { it.direction == "Outgoing" }
+        /** With the cloud: a folder keeps its place when its files go there. */
+        val all: Long = both.sumOf { it.size }
+        val last: Long = both.maxOf { it.at }
+        val first: Long = both.minOf { it.at }
+        val incoming: Int = both.count { it.direction == "Incoming" }
+        val outgoing: Int = both.count { it.direction == "Outgoing" }
     }
 
     private val clipSorts = listOf(
-        "Newest first", "Oldest first", "Biggest first", "Smallest first", "Longest first", "Shortest first", "Name A to Z", "Name Z to A",
+        "Newest first", "Oldest first", "Largest first", "Smallest first", "Longest first", "Shortest first", "Name A to Z", "Name Z to A",
     )
     private val folderSorts = listOf("Largest first", "Smallest first", "Longest total first", "Latest call first", "Name A to Z")
     private val inFolderList: Boolean get() = wantKind == "call_recording" && folder == null
@@ -110,116 +111,90 @@ class AudioActivity : Activity() {
         super.onCreate(savedInstanceState)
         wantKind = intent.getStringExtra(EXTRA_KIND)
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Ui.BG)
-            fitsSystemWindows = true
-        }
-        val head = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(14), dp(16), dp(6))
-        }
-        head.addView(Ui.header(this, text("Audio", 24f, Ui.INK, bold = true)))
-        status = text("Scanning audio…", 13f, Ui.MUTED).also { head.addView(it) }
-        search = EditText(this).apply {
-            hint = "Search name, number or file"
-            textSize = 14f
-            setSingleLine(true)
-            background = Ui.shape(this@AudioActivity, Ui.CARD, 14, Ui.LINE)
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            addTextChangedListener(object : TextWatcher {
-                override fun afterTextChanged(s: Editable?) = applyFilter()
-                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-            })
-        }
-        head.addView(search, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(8) })
-        kindSpinner = Spinner(this)
-        head.addView(kindSpinner, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(4) })
-        val prefs = getSharedPreferences("clean", Context.MODE_PRIVATE)
+        kit = Kit(this)
+        val prefs = kit.prefs()
         sortMode = prefs.getInt("audio_order", 2).coerceIn(0, clipSorts.size - 1)
         folderSort = prefs.getInt("call_folder_order", 0).coerceIn(0, folderSorts.size - 1)
-        sortSpinner = Spinner(this)
-        head.addView(sortSpinner, LinearLayout.LayoutParams(MATCH, WRAP))
-        folderBar = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = Ui.shape(this@AudioActivity, Ui.SOFT, 16)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+        val root = kit.column()
+        val head = kit.column().apply { setPadding(kit.dp(16), kit.dp(14), kit.dp(16), kit.dp(4)) }
+        heading = kit.text("Audio", 18f, weight = 700)
+        meta = Kit.Meta(kit)
+        head.addView(Ui.header(this, heading, meta.view))
+        find = SearchBox(kit, "Search name, number or file") { applyFilter() }
+        head.addView(find.view, kit.lp(kit.MATCH, kit.dp(46), t = 12))
+        kindOf = kit.drop("Kind", listOf("All audio"), 0) { i -> wantKind = kinds[i]; folder = null; applyFilter(); top() }
+        order = kit.drop("Order", clipSorts, sortMode) { i ->
+            if (inFolderList) { folderSort = i; prefs.edit().putInt("call_folder_order", i).apply() } else { sortMode = i; prefs.edit().putInt("audio_order", i).apply() }
+            applyFilter()
+            top()
+        }
+        head.addView(kit.two(kindOf.view, order.view), kit.lp(t = 8))
+        // What plays stays on screen while the list below it is scrolled.
+        playerBar = kit.across().apply {
+            background = Ui.shape(context, Ui.SOFT, 14)
+            setPadding(kit.dp(14), kit.dp(6), kit.dp(6), kit.dp(6))
             visibility = View.GONE
         }
-        folderInfo = text("", 13f, Ui.INK).also { folderBar.addView(it) }
-        val folderBtns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        folderBtns.addView(button("‹ All contacts", false) { closeFolder() }, weight())
-        folderBtns.addView(button("Save details (CSV)", false) { saveCsv() }, weight())
-        folderBar.addView(folderBtns)
-        head.addView(folderBar, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(6) })
-        // Call recordings list: put each person's recordings into a real folder with their name
-        callBar = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = Ui.shape(this@AudioActivity, Ui.SOFT, 16)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            visibility = View.GONE
-        }
-        callInfo = text("", 13f, Ui.INK).also { callBar.addView(it) }
-        val callBtns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        callBtns.addView(button("Move into name folders", true) { confirmNameFolders() }, weight())
-        callBtns.addView(button("Put back", false) { confirmPutBack() }, weight())
-        callBar.addView(callBtns)
-        head.addView(callBar, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(6) })
-        val selBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        selBar.addView(button("Select all shown", false) {
-            if (inFolderList) shownFolders.forEach { f -> f.clips.forEach { selected.add(it.path) } } else shown.forEach { selected.add(it.path) }
-            selectionChanged()
-        }, weight())
-        selBar.addView(button("Clear selection", false) { selected.clear(); selectionChanged() }, weight())
-        head.addView(selBar)
-        root.addView(head)
-
-        emptyText = text("", 14f, Ui.MUTED).apply {
-            gravity = Gravity.CENTER
-            setPadding(dp(24), dp(32), dp(24), dp(32))
-            visibility = View.GONE
-        }
-        root.addView(emptyText, LinearLayout.LayoutParams(MATCH, WRAP))
-        list = ListView(this).apply {
-            adapter = this@AudioActivity.adapter
-            divider = null
-            setOnItemClickListener { _, _, pos, _ -> if (inFolderList) openFolder(shownFolders[pos]) }
-            setOnItemLongClickListener { _, _, pos, _ -> if (inFolderList) openFolder(shownFolders[pos]); true }
-        }
-        root.addView(list, LinearLayout.LayoutParams(MATCH, 0, 1f))
-
-        playerBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(8), dp(10), dp(8))
-            setBackgroundColor(Ui.SOFT)
-            visibility = View.GONE
-        }
-        val names = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        playerTitle = text("", 13f, Ui.INK, bold = true).apply { setSingleLine(true) }
-        playerTime = text("", 12f, Ui.ACCENT)
+        val names = kit.column()
+        playerTitle = with(kit) { text("", 12.5f, weight = 600).oneLine() }
+        playerTime = kit.text("", 12f, Ui.ACCENT)
         names.addView(playerTitle)
         names.addView(playerTime)
-        playerBar.addView(names, LinearLayout.LayoutParams(0, WRAP, 1f))
-        playerBar.addView(button("Stop", false) { stop() })
-        root.addView(playerBar)
+        playerBar.addView(names, kit.lp(0, kit.WRAP, 1f))
+        playerBar.addView(kit.pill("Stop") { stop() })
+        head.addView(playerBar, kit.lp(t = 8))
+        root.addView(head)
 
-        val bottom = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(10), dp(8), dp(10), dp(12))
-            setBackgroundColor(Ui.CARD)
-        }
-        trashBtn = button("Move to trash", true) { confirmTrash() }.also { bottom.addView(it, weight()) }
-        foreverBtn = button("Delete forever", true) { confirmForever() }.apply {
-            background = Ui.shape(this@AudioActivity, Ui.BAD_FILL, 16)
-        }.also { bottom.addView(it, weight()) }
-        root.addView(cloudBtn)
-        root.addView(bottom)
+        // The files.
+        val clipsTop = kit.column()
+        status = kit.text("Scanning audio…", 12f, Ui.MUTED).also { clipsTop.addView(it, kit.lp(l = 4, t = 4, r = 4, b = 4)) }
+        folderBar = kit.card(clipsTop).apply { visibility = View.GONE }
+        folderInfo = kit.text("", 12.5f).also { folderBar.addView(it) }
+        folderBar.addView(kit.link("Save details (CSV)") { saveCsv() })
+        allClips = CheckDot(this)
+        allClipsRow = kit.selectAll(allClips) { tickAll(here().map { it.path }) }
+        clipsTop.addView(allClipsRow)
+        list = CardList(kit, { FileRow(kit, it) }, ::bind)
+        list.header(clipsTop)
+        list.start()
+        list.show(emptyList(), "Scanning audio…")
 
-        setContentView(root)
+        // The people with call recordings; each one's recordings can go into a real folder with their name.
+        val peopleTop = kit.column()
+        callBar = kit.card(peopleTop).apply { visibility = View.GONE }
+        callInfo = kit.text("", 12.5f).also { callBar.addView(it) }
+        val b = LinearLayout(this)
+        b.addView(kit.link("Move into name folders") { confirmNameFolders() }, kit.lp(kit.WRAP, kit.WRAP, r = 16))
+        b.addView(kit.link("Put back") { confirmPutBack() }, kit.lp(kit.WRAP, kit.WRAP))
+        callBar.addView(b)
+        allPeople = CheckDot(this)
+        allPeopleRow = kit.selectAll(allPeople) { tickAll(shownFolders.flatMap { it.clips }.map { it.path }) }
+        peopleTop.addView(allPeopleRow)
+        people = CardList(kit, ::makePerson, ::bindPerson)
+        people.header(peopleTop)
+        people.start()
+        people.view.visibility = View.GONE
+
+        val lists = FrameLayout(this)
+        lists.addView(list.view, FrameLayout.LayoutParams(kit.MATCH, kit.MATCH))
+        lists.addView(people.view, FrameLayout.LayoutParams(kit.MATCH, kit.MATCH))
+        root.addView(lists, LinearLayout.LayoutParams(kit.MATCH, 0, 1f))
+        setContentView(bar.over(root))
         bin.tip()
         load()
+    }
+
+    private fun top() { list.view.setSelection(0); people.view.setSelection(0) }
+
+    /** Ticks all of them, or none when they are ticked already. */
+    private fun tickAll(paths: List<String>) {
+        if (selected.containsAll(paths)) selected.removeAll(paths.toSet()) else selected.addAll(paths)
+        selectionChanged()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (ViewerActivity.takeGone().isNotEmpty()) load()
     }
 
     override fun onPause() {
@@ -234,8 +209,9 @@ class AudioActivity : Activity() {
 
     private fun openFolder(f: Folder) {
         folder = f.key
-        search.setText("")
+        find.empty()
         applyFilter()
+        list.view.setSelection(0)
     }
 
     private fun closeFolder() {
@@ -245,29 +221,11 @@ class AudioActivity : Activity() {
 
     /** One folder per contact; a number seen with a name anywhere goes into that name's folder. */
     private fun buildFolders() {
-        val calls = all.filter { it.kind == "call_recording" }
+        val calls = Cloud.with(all, Cloud.away.clips) { it.path }.filter { it.kind == "call_recording" }
         val nameOf = HashMap<String, String>()
         for (c in calls) if (c.number != null && c.contact != null) nameOf.putIfAbsent(c.number, c.contact)
         folders = calls.groupBy { c -> c.contact ?: c.number?.let { nameOf[it] ?: it } ?: "Unknown caller" }
-            .map { (k, v) -> Folder(k, v.sortedByDescending { it.at }) }
-    }
-
-    private fun setupSortSpinner() {
-        val folderMode = inFolderList
-        val opts = if (folderMode) folderSorts else clipSorts
-        sortSpinner.onItemSelectedListener = null
-        sortSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, opts.map { "Sort: $it" })
-        sortSpinner.setSelection(if (folderMode) folderSort else sortMode, false)
-        sortSpinner.tag = folderMode
-        sortSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
-                val e = getSharedPreferences("clean", Context.MODE_PRIVATE).edit()
-                if (inFolderList) { folderSort = pos; e.putInt("call_folder_order", pos) } else { sortMode = pos; e.putInt("audio_order", pos) }
-                e.apply()
-                applyFilter()
-            }
-            override fun onNothingSelected(p: AdapterView<*>?) {}
-        }
+            .map { (k, v) -> v.sortedByDescending { it.at }.partition { it.path !in far }.let { (here, away) -> Folder(k, here, away) } }
     }
 
     private fun sortClips(l: List<Audio.Clip>): List<Audio.Clip> = when (sortMode) {
@@ -283,18 +241,19 @@ class AudioActivity : Activity() {
 
     /** By storage: the contact whose recordings take the most space on top. */
     private fun sortFolders(l: List<Folder>): List<Folder> = when (folderSort) {
-        1 -> l.sortedWith(compareBy<Folder> { it.bytes }.thenBy { it.name.lowercase(Locale.ROOT) })
+        1 -> l.sortedWith(compareBy<Folder> { it.all }.thenBy { it.name.lowercase(Locale.ROOT) })
         2 -> l.sortedByDescending { it.totalMs }
         3 -> l.sortedByDescending { it.last }
         4 -> l.sortedBy { it.name.lowercase(Locale.ROOT) }
-        else -> l.sortedWith(compareByDescending<Folder> { it.bytes }.thenBy { it.name.lowercase(Locale.ROOT) })
+        else -> l.sortedWith(compareByDescending<Folder> { it.all }.thenBy { it.name.lowercase(Locale.ROOT) })
     }
 
     private fun folderText(f: Folder): String {
         val sb = StringBuilder()
-        sb.append(f.name).append('\n')
         if (f.numbers.isNotEmpty() && f.numbers != listOf(f.name)) sb.append("Number: ").append(f.numbers.joinToString(", ")).append('\n')
-        sb.append(Ui.count(f.clips.size, "recording")).append("  •  ").append(Audio.duration(f.totalMs)).append(" total  •  ").append(mb(f.bytes)).append('\n')
+        sb.append(Cloud.count(f.clips.size, f.far.size, "recording"))
+        if (f.clips.isNotEmpty()) sb.append("  •  ").append(Audio.duration(f.totalMs)).append(" total  •  ").append(mb(f.bytes))
+        sb.append('\n')
         if (f.incoming + f.outgoing > 0) sb.append("${f.incoming} incoming, ${f.outgoing} outgoing\n")
         sb.append("First call: ").append(whenText(f.first)).append('\n')
         sb.append("Last call: ").append(whenText(f.last))
@@ -335,79 +294,81 @@ class AudioActivity : Activity() {
     // ------------------------------------------------------------- data
 
     private fun load() {
-        status.text = "Scanning audio…"
+        say("Scanning audio…")
         Thread {
             val r = try { Audio.scan(this) } catch (e: Exception) { Audio.Result(emptyList()) }
             runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                say(null)
                 all = r.clips
-                selected.retainAll(all.map { it.path }.toSet())
-                buildFolders()
-                if (folders.none { it.key == folder }) folder = null
+                selected.retainAll((all + Cloud.away.clips).mapTo(HashSet()) { it.path })
+                val away = Cloud.away.clips.mapTo(HashSet()) { it.kind }
                 // Only kinds with files, the most storage first; the one that was opened stays even when it is empty now.
-                val ordered = Audio.KINDS.keys.filter { !r.byKind[it].isNullOrEmpty() || it == wantKind }.sortedByDescending { k -> r.byKind[k]?.sumOf { it.size } ?: 0L }
+                val ordered = Audio.KINDS.keys.filter { !r.byKind[it].isNullOrEmpty() || it in away || it == wantKind }.sortedByDescending { k -> r.byKind[k]?.sumOf { it.size } ?: 0L }
                 kinds = listOf<String?>(null) + ordered
-                val labels = listOf("All audio (${Ui.size(all.sumOf { it.size })})") + ordered.map { k -> "${Audio.KINDS[k]} (${Ui.size(r.byKind[k]?.sumOf { it.size } ?: 0L)})" }
-                kindSpinner.onItemSelectedListener = null
-                kindSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
-                kindSpinner.setSelection(kinds.indexOf(wantKind).coerceAtLeast(0), false)
-                kindSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                    override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
-                        wantKind = kinds[pos]
-                        folder = null
-                        applyFilter()
-                    }
-                    override fun onNothingSelected(p: AdapterView<*>?) {}
-                }
+                kindOf.set(listOf("All audio") + ordered.map { k -> "${Audio.KINDS[k]} · ${Ui.size(r.byKind[k]?.sumOf { it.size } ?: 0L)}" }, kinds.indexOf(wantKind).coerceAtLeast(0))
                 applyFilter()
             }
         }.start()
     }
 
+    private fun say(t: String?) {
+        status.text = t ?: ""
+        status.visibility = if (t == null) View.GONE else View.VISIBLE
+    }
+
     private fun applyFilter() {
-        val q = search.text.toString().trim().lowercase(Locale.ROOT)
-        if (sortSpinner.tag != inFolderList) setupSortSpinner()
+        val q = find.text.trim().lowercase(Locale.ROOT)
+        val away = Cloud.away.clips
+        far = away.mapTo(HashSet()) { it.path }
+        all = all.filter { it.path !in far }
+        buildFolders()
+        if (folders.none { it.key == folder }) folder = null
+        if (inFolderList) order.set(folderSorts, folderSort) else order.set(clipSorts, sortMode)
         val open = folders.firstOrNull { it.key == folder }
         shownFolders = if (inFolderList) sortFolders(folders.filter { f ->
             q.isEmpty() || f.name.lowercase(Locale.ROOT).contains(q) || f.numbers.any { it.contains(q) }
         }) else emptyList()
-        shown = sortClips(all.filter { c ->
+        shown = sortClips(Cloud.with(all, away) { it.path }.filter { c ->
             (wantKind == null || c.kind == wantKind) &&
-                (open == null || c in open.clips) &&
+                (open == null || c in open.clips || c in open.far) &&
                 (q.isEmpty() || c.name.lowercase(Locale.ROOT).contains(q) ||
                     (c.contact?.lowercase(Locale.ROOT)?.contains(q) ?: false) || (c.number?.contains(q) ?: false))
         })
         folderBar.visibility = if (open != null) View.VISIBLE else View.GONE
-        val named = folders.filter { it.key != "Unknown caller" }
+        val named = folders.filter { it.key != "Unknown caller" && it.clips.isNotEmpty() }
         val inNameFolders = named.sumOf { f -> f.clips.count { inNameFolder(it, f) } }
         callBar.visibility = if (inFolderList && q.isEmpty() && named.isNotEmpty()) View.VISIBLE else View.GONE
         callInfo.text = "On the phone: ${Ui.count(inNameFolders, "recording")} of ${named.sumOf { it.clips.size }} " +
             "are in a folder with the person's name (Call Recordings/<Name>/)."
         if (open != null) folderInfo.text = folderText(open)
-        val want = if (inFolderList) folderAdapter else adapter
-        if (list.adapter !== want) list.adapter = want
-        emptyText.visibility = if ((if (inFolderList) shownFolders.isEmpty() else shown.isEmpty())) View.VISIBLE else View.GONE
-        emptyText.text = when {
+        heading.text = open?.name ?: "Audio"
+        people.view.visibility = if (inFolderList) View.VISIBLE else View.GONE
+        list.view.visibility = if (inFolderList) View.GONE else View.VISIBLE
+        val none = when {
             q.isNotEmpty() -> "Nothing matches \"$q\"."
             wantKind == "call_recording" ->
                 "No call recordings on this phone.\n\nTurn on call recording in the Phone app; recordings saved in " +
-                    "Music/Recordings/Call Recordings (or the phone's own call recording folder) show up here after Scan audio."
+                    "Music/Recordings/Call Recordings (or the phone's own call recording folder) show up here."
             wantKind != null -> "No ${Audio.KINDS[wantKind]?.lowercase(Locale.ROOT)} on this phone."
-            else -> "No audio found. Allow audio access in Settings, then Scan audio."
+            else -> "No audio found. Allow audio access in Settings."
         }
-        adapter.notifyDataSetChanged()
+        list.show(shown, none)
+        people.show(shownFolders, none)
         selectionChanged()
     }
 
-    private fun selectedClips() = all.filter { it.path in selected }
+    /** Also those in the cloud: they can be moved back. */
+    private fun selectedClips() = Cloud.with(all, Cloud.away.clips) { it.path }.filter { it.path in selected }
 
     private fun inNameFolder(c: Audio.Clip, f: Folder) = java.io.File(c.path).parentFile?.name == Audio.folderName(f.key)
 
     private fun confirmNameFolders() {
-        val named = folders.filter { it.key != "Unknown caller" }
+        val named = folders.filter { it.key != "Unknown caller" && it.clips.isNotEmpty() }
         val todo = named.sumOf { f -> f.clips.count { !inNameFolder(it, f) } }
         if (todo == 0) { toast("Every named recording is already in its person's folder"); return }
         val unknown = folders.firstOrNull { it.key == "Unknown caller" }?.clips?.size ?: 0
-        android.app.AlertDialog.Builder(this)
+        AlertDialog.Builder(this)
             .setTitle("Move ${Ui.count(todo, "recording")} into name folders?")
             .setMessage(
                 "Each person's recordings go into a folder with their name, for example Call Recordings/${named.first().name}/. " +
@@ -421,10 +382,10 @@ class AudioActivity : Activity() {
     }
 
     private fun confirmPutBack() {
-        val named = folders.filter { it.key != "Unknown caller" }
+        val named = folders.filter { it.key != "Unknown caller" && it.clips.isNotEmpty() }
         val clips = named.flatMap { f -> f.clips.filter { inNameFolder(it, f) } }
         if (clips.isEmpty()) { toast("No recordings are in name folders"); return }
-        android.app.AlertDialog.Builder(this)
+        AlertDialog.Builder(this)
             .setTitle("Put ${Ui.count(clips.size, "recording")} back?")
             .setMessage("They move out of the name folders, back into the call recording folder, and the empty name folders are removed.")
             .setPositiveButton("Put back") { _, _ -> runMove { Audio.putBack(this, clips) } }
@@ -433,14 +394,14 @@ class AudioActivity : Activity() {
     }
 
     private fun runMove(work: () -> String) {
-        status.text = "Moving recordings…"
+        toast("Moving recordings…")
         Thread {
             val msg = try { work() } catch (e: Exception) { "ERROR ${e.javaClass.simpleName}: ${e.message}" }
             CleanLog.add(msg)
             runOnUiThread {
                 toast(msg.substringAfter(": "))
                 selected.clear()
-                list.postDelayed({ load() }, 800)
+                list.view.postDelayed({ if (!isDestroyed) load() }, 800)
             }
         }.start()
     }
@@ -449,39 +410,53 @@ class AudioActivity : Activity() {
 
     /** Swiped away: to the trash, with Undo. */
     private fun remove(c: Audio.Clip) {
-        if (playing == c.path) stop()
-        bin.delete(Stock.ofClip(c), Audio.KINDS[c.kind] ?: "Audio", gone = { selected.remove(c.path); load() }, back = { load() })
+        if (!bin.busy) bin.delete(listOf(Stock.ofClip(c)), Audio.KINDS[c.kind] ?: "Audio", { gone(it.paths) }, ::back)
     }
+
+    private fun item(c: Audio.Clip) = Stock.ofClip(c, cloud = Cloud.far(c.path))
+
+    /** Plays a file from the cloud on the whole screen. */
+    private fun view(c: Audio.Clip) = ViewerActivity.open(this, listOf(item(c)), 0, Audio.KINDS[c.kind] ?: "Audio", listen = true)
 
     private fun toggle(c: Audio.Clip) {
         if (!selected.remove(c.path)) selected.add(c.path)
         selectionChanged()
     }
 
-    private val cloudBtn by lazy { Cloud.Button(this, { selectedClips().map { Stock.ofClip(it) } }) { load() } }
+    private val bar by lazy { PickBar(this, { bin }, { selectedClips().map { it.kind }.toSet().singleOrNull()?.let { Audio.KINDS[it] } ?: "Audio" }, { selectedClips().map(::item) }, this) }
+    /** [all] before the last delete, for Undo. */
+    private var before: List<Audio.Clip> = emptyList()
+
+    override fun gone(paths: Set<String>) {
+        if (playing in paths) stop()
+        before = all
+        selected.removeAll(paths)
+        all = all.filter { it.path !in paths }
+        applyFilter()
+    }
+
+    override fun back(paths: Set<String>) { all = Bin.with(all, before, paths) { it.path }; applyFilter() }
+    override fun paint(back: CloudAway) { all = Cloud.plus(all, back.clips) { it.path }; applyFilter() }
+    override fun reload() = load()
+    override fun whole() = folder == null && find.text.isBlank() && here().all { it.path in selected }
 
     private fun selectionChanged() {
-        val sel = selectedClips()
-        val dur = shown.sumOf { it.durationMs }
-        status.text = (if (inFolderList) "${Ui.count(shownFolders.size, "contact")}  •  " else "") +
-            "${Ui.count(shown.size, "file")}  •  ${mb(shown.sumOf { it.size })}  •  ${Audio.duration(dur)} total" +
-            "  •  selected ${sel.size} (${mb(sel.sumOf { it.size })})"
-        val move = forTrash()
-        trashBtn.text = if (sel.isEmpty()) "Move all to trash (${move.size})" else "Move to trash (${sel.size})"
-        foreverBtn.text = "Delete forever (${sel.size})"
-        cloudBtn.update()
-        val on = sel.isNotEmpty()
-        trashBtn.isEnabled = move.isNotEmpty()
-        foreverBtn.isEnabled = on
-        trashBtn.alpha = if (move.isNotEmpty()) 1f else 0.5f
-        foreverBtn.alpha = if (on) 1f else 0.5f
-        adapter.notifyDataSetChanged()
-        folderAdapter.notifyDataSetChanged()
+        val here = here()
+        meta.show(Ui.size(here.sumOf { it.size }) to kit.filesText(here.size, shown.size - here.size))
+        allClips.checked = here.isNotEmpty() && here.all { it.path in selected }
+        allClipsRow.visibility = if (here.size > 1) View.VISIBLE else View.GONE
+        val calls = shownFolders.flatMap { it.clips }
+        allPeople.checked = calls.isNotEmpty() && calls.all { it.path in selected }
+        allPeopleRow.visibility = if (calls.size > 1) View.VISIBLE else View.GONE
+        bar.update()
+        list.notifyDataSetChanged()
+        people.notifyDataSetChanged()
     }
 
     // ------------------------------------------------------------ playback
 
     private fun play(c: Audio.Clip) {
+        if (c.path in far) return view(c)
         if (playing == c.path) { stop(); return }
         stop()
         try {
@@ -499,7 +474,7 @@ class AudioActivity : Activity() {
             toast("Cannot play this file here: ${e.message ?: e.javaClass.simpleName}")
             stop()
         }
-        adapter.notifyDataSetChanged()
+        list.notifyDataSetChanged()
     }
 
     private fun stop() {
@@ -508,8 +483,8 @@ class AudioActivity : Activity() {
         player?.release()
         player = null
         playing = null
-        if (::playerBar.isInitialized) playerBar.visibility = View.GONE
-        adapter.notifyDataSetChanged()
+        playerBar.visibility = View.GONE
+        list.notifyDataSetChanged()
     }
 
     // ------------------------------------------------------------ details
@@ -522,7 +497,7 @@ class AudioActivity : Activity() {
             if (c.direction != null) sb.append("Call: ").append(c.direction).append('\n')
             sb.append("Call time: ").append(if (c.callAt > 0) whenText(c.callAt) else "(not in the file name)").append('\n')
         }
-        sb.append("Length: ").append(Audio.duration(c.durationMs)).append('\n')
+        if (c.path in far) sb.append("In the cloud\n") else sb.append("Length: ").append(Audio.duration(c.durationMs)).append('\n')
         sb.append("Size: ").append(mb(c.size)).append('\n')
         sb.append("Format: ").append(c.ext.uppercase(Locale.ROOT)).append(if (c.mime.isNotBlank()) " (${c.mime})" else "").append('\n')
         sb.append("Kind: ").append(Audio.KINDS[c.kind]).append('\n')
@@ -532,8 +507,8 @@ class AudioActivity : Activity() {
             .setTitle(c.title)
             .setMessage(sb.toString())
             .setPositiveButton(if (playing == c.path) "Stop" else "Play") { _, _ -> play(c) }
-            .setNeutralButton("Open in player") { _, _ -> openExternal(c) }
             .setNegativeButton("Close", null)
+            .apply { if (c.path !in far) setNeutralButton("Open in player") { _, _ -> openExternal(c) } }
             .show()
     }
 
@@ -550,194 +525,57 @@ class AudioActivity : Activity() {
         }
     }
 
-    // ------------------------------------------------------------- remove
-
-    /** The ticked files, or all that are shown when none is ticked. */
-    private fun forTrash() = selectedClips().ifEmpty { shown.filter { !FileGroups.onCard(it.path) } }
-
-    private fun confirmTrash() {
-        val sel = forTrash()
-        if (sel.isEmpty()) return
-        val calls = sel.count { it.kind == "call_recording" }
-        AlertDialog.Builder(this)
-            .setTitle("Move ${Ui.count(sel.size, "file")} to trash?")
-            .setMessage("${mb(sel.sumOf { it.size })} goes to the Trash. You can restore it for 7 days." +
-                if (calls > 0) "\n\n$calls of them are call recordings." else "")
-            .setPositiveButton("Move to trash") { _, _ -> runRemove(sel, forever = false) }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
-    private fun confirmForever() {
-        val sel = selectedClips()
-        if (sel.isEmpty()) return
-        val calls = sel.count { it.kind == "call_recording" }
-        AlertDialog.Builder(this)
-            .setTitle("Delete ${Ui.count(sel.size, "file")} forever?")
-            .setMessage("${mb(sel.sumOf { it.size })} will be deleted from the phone. This cannot be undone." +
-                if (calls > 0) "\n\n$calls of them are call recordings." else "")
-            .setPositiveButton("Delete forever") { _, _ -> runRemove(sel, forever = true) }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
-    private fun runRemove(sel: List<Audio.Clip>, forever: Boolean) {
-        stop()
-        status.text = "Removing ${Ui.count(sel.size, "file")}…"
-        trashBtn.isEnabled = false
-        foreverBtn.isEnabled = false
-        Thread {
-            val msg = try {
-                if (forever) Audio.deleteForever(this, sel) else Audio.moveToTrash(this, sel)
-            } catch (e: Exception) {
-                "ERROR ${e.javaClass.simpleName}: ${e.message}"
-            }
-            CleanLog.add(msg)
-            runOnUiThread {
-                toast(msg)
-                selected.removeAll(sel.map { it.path }.toSet())
-                list.postDelayed({ load() }, 1200)
-            }
-        }.start()
-    }
-
     // ------------------------------------------------------------- list
 
-    private class Holder(val check: CheckBox, val play: TextView, val title: TextView, val sub: TextView, val third: TextView) {
-        var path = ""
+    private fun bind(h: FileRow, c: Audio.Clip) {
+        val away = c.path in far
+        h.swipe.bind(c.path, c.title, Cloud.button(this, item(c)), if (away || FileGroups.onCard(c.path)) null else ({ remove(c) }))
+        h.root.setOnClickListener { play(c) }
+        h.root.setOnLongClickListener { details(c); true }
+        h.check.checked = c.path in selected
+        h.tick.contentDescription = "Select ${c.title}"
+        h.tick.setOnClickListener { h.check.pop = true; toggle(c) }
+        val on = playing == c.path
+        h.icon(if (on) R.drawable.ic_audio else R.drawable.ic_play, if (on) Ui.ON_ACCENT else Ui.AUDIO, if (on) Ui.ACCENT else Ui.tint(Ui.AUDIO))
+        h.lead.contentDescription = if (on) "Stop" else "Play"
+        h.name.text = c.title
+        h.sub.text = kit.lead(mb(c.size), if (away) "in the cloud" else Audio.duration(c.durationMs), whenText(c.at), c.ext.uppercase(Locale.ROOT))
+        h.more(
+            if (c.kind == "call_recording") listOfNotNull(c.direction, c.number?.takeIf { c.contact != null }).joinToString(" · ")
+            else "${Audio.KINDS[c.kind]} · ${File(c.path).parentFile?.name ?: ""}",
+            Ui.MUTED,
+        )
     }
 
-    private inner class ClipAdapter : BaseAdapter() {
-        override fun getCount() = shown.size
-        override fun getItem(position: Int) = shown[position]
-        override fun getItemId(position: Int) = position.toLong()
-
-        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-            val row = convertView as? SwipeRow ?: makeRow()
-            val h = row.tag as Holder
-            val c = shown[position]
-            row.bind(c.path, c.title, Cloud.button(this@AudioActivity, Stock.ofClip(c)), if (FileGroups.onCard(c.path)) null else ({ remove(c) }))
-            row.front.setOnClickListener { toggle(c) }
-            row.front.setOnLongClickListener { details(c); true }
-            h.path = c.path
-            h.check.isChecked = c.path in selected
-            h.title.text = c.title
-            h.sub.text = "${whenText(c.at)}  •  ${Audio.duration(c.durationMs)}  •  ${mb(c.size)}  •  ${c.ext.uppercase(Locale.ROOT)}"
-            h.third.text = when {
-                c.kind == "call_recording" -> listOfNotNull(c.direction, c.number?.takeIf { c.contact != null }, "Call recording").joinToString("  •  ")
-                else -> "${Audio.KINDS[c.kind]}  •  ${File(c.path).parentFile?.name ?: ""}"
-            }
-            val on = playing == c.path
-            h.play.text = if (on) "❚❚" else "▶"
-            h.play.background = Ui.shape(this@AudioActivity, if (on) Ui.ACCENT else Ui.SOFT, 999)
-            h.play.setTextColor(if (on) Color.WHITE else Ui.ACCENT)
-            h.play.setOnClickListener { play(c) }
-            return row
-        }
-
-        private fun makeRow(): SwipeRow {
-            val r = LinearLayout(this@AudioActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(8), dp(8), dp(12), dp(8))
-                setBackgroundColor(Ui.CARD)
-            }
-            val check = CheckBox(this@AudioActivity).apply { isClickable = false; isFocusable = false }
-            r.addView(check)
-            val play = text("▶", 16f, Ui.ACCENT, bold = true).apply {
-                gravity = Gravity.CENTER
-                contentDescription = "Play"
-                isFocusable = false
-            }
-            r.addView(play, LinearLayout.LayoutParams(dp(44), dp(44)).apply { rightMargin = dp(12) })
-            val texts = LinearLayout(this@AudioActivity).apply { orientation = LinearLayout.VERTICAL }
-            val title = text("", 15f, Ui.INK).apply {
-                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                setSingleLine(true)
-            }
-            val sub = text("", 12f, Ui.MUTED).apply { setSingleLine(true) }
-            val third = text("", 12f, Ui.ACCENT).apply { setSingleLine(true) }
-            texts.addView(title)
-            texts.addView(sub)
-            texts.addView(third)
-            r.addView(texts, LinearLayout.LayoutParams(0, WRAP, 1f))
-            return SwipeRow(this@AudioActivity, r).apply { tag = Holder(check, play, title, sub, third) }
-        }
+    /** One person: how many recordings, how long, the last call. */
+    private fun makePerson(card: LinearLayout): Person {
+        val letter = kit.text("", 13f, Ui.AUDIO, 700).apply { gravity = Gravity.CENTER; background = Ui.shape(context, Ui.tint(Ui.AUDIO), 10) }
+        val size = kit.text("", 11.5f, weight = 700).apply { fontFeatureSettings = "tnum" }
+        val r = kit.rowView(letter, "", "", listOf(size, kit.arrow()))
+        with(kit) { r.sub.oneLine() }
+        val check = CheckDot(this)
+        val tick = kit.hit(check)
+        r.root.addView(tick, 0)
+        kit.ripple(r.root)
+        card.addView(r.root)
+        return Person(r, letter, size, check, tick)
     }
 
-    /** Folder rows: contact, how many recordings, total length, last call. */
-    private inner class FolderAdapter : BaseAdapter() {
-        override fun getCount() = shownFolders.size
-        override fun getItem(position: Int) = shownFolders[position]
-        override fun getItemId(position: Int) = position.toLong()
-
-        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-            val row = convertView ?: makeFolderRow()
-            val h = row.tag as Holder
-            val f = shownFolders[position]
-            val picked = f.clips.count { it.path in selected }
-            h.check.isChecked = picked == f.clips.size
-            h.play.text = f.clips.size.toString()
-            h.title.text = f.name
-            h.sub.text = "${Ui.count(f.clips.size, "recording")}  •  ${Audio.duration(f.totalMs)}  •  ${mb(f.bytes)}"
-            h.third.text = "Last call ${whenText(f.last)}" + (f.numbers.firstOrNull()?.takeIf { it != f.name }?.let { "  •  $it" } ?: "") +
-                (if (picked in 1 until f.clips.size) "  •  $picked selected" else "")
-            return row
-        }
-
-        private fun makeFolderRow(): View {
-            val r = LinearLayout(this@AudioActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(8), dp(8), dp(12), dp(8))
-                setBackgroundColor(Ui.CARD)
-            }
-            val check = CheckBox(this@AudioActivity).apply { isClickable = false; isFocusable = false; visibility = View.GONE }
-            r.addView(check)
-            val count = text("", 15f, Color.WHITE, bold = true).apply {
-                gravity = Gravity.CENTER
-                background = Ui.shape(this@AudioActivity, Ui.ACCENT, 12)
-            }
-            r.addView(count, LinearLayout.LayoutParams(dp(44), dp(44)).apply { leftMargin = dp(4); rightMargin = dp(12) })
-            val texts = LinearLayout(this@AudioActivity).apply { orientation = LinearLayout.VERTICAL }
-            val title = text("", 15f, Ui.INK).apply { typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); setSingleLine(true) }
-            val sub = text("", 12f, Ui.MUTED).apply { setSingleLine(true) }
-            val third = text("", 12f, Ui.ACCENT).apply { setSingleLine(true) }
-            texts.addView(title)
-            texts.addView(sub)
-            texts.addView(third)
-            r.addView(texts, LinearLayout.LayoutParams(0, WRAP, 1f))
-            r.addView(text("›", 22f, Ui.MUTED).apply { setPadding(dp(8), 0, dp(4), 0) })
-            r.tag = Holder(check, count, title, sub, third)
-            return r
-        }
+    private fun bindPerson(h: Person, f: Folder) {
+        h.letter.text = f.name.firstOrNull { it.isLetter() }?.uppercase() ?: "#"
+        h.row.title.text = f.name
+        h.row.sub.text = listOfNotNull(Cloud.count(f.clips.size, f.far.size, "recording"), if (f.clips.isEmpty()) null else Audio.duration(f.totalMs), "last ${kit.day(f.last)}").joinToString(" · ")
+        h.size.text = mb(f.bytes)
+        h.check.checked = f.clips.isNotEmpty() && f.clips.all { it.path in selected }
+        h.tick.visibility = if (f.clips.isEmpty()) View.INVISIBLE else View.VISIBLE
+        h.tick.contentDescription = "Select ${f.name}"
+        h.tick.setOnClickListener { h.check.pop = true; tickAll(f.clips.map { it.path }) }
+        h.row.root.setOnClickListener { openFolder(f) }
     }
 
     // -------------------------------------------------------------- UI bits
 
-    private val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
-    private val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
-
     private fun whenText(ms: Long) = SimpleDateFormat("d MMM yyyy, h:mm a", Locale.US).format(Date(ms))
     private fun mb(bytes: Long) = Ui.size(bytes)
-    private fun dp(v: Int) = Ui.dp(this, v)
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
-    private fun weight() = LinearLayout.LayoutParams(0, WRAP, 1f).apply { setMargins(dp(3), dp(4), dp(3), 0) }
-
-    private fun text(t: String, size: Float, color: Int, bold: Boolean = false) = TextView(this).apply {
-        text = t
-        textSize = size
-        setTextColor(color)
-        if (bold) typeface = Typeface.DEFAULT_BOLD
-    }
-
-    private fun button(label: String, primary: Boolean, action: () -> Unit) = Button(this).apply {
-        text = label
-        isAllCaps = false
-        typeface = Typeface.DEFAULT_BOLD
-        setTextColor(if (primary) Color.WHITE else Ui.INK)
-        background = if (primary) Ui.primary(this@AudioActivity) else Ui.shape(this@AudioActivity, Ui.CARD, 16, Ui.LINE)
-        stateListAnimator = null
-        setOnClickListener { action() }
-    }
 }

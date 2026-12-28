@@ -28,8 +28,8 @@ class TrashTab(private val host: MainActivity) : Kit(host), Tab {
     private val listPage = page(body)
     private val grid = GridView(ctx).apply {
         numColumns = 3
-        horizontalSpacing = dp(8)
-        verticalSpacing = dp(8)
+        horizontalSpacing = dp(4)
+        verticalSpacing = dp(4)
         setPadding(dp(16), dp(8), dp(16), dp(24))
         clipToPadding = false
         isVerticalScrollBarEnabled = false
@@ -111,7 +111,7 @@ class TrashTab(private val host: MainActivity) : Kit(host), Tab {
         override fun getView(p: Int, old: View?, parent: ViewGroup?): View {
             val t = l[p]
             val sq = old as? SquareFrame ?: SquareFrame(ctx).apply {
-                background = Ui.shape(ctx, Ui.THUMB, 16)
+                background = Ui.shape(ctx, Ui.THUMB, 12)
                 clipToOutline = true
                 addView(text("", 11f, Ui.MUTED, 600).apply { gravity = Gravity.CENTER; setPadding(dp(8), dp(8), dp(8), dp(8)); maxLines = 4 }, FrameLayout.LayoutParams(MATCH, MATCH))
                 addView(ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP }, FrameLayout.LayoutParams(MATCH, MATCH))

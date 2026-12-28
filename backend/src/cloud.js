@@ -46,6 +46,15 @@ function newCode() {
   return all.match(/.{5}/g).join('-');
 }
 
+const gb = (n) => `${(n / 1e9).toFixed(n < 1e8 ? 3 : 1)} GB`;
+
+/** Uploads are collected on this server's disk. Why [bytes] more do not fit there, or null. */
+export async function diskFull(c, bytes = 0) {
+  const st = await fs.statfs(c.dir);
+  const free = st.bavail * st.bsize;
+  return free - bytes < c.minFreeBytes ? `the disk of ${c.dir} has ${gb(free)} free, and CLOUD_KEEP_FREE_GB keeps ${gb(c.minFreeBytes)} of it free` : null;
+}
+
 const line = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, max);
 
 export function createCloud({ config, db, log = console.log }) {
@@ -121,9 +130,9 @@ export function createCloud({ config, db, log = console.log }) {
   async function room(accountId, bytes) {
     if (bytes > c.maxFileBytes) throw new HttpError(413, 'This file is too large for the cloud');
     if ((await db.cloudUsage(accountId)).reserved + bytes > c.quotaBytes) throw new HttpError(507, 'Your cloud storage is full');
-    const st = await fs.statfs(c.dir);
-    if ((await db.cloudUsage(null)).reserved + bytes > c.totalBytes || st.bavail * st.bsize - bytes < c.minFreeBytes) {
-      log('cloud: the server is out of space');
+    const full = (await db.cloudUsage(null)).reserved + bytes > c.totalBytes ? `all accounts together have used CLOUD_GB_TOTAL (${gb(c.totalBytes)})` : await diskFull(c, bytes);
+    if (full) {
+      log(`cloud: a file of ${gb(bytes)} is refused: ${full}`);
       throw new HttpError(507, 'The cloud has no space left at the moment');
     }
   }
@@ -361,6 +370,8 @@ export function createCloud({ config, db, log = console.log }) {
         return;
       }
       log(`cloud: on, files go to ${storage.name === 's3' ? `S3 bucket ${c.s3.bucket}` : c.dir}`);
+      const full = await diskFull(c);
+      if (full) log(`cloud: WARNING, no file can be stored: ${full}`);
       const clear = () => sweep().catch((err) => log(`cloud: cleaning up failed: ${err.message}`));
       setInterval(clear, 12 * 3600_000).unref();
       await clear();

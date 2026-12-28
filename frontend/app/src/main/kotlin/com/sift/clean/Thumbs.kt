@@ -17,7 +17,8 @@ import java.util.concurrent.Executors
 /** Small pictures of photos, videos, stickers and PDFs (page 1) for the lists and grids. */
 object Thumbs {
     private val pool = Executors.newFixedThreadPool(3) { r -> Thread(r, "thumbs").apply { isDaemon = true; priority = Thread.MIN_PRIORITY + 1 } }
-    private val cache = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
+    /** Room for about four screens of the grid. */
+    private val cache = object : LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / 6).coerceIn(24L shl 20, 64L shl 20).toInt()) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
     private val sizes = java.util.concurrent.CopyOnWriteArraySet<Int>()
@@ -67,8 +68,8 @@ object Thumbs {
         if (isVideo(path) || isPdf(path)) null else decode(path, px)
     }
 
-    // Twice the size: the small pictures are cut to a square, and [px] is the long side here.
-    private fun decode(path: String, px: Int): Bitmap? = try { Pictures.load(path, px * 2) } catch (_: Throwable) { null }
+    // Larger than asked: the small pictures are cut to a square, and this is the long side here.
+    private fun decode(path: String, px: Int): Bitmap? = try { Pictures.load(path, px * 3 / 2) } catch (_: Throwable) { null }
 
     /** One picture of a video for the whole screen. Reads the file: not on the main thread. */
     fun large(ctx: Context, path: String, id: Long, px: Int): Bitmap? = make(ctx, path, id, px)

@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fakeS3 } from '../scripts/fake-s3.js';
-import { createCloud } from '../src/cloud.js';
+import { createCloud, diskFull } from '../src/cloud.js';
 import { createCrypt } from '../src/crypt.js';
 import { startServer } from '../src/server.js';
 
@@ -341,6 +341,21 @@ describe('cloud', { concurrency: true }, () => { for (const store of stores) des
     assert.equal(r.status, 507);
     assert.match(r.body.error, /full/);
     assert.equal((await x.begin(token, big)).status, 200, 'the one under way may go on');
+  });
+
+  test('a disk that is too full refuses new files, says so in the log, and old files still open', async () => {
+    const { token } = await x.join('disk@example.com');
+    const old = randomBytes(500);
+    const { id } = await x.upload(token, old);
+    const before = config.cloud.minFreeBytes;
+    config.cloud.minFreeBytes = 1e18;
+    try {
+      assert.equal((await x.begin(token, randomBytes(100))).status, 507);
+      assert.match(await diskFull(config.cloud), /CLOUD_KEEP_FREE_GB/);
+      assert.ok(x.lines.some((l) => /refused: the disk of .* has .* free/.test(l)));
+      assert.deepEqual(Buffer.from(await (await x.raw('GET', `/v1/cloud/files/${id}`, { token })).arrayBuffer()), old);
+    } finally { config.cloud.minFreeBytes = before; }
+    assert.equal(await diskFull(config.cloud), null);
   });
 
   test('small pictures, pages, deleting one file and the whole account', async () => {

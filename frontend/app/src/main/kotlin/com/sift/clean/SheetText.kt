@@ -18,7 +18,7 @@ object SheetText {
     private val SHEET = Regex("""xl/worksheets/sheet\d+\.xml""")
 
     /** Read far enough. */
-    private class Enough : SAXException("enough")
+    internal class Enough : SAXException("enough")
 
     /** One line per row, cells apart with " | "; about [max] letters at most. */
     fun read(f: File, max: Int): String = ZipFile(f).use { z ->
@@ -34,9 +34,9 @@ object SheetText {
         out.toString()
     }
 
-    private fun parse(s: InputStream, h: Base) = try { SAXParserFactory.newInstance().newSAXParser().parse(s, h) } catch (_: Enough) {}
+    internal fun parse(s: InputStream, h: Base) = try { SAXParserFactory.newInstance().newSAXParser().parse(s, h) } catch (_: Enough) {}
 
-    private abstract class Base : DefaultHandler() {
+    internal abstract class Base : DefaultHandler() {
         protected val text = StringBuilder()
         protected var on = false
         abstract fun start(name: String, a: Attributes)
@@ -49,7 +49,7 @@ object SheetText {
         private fun name(local: String?, q: String?) = (if (q.isNullOrEmpty()) local.orEmpty() else q).substringAfter(':')
     }
 
-    private class Words(private val out: MutableList<String>) : Base() {
+    internal class Words(private val out: MutableList<String>) : Base() {
         private var total = 0
         private var hint = false // how to read a Japanese word, not a part of it
         override fun start(name: String, a: Attributes) { when (name) { "si" -> text.setLength(0); "rPh" -> hint = true; "t" -> on = !hint } }
@@ -83,8 +83,10 @@ object SheetText {
             "s" -> v.toIntOrNull()?.let { words.getOrNull(it) }.orEmpty().trim()
             "b" -> if (v == "1") "TRUE" else "FALSE"
             // Excel saves 0.3 as 0.30000000000000004.
-            "", "n" -> if (v.length < 14) v else try { BigDecimal(v).round(MathContext(12)).stripTrailingZeros().toPlainString() } catch (_: NumberFormatException) { v }
+            "", "n" -> plain(v)
             else -> v
         }
     }
+
+    internal fun plain(v: String): String = if (v.length < 14 && 'E' !in v) v else try { BigDecimal(v).round(MathContext(12)).stripTrailingZeros().toPlainString() } catch (_: NumberFormatException) { v }
 }

@@ -22,8 +22,6 @@ class ZoomImage(ctx: Context) : View(ctx) {
     var onTap: (() -> Unit)? = null
     /** Zoomed in: time to read the picture in more detail. */
     var onZoom: (() -> Unit)? = null
-    /** A quick swipe up (1) or down (-1) while the whole picture is in view. */
-    var onFlick: ((Int) -> Unit)? = null
 
     private var pic: Bitmap? = null
     private val matrix = Matrix()
@@ -101,7 +99,7 @@ class ZoomImage(ctx: Context) : View(ctx) {
             return true
         }
         override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
-            if (!zoomed) { if (abs(velocityY) > abs(velocityX) * 1.5f) onFlick?.invoke(if (velocityY < 0) 1 else -1); return true }
+            if (!zoomed) return true
             val x = left
             val y = top
             animate(0f, 0.16f) { left = x + velocityX * it; top = y + velocityY * it; place() }

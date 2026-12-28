@@ -1,0 +1,654 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Swift: preview of the new screens</title>
+<style>
+:root{color-scheme:light;--desk:#DFE1EA;--bg:#F4F5FA;--card:#fff;--ink:#0E1330;--muted:#6B7191;--line:#E9EBF3;--accent:#4F46E5;--soft:#EEEDFD;--bad:#E11D48;--good:#059669;--off:#CFD3E2;--seg:#E9EAF3;--segon:#fff;--thumb:#DDE0EC;--toast:#0E1330;--toastink:#fff;--toastlink:#B4B0FF;--head:#EEF0F7;--free:#E6E8F2;--frame:#0B0C12}
+:root[data-theme=dark]{color-scheme:dark;--desk:#05060C;--bg:#0B0D17;--card:#161929;--ink:#EEF0FB;--muted:#9AA0C3;--line:#262A40;--accent:#8B85FF;--soft:#24234A;--bad:#FB7185;--good:#34D399;--off:#474D6E;--seg:#1F2236;--segon:#373C5C;--thumb:#262A40;--toast:#EEF0FB;--toastink:#0E1330;--toastlink:#4F46E5;--head:#1F2236;--free:#262A40;--frame:#23263A}
+*{box-sizing:border-box;margin:0;padding:0}
+[hidden]{display:none!important}
+body{background:var(--desk);font-family:Inter,"Segoe UI Variable","Segoe UI",Roboto,system-ui,sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased;min-height:100vh;display:flex;justify-content:center;align-items:center;gap:44px;padding:20px}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none;display:block}
+
+/* the list beside the phone */
+.side{width:330px;flex:none}
+.side h1{font-size:22px;letter-spacing:-.5px}
+.side>p{font-size:14px;line-height:1.5;color:var(--muted);margin:6px 0 16px}
+.side ol{list-style:none;display:grid;gap:6px}
+.side li button{width:100%;display:flex;gap:12px;align-items:center;text-align:left;padding:11px 14px;border-radius:16px;font-size:14px;font-weight:600;line-height:1.35}
+.side li button:hover{background:color-mix(in srgb,var(--card) 55%,transparent)}
+.side li button.on{background:var(--card)}
+.side li i{font-style:normal;width:24px;height:24px;border-radius:50%;background:var(--segon);display:grid;place-items:center;font-size:12px;flex:none;font-variant-numeric:tabular-nums}
+.side li button.on i{background:var(--accent);color:#fff}
+[data-theme=dark] .side li button.on i{color:#0B0D17}
+.side small{display:block;font-weight:400;font-size:13px;color:var(--muted)}
+.side .seg{margin-top:16px;width:180px}
+
+/* phone */
+.phone{position:relative;width:390px;max-width:100%;height:min(812px,calc(100vh - 40px));min-height:560px;background:var(--bg);border-radius:44px;border:10px solid var(--frame);overflow:hidden;display:flex;flex-direction:column;box-shadow:0 30px 70px -20px rgba(14,19,48,.45);flex:none}
+.status{display:flex;justify-content:space-between;font-size:12px;font-weight:600;padding:10px 24px 0}
+header{display:flex;align-items:center;gap:10px;padding:14px 20px 6px;min-height:58px}
+header h2{font-size:24px;letter-spacing:-.6px;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.icon{width:36px;height:36px;border-radius:12px;background:var(--card);border:1px solid var(--line);display:grid;place-items:center;flex:none}
+main{flex:1;overflow-y:auto;padding:8px 16px 24px;scrollbar-width:none}
+main::-webkit-scrollbar{display:none}
+h3{font-size:15px;letter-spacing:-.2px;margin:20px 4px 10px}
+.card{background:var(--card);border-radius:22px;margin-bottom:12px}
+.pad{padding:16px}
+.list{padding:4px 14px}
+.row{display:flex;align-items:center;gap:12px;min-height:64px;width:100%;text-align:left}
+.row+.row{border-top:1px solid var(--line)}
+.row .open{display:flex;align-items:center;gap:12px;flex:1;min-width:0;text-align:left;padding:11px 0}
+.t{flex:1;min-width:0}
+.t b{display:block;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.t span{display:block;font-size:12px;color:var(--muted);margin-top:1px}
+.num{font-size:13px;font-weight:700;font-variant-numeric:tabular-nums}
+.badge{width:40px;height:40px;border-radius:14px;display:grid;place-items:center;flex:none;font-size:13px;font-weight:700;overflow:hidden}
+.badge img{width:100%;height:100%;object-fit:cover}
+.mini{width:34px;height:44px;display:grid;place-items:center;color:var(--muted);flex:none;border-radius:10px}
+.mini+.mini{margin-left:-8px}
+.saved{color:var(--good)}
+.sw{width:44px;height:26px;border-radius:13px;background:var(--off);position:relative;flex:none;transition:background .2s}
+.sw::after{content:"";position:absolute;width:20px;height:20px;border-radius:50%;background:#fff;top:3px;left:3px;transition:left .2s}
+.sw[aria-checked=true]{background:var(--accent)}
+.sw[aria-checked=true]::after{left:21px}
+.check{width:24px;height:24px;border-radius:50%;border:2px solid var(--off);display:grid;place-items:center;color:transparent;flex:none}
+.check svg.i{width:14px;height:14px;stroke-width:3}
+[aria-checked=true]>.check{background:var(--accent);border-color:var(--accent);color:#fff}
+.tick{display:grid;place-items:center;width:34px;height:44px;margin-left:-6px;flex:none}
+.seg{display:flex;background:var(--seg);border-radius:14px;padding:4px;gap:2px}
+.seg button{flex:1;padding:9px 4px;border-radius:11px;font-size:13px;font-weight:600;color:var(--muted);white-space:nowrap}
+.seg button.on{background:var(--segon);color:var(--ink)}
+.stack>*{margin-bottom:12px}
+.total{display:flex;justify-content:space-between;align-items:flex-end;padding:0 4px}
+.total b{font-size:28px;letter-spacing:-1px;line-height:1.2}
+.total span{font-size:13px;color:var(--muted);padding-bottom:5px}
+.search{display:flex;align-items:center;gap:10px;background:var(--card);border-radius:16px;padding:0 14px;color:var(--muted);border:1px solid var(--line);width:100%;text-align:left;font-size:14px;min-height:46px}
+.search input{flex:1;min-width:0;border:0;outline:0;font-size:14px;background:none;color:var(--ink);height:44px}
+.search:focus-within{border-color:var(--accent)}
+.search input::-webkit-search-cancel-button{display:none}
+.none{text-align:center;color:var(--muted);font-size:14px;padding:34px 10px}
+.btn{flex:1;padding:14px 10px;border-radius:16px;font-weight:700;font-size:15px;background:var(--card);border:1px solid var(--line);white-space:nowrap}
+.btn.main{background:linear-gradient(135deg,#4F46E5,#7C3AED);color:#fff;border:0}
+.btn.bad{color:var(--bad)}
+.pager{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;margin:0 -16px;cursor:grab;touch-action:pan-x pan-y}
+.pager::-webkit-scrollbar{display:none}
+.pager.drag{scroll-snap-type:none;cursor:grabbing}
+.pager>div{flex:0 0 100%;scroll-snap-align:center;padding:0 16px}
+.dots{display:flex;justify-content:center;gap:6px;margin:2px 0 6px}
+.dots button{height:24px;display:grid;place-items:center;padding:0 3px}
+.dots i{display:block;width:8px;height:8px;border-radius:4px;background:var(--off);transition:width .2s}
+.dots .on i{width:22px;background:var(--accent)}
+.connect{padding:26px 20px 20px;text-align:center}
+.connect .big{width:64px;height:64px;border-radius:22px;background:var(--soft);color:var(--accent);display:grid;place-items:center;margin:0 auto 14px}
+.connect .big svg.i{width:32px;height:32px}
+.connect p{font-size:14px;line-height:1.5;color:var(--muted);margin:6px 0 16px}
+.connect .btn{width:100%}
+.pillb{background:var(--soft);color:var(--accent);font-size:12px;font-weight:700;border-radius:12px;padding:9px 12px;flex:none;white-space:nowrap}
+.split{display:flex;height:12px;border-radius:6px;overflow:hidden;gap:2px;margin:0 4px 14px}
+.dock{display:flex;flex-wrap:wrap;gap:8px;padding:10px 16px 10px}
+.dock .wide{flex:1 0 100%}
+.dock:not([hidden])~.toast{bottom:200px}
+
+/* wheel */
+.wheelcard{padding:18px 16px 14px;text-align:center}
+.wheel{position:relative;width:212px;height:212px;margin:14px auto}
+.wheel svg{width:100%;height:100%;transform:rotate(-90deg)}
+.wheel circle{fill:none;stroke-width:22}
+.wheel div{position:absolute;inset:42px;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.wheel b{font-size:32px;letter-spacing:-1.3px;line-height:1.1}
+.wheel span{font-size:12px;color:var(--muted)}
+.legend{display:grid;grid-template-columns:repeat(2,1fr);gap:6px}
+.legend button{display:flex;align-items:center;gap:8px;padding:10px;border-radius:14px;text-align:left;background:var(--bg);font-size:13px}
+.legend i{width:9px;height:9px;border-radius:3px;flex:none}
+.legend b{margin-left:auto;font-variant-numeric:tabular-nums;white-space:nowrap}
+
+/* the grid */
+.day{display:flex;align-items:center;justify-content:space-between;padding:6px 0 0 4px;font-size:14px;font-weight:700}
+.day .tick{width:44px;margin:0 -4px 0 0}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-bottom:8px}
+.tile{position:relative;aspect-ratio:1;border-radius:12px;overflow:hidden;background:var(--thumb)}
+.tile .pic{position:absolute;inset:0;width:100%;height:100%;display:block;transition:transform .15s}
+.tile .pic img{width:100%;height:100%;object-fit:cover;display:block}
+.tile.picked{background:var(--soft)}
+.tile.picked .pic{transform:scale(.84);border-radius:12px;overflow:hidden}
+.tile .pic:focus-visible{outline-offset:-4px}
+.tile::after{content:"";position:absolute;inset:auto 0 0;height:46%;background:linear-gradient(transparent,rgba(8,10,25,.62));pointer-events:none}
+.tile.picked::after{opacity:0}
+.tile .tick{position:absolute;top:0;right:0;width:40px;height:40px;margin:0;z-index:1}
+.tile .check{width:22px;height:22px;border-color:#fff;background:rgba(8,10,25,.22)}
+.tile .tick[aria-checked=true] .check{background:var(--accent)}
+.tile .act{position:absolute;bottom:0;width:38px;height:36px;display:grid;place-items:center;color:#fff;z-index:1}
+.tile.picked .act{color:var(--ink)}
+.tile .cloud{left:0}.tile .bin{right:0}
+.tile .act svg.i{width:19px;height:19px}
+.tile .cloud.saved svg.i{color:#fff;background:var(--good);border-radius:50%;width:24px;height:24px;padding:3px}
+[data-theme=dark] .tile .cloud.saved svg.i{color:#06281D}
+.tile .len{position:absolute;left:8px;top:8px;font-size:11px;font-weight:700;color:#fff;background:rgba(8,10,25,.55);padding:2px 6px;border-radius:7px;pointer-events:none;z-index:1}
+.paper{width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:8px 8px 32px;background:var(--card);color:var(--ink);font-size:11px;line-height:1.25}
+.paper em{font-style:normal;font-size:12px;font-weight:800;color:#fff;border-radius:8px;padding:5px 8px}
+.paper span{max-width:100%;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-word}
+.spin{width:20px;height:20px;border-radius:50%;border:2.5px solid rgba(148,163,184,.45);border-top-color:var(--accent);animation:spin .8s linear infinite}
+.tile .spin{border-color:rgba(255,255,255,.4);border-top-color:#fff}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+nav{display:flex;background:var(--card);border-top:1px solid var(--line);padding:6px 8px 10px}
+nav button{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:11px;font-weight:600;color:var(--muted)}
+nav button span{display:grid;place-items:center;width:52px;height:30px;border-radius:15px}
+nav button.on{color:var(--accent)}
+nav button.on span{background:var(--soft)}
+
+.toast{position:absolute;left:16px;right:16px;bottom:88px;background:var(--toast);color:var(--toastink);border-radius:16px;padding:8px 8px 8px 16px;min-height:46px;display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:13px;opacity:0;pointer-events:none;transform:translateY(10px);transition:.25s;z-index:9}
+.toast.on{opacity:1;pointer-events:auto;transform:none}
+.toast button{color:var(--toastlink);font-weight:700;padding:8px 10px}
+
+/* full screen viewer */
+.viewer{position:absolute;inset:0;background:#0B0C12;color:#fff;z-index:5;display:flex;flex-direction:column}
+.viewer .top{display:flex;align-items:center;gap:8px;padding:30px 14px 10px}
+.viewer .top .t b{font-size:15px}
+.viewer .top .t span{color:#AEB3D0}
+.viewer .round{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;flex:none;background:rgba(255,255,255,.1)}
+.viewer .round.saved{background:var(--good)}
+.stage{flex:1;min-height:0;position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.stage>img{width:100%;max-height:100%;object-fit:contain;transition:transform .2s}
+.stage .go{position:absolute;top:50%;margin-top:-22px;width:44px;height:44px;border-radius:50%;background:rgba(8,10,25,.45);display:grid;place-items:center}
+.stage .prev{left:8px}.stage .nextp{right:8px}
+.viewer .bottom{display:flex;padding:8px 8px 16px}
+.viewer .bottom button{flex:1;display:flex;flex-direction:column;align-items:center;gap:5px;font-size:12px;font-weight:600;padding:8px 2px;border-radius:14px}
+.viewer .bottom .bad{color:#FB7185}
+.playmark{position:absolute;width:64px;height:64px;border-radius:50%;background:rgba(8,10,25,.55);display:grid;place-items:center;pointer-events:none}
+.pages{position:absolute;inset:0;overflow:auto;padding:4px 12px 20px;scrollbar-width:thin}
+.pg{background:#fff;color:#1b1f33;border-radius:4px;margin:0 auto 12px;padding:26px 24px;min-height:440px;font-size:11px;line-height:1.55}
+.pg h4{font-size:16px;margin-bottom:10px}
+.pg p{margin-bottom:9px}
+.pg table{width:100%;border-collapse:collapse;margin:10px 0}
+.pg td,.pg th{border-bottom:1px solid #D9DCE8;padding:5px 2px;text-align:left}
+.pg td:last-child,.pg th:last-child{text-align:right}
+.pgno{position:absolute;right:14px;top:8px;font-size:12px;font-weight:700;background:rgba(8,10,25,.72);padding:4px 10px;border-radius:10px;z-index:1}
+.sheetbox{position:absolute;inset:0;display:flex;flex-direction:column;background:var(--card);color:var(--ink)}
+.cells{flex:1;overflow:auto}
+.cells table{border-collapse:separate;border-spacing:0;font-size:12px;font-variant-numeric:tabular-nums}
+.cells th,.cells td{border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:8px 10px;white-space:nowrap;text-align:left;height:34px}
+.cells th{position:sticky;background:var(--head);color:var(--muted);font-weight:600;text-align:center}
+.cells thead th{top:0;z-index:1}
+.cells tbody th{left:0;min-width:36px}
+.cells thead th:first-child{left:0;z-index:2}
+.cells td.n{text-align:right}
+.cells tr.h td,.cells tr.sum td{font-weight:700}
+.tabs{display:flex;gap:4px;padding:8px 10px;border-top:1px solid var(--line);overflow-x:auto;scrollbar-width:none}
+.tabs button{padding:8px 14px;border-radius:11px;font-size:13px;font-weight:600;color:var(--muted);white-space:nowrap}
+.tabs button.on{background:var(--soft);color:var(--accent)}
+
+/* question */
+.scrim{position:absolute;inset:0;background:rgba(14,19,48,.5);z-index:7;display:flex;align-items:center;padding:22px}
+.ask{background:var(--card);border-radius:24px;padding:22px 20px 14px;width:100%}
+.ask h4{font-size:17px;margin-bottom:8px}
+.ask p{font-size:14px;line-height:1.5;color:var(--muted);margin-bottom:14px}
+.ask .btn{width:100%;margin-bottom:8px;display:block}
+
+@media (max-width:860px){
+  body{flex-direction:column;gap:16px;padding:14px 0 24px;justify-content:flex-start}
+  .side{width:100%;padding:0 16px}
+  .side ol{display:flex;overflow-x:auto;padding-bottom:4px;scrollbar-width:none}
+  .side li{flex:none}.side small{display:none}
+  .side li button{padding:9px 14px 9px 9px;white-space:nowrap;background:var(--card)}
+  .side>p{margin-bottom:12px}.side .seg{margin-top:10px}
+}
+@media (max-width:400px){.phone{border-width:0;border-radius:0}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}.spin{animation-duration:3s}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></symbol>
+  <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M8.5 18H7a4 4 0 0 1-.7-7.9A5.8 5.8 0 0 1 17.5 9.2 4.4 4.4 0 0 1 17 18h-1.5M12 20v-7.500M9.200 15l2.800-2.800 2.800 2.800"/></symbol>
+  <symbol id="i-done" viewBox="0 0 24 24"><path d="M7 18a4 4 0 0 1-.7-7.9A5.8 5.8 0 0 1 17.5 9.2 4.4 4.4 0 0 1 17 18zM9 13.300l2.100 2.100 4-4.200"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v11M7.500 11l4.500 4.500 4.500-4.500M5 20h14"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 11v5.5M12 7.600v.1"/></symbol>
+  <symbol id="i-open" viewBox="0 0 24 24"><path d="M10 5H5v14h14v-5M14 4h6v6M20 4l-9 9"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-audio" viewBox="0 0 24 24"><path d="M4 10v4M8 6v12M12 3v18M16 7v10M20 10v4"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z" fill="currentColor"/></symbol>
+  <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.500"/><path d="M3 20c0-4 2.500-6 6-6s6 2 6 6M16 5a3.500 3.500 0 0 1 0 6.500M18 14.500c2 .8 3 2.600 3 5.500"/></symbol>
+  <symbol id="i-drive" viewBox="0 0 24 24"><path d="M4 7a2 2 0 0 1 2-2h4l2 2.500h6a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM8 13h8"/></symbol>
+  <symbol id="i-mail" viewBox="0 0 24 24"><path d="M4 6h16v12H4zM4 7l8 6 8-6"/></symbol>
+  <symbol id="i-sweep" viewBox="0 0 24 24"><path d="M19 4l-6.500 7.500M8 11.500l5.500 4.500c-1 2.500-3 4-6.500 4H4c1.500-1.500 2-3 2-4.500 0-2 .7-3.200 2-4z"/></symbol>
+  <symbol id="i-apps" viewBox="0 0 24 24"><path d="M5 5h5v5H5zM14 5h5v5h-5zM5 14h5v5H5zM14 14h5v5h-5z"/></symbol>
+  <symbol id="i-pic" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4"/><circle cx="15.500" cy="9" r="1.500"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+</svg>
+
+<aside class="side">
+  <h1>Swift preview</h1>
+  <p>Sample data. Tap a point to see it on the phone, or use the phone yourself.</p>
+  <ol id="tour"></ol>
+  <div class="seg" id="theme" aria-label="Colours"><button data-m="light" class="on">Light</button><button data-m="dark">Dark</button></div>
+</aside>
+
+<div class="phone">
+  <div class="status"><span>9:41</span><span>5G &nbsp;100%</span></div>
+  <header><button class="icon" id="back" aria-label="Back"><svg class="i"><use href="#i-back"/></svg></button><h2 id="title"></h2></header>
+  <main id="main"></main>
+  <div class="dock" id="dock" hidden></div>
+  <nav id="nav">
+    <button data-v="home"><span><svg class="i"><use href="#i-home"/></svg></span>Home</button>
+    <button data-v="trash"><span><svg class="i"><use href="#i-trash"/></svg></span>Trash</button>
+    <button data-v="settings"><span><svg class="i"><use href="#i-gear"/></svg></span>Settings</button>
+  </nav>
+  <div class="viewer" id="viewer" hidden></div>
+  <div class="scrim" id="ask" hidden></div>
+  <div class="toast" id="toast" role="status"><span></span><button>Undo</button></div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const icon = id => `<svg class="i" aria-hidden="true"><use href="#i-${id}"/></svg>`;
+const sum = (a, f) => a.reduce((t, x) => t + f(x), 0);
+const size = mb => mb <= 0 ? '0 MB' : mb >= 1000 ? (mb / 1000).toFixed(1) + ' GB' : mb >= 10 ? Math.round(mb) + ' MB' : mb >= 1 ? mb.toFixed(1) + ' MB' : Math.max(1, Math.round(mb * 1000)) + ' KB';
+const many = (n, one) => `${n.toLocaleString('en-US')} ${one}${n === 1 ? '' : 's'}`;
+
+/* ---------- pictures, drawn here so that the page needs no other file ---------- */
+function scene(kind, s) {
+  const r = n => ((s * 9301 + n * 49297) % 233280) / 233280, h = Math.round(r(1) * 360);
+  const c = (hue, sat, l) => `hsl(${hue} ${sat}% ${l}%)`;
+  const sky = (a, b) => `<defs><linearGradient id="g" x2="0" y2="1"><stop stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><rect width="120" height="120" fill="url(#g)"/>`;
+  const body = {
+    hills: () => sky(c(200 + r(2) * 30, 70, 62), c(40, 80, 88)) + `<circle cx="${25 + r(3) * 70}" cy="30" r="11" fill="#FFF3C4"/><path d="M0 82L34 ${46 + r(4) * 14}L62 78L88 ${50 + r(5) * 12}L120 80V120H0z" fill="${c(220, 24, 46)}"/><path d="M0 92Q40 ${74 + r(6) * 10} 78 92T120 88V120H0z" fill="${c(110 + r(7) * 40, 38, 36)}"/>`,
+    sea: () => sky(c(18 + r(2) * 20, 88, 62), c(330, 60, 78)) + `<circle cx="60" cy="62" r="17" fill="#FFE9A8"/><rect y="66" width="120" height="54" fill="${c(205, 52, 38)}"/><path d="M48 72h24M42 80h36M50 88h20M44 97h32" stroke="#FFE1A0" stroke-width="2" opacity=".7"/><path d="M${20 + r(3) * 50} 70h20l-4 6h-12zM${30 + r(3) * 50} 68V52l9 14z" fill="#1B2140"/>`,
+    food: () => `<rect width="120" height="120" fill="${c(28, 40, 34 + r(2) * 14)}"/><circle cx="60" cy="62" r="44" fill="#F7F4EC"/><circle cx="60" cy="62" r="34" fill="#ECE6D8"/><ellipse cx="52" cy="56" rx="20" ry="16" fill="${c(38, 85, 58)}"/><ellipse cx="72" cy="72" rx="14" ry="12" fill="${c(12, 72, 44)}"/><circle cx="46" cy="78" r="8" fill="${c(110, 45, 42)}"/><circle cx="76" cy="50" r="6" fill="${c(4, 78, 52)}"/>`,
+    people: () => { const n = 1 + Math.floor(r(3) * 3), w = 120 / (n + 1); return sky(c(h, 34, 80), c(h + 30, 32, 62)) + [...Array(n)].map((_, i) => { const x = w * (i + 1), y = 52 + r(i + 9) * 12; return `<path d="M${x - 24} 122Q${x - 22} ${y + 24} ${x} ${y + 22}T${x + 24} 122z" fill="${c(h + 90 * (i + 1), 48, 46)}"/><circle cx="${x}" cy="${y}" r="15" fill="${c(24, 45, 40 + r(i + 4) * 28)}"/><path d="M${x - 15} ${y - 1}a15 15 0 0 1 30 0q-6-9-15-8t-15 8z" fill="#241A1A"/>`; }).join(''); },
+    city: () => sky('#141B3D', '#5A4A86') + [...Array(8)].map((_, i) => { const x = i * 15.5, t = 34 + r(i + 2) * 48; return `<rect x="${x}" y="${t}" width="14" height="90" fill="${c(228, 30, 14 + r(i) * 10)}"/>` + [0, 1, 2, 3].map(k => `<rect x="${x + 3}" y="${t + 6 + k * 11}" width="3" height="4" fill="#FFD98A" opacity="${r(i * 4 + k) > .4 ? 1 : .15}"/><rect x="${x + 8}" y="${t + 6 + k * 11}" width="3" height="4" fill="#FFD98A" opacity="${r(i * 5 + k) > .5 ? 1 : .15}"/>`).join(''); }).join(''),
+    shot: () => `<rect width="120" height="120" fill="#EEF1F8"/><rect width="120" height="18" fill="${c(h, 58, 44)}"/>` + [0, 1, 2, 3, 4].map(i => `<rect x="${i % 2 ? 46 : 8}" y="${26 + i * 18}" width="${46 + r(i) * 20}" height="13" rx="5" fill="${i % 2 ? c(h, 55, 82) : '#fff'}"/>`).join(''),
+    wish: () => sky(c(40 + r(2) * 20, 95, 76), c(340, 78, 78)) + [[18, 98], [102, 96], [98, 22], [20, 24]].map(([x, y], i) => [0, 72, 144, 216, 288].map(a => `<ellipse cx="${x}" cy="${y - 8}" rx="5" ry="8" fill="${c(h + i * 40, 75, 64)}" transform="rotate(${a} ${x} ${y})"/>`).join('') + `<circle cx="${x}" cy="${y}" r="4" fill="#FFE27A"/>`).join('') + `<text x="60" y="58" text-anchor="middle" font-family="Georgia,serif" font-style="italic" font-weight="700" font-size="17" fill="#7A1744">Good</text><text x="60" y="77" text-anchor="middle" font-family="Georgia,serif" font-style="italic" font-weight="700" font-size="17" fill="#7A1744">Morning</text>`,
+    flower: () => sky(c(96, 34, 46), c(120, 40, 24)) + [0, 45, 90, 135, 180, 225, 270, 315].map(a => `<ellipse cx="60" cy="34" rx="11" ry="22" fill="${c(h, 74, 66)}" transform="rotate(${a} 60 58)"/>`).join('') + `<circle cx="60" cy="58" r="12" fill="#F6C445"/>`,
+  }[kind]();
+  return 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">${body}</svg>`);
+}
+
+/* ---------- sample files ---------- */
+const NOW = new Date(2026, 11, 28, 18, 0), HOUR = 36e5;
+const parts = {
+  photos: { name:'Photos', c:'#4F46E5' }, videos: { name:'Videos', c:'#EC4899' }, calls: { name:'Calls', c:'#F59E0B' }, docs: { name:'Documents', c:'#10B981' },
+  waphotos: { name:'WhatsApp photos', short:'Photos', c:'#4F46E5' }, wavideos: { name:'WhatsApp videos', short:'Videos', c:'#EC4899' }, wavoice: { name:'Voice notes', short:'Voice notes', c:'#10B981' }, wadocs: { name:'WhatsApp documents', short:'Documents', c:'#0EA5E9' },
+};
+const chats = [['Family', true], ['Sales team', true], ['Cricket Sunday', true], ['School parents', true], ['Office lunch', true], ['Aarav', false], ['Meera', false], ['Kabir', false], ['Ishita', false], ['Rohan', false], ['Ananya', false], ['Vikram', false], ['Saanvi', false]].map(([name, group]) => ({ name, group }));
+const files = [];
+const add = f => files.push(Object.assign({ id: files.length, state:'phone' }, f));
+const p2 = n => String(n).padStart(2, '0');
+const stamp = d => `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}`;
+const cam = ['hills', 'people', 'sea', 'food', 'city', 'people', 'flower', 'hills', 'people'];
+const saved = ['shot', 'wish', 'shot', 'food', 'wish', 'flower'];
+for (let i = 0; i < 54; i++) {
+  const when = new Date(NOW - (i * 5.300 + (i % 4)) * HOUR), camera = i % 3 !== 1;
+  const s = camera ? cam[i % cam.length] : saved[(i / 3 | 0) % saved.length];
+  add({ part:'photos', when, camera, scene:s, seed:i * 7 + 3, mb:camera ? 2.4 + i * 13 % 38 / 10 : .3 + i * 7 % 9 / 10, name:camera ? `IMG_${stamp(when)}_${p2(when.getHours())}${p2(i % 60)}10.jpg` : s === 'shot' ? `Screenshot_${stamp(when)}-${p2(i)}.png` : `download-${100 + i}.jpg` });
+}
+for (let i = 0; i < 18; i++) { const when = new Date(NOW - (i * 15 + 2) * HOUR); add({ part:'videos', when, camera:i % 3 === 0, scene:cam[(i * 2 + 1) % cam.length], seed:i * 11 + 5, mb:18 + i * 47 % 210, sec:9 + i * 37 % 170, name:`VID_${stamp(when)}_${p2(i)}.mp4` }); }
+for (let i = 0; i < 12; i++) { const when = new Date(NOW - (i * 19 + 5) * HOUR); add({ part:'calls', when, mb:1.2 + i * 17 % 60 / 10, sec:60 + i * 97 % 900, name:`Call ${chats[5 + i % 8].name} ${stamp(when)}.m4a` }); }
+[['Stock list December.xlsx', .084, 'xlsx'], ['Rent agreement.pdf', 1.9, 'pdf'], ['Electricity bill Nov.pdf', .42, 'pdf'], ['Staff salary sheet.xls', .061, 'xlsx'], ['Project notes.docx', .037, 'docx'], ['Price list 2026.xlsx', .112, 'xlsx'], ['Warranty card.pdf', .77, 'pdf'], ['Customer export.csv', .29, 'xlsx'], ['Travel plan.pdf', 3.1, 'pdf']]
+  .forEach(([name, mb, type], i) => add({ part:'docs', when:new Date(NOW - (i * 41 + 6) * HOUR), mb, type, name }));
+chats.forEach((c, k) => {
+  const n = c.group ? 22 - k * 3 : 13 - (k - 5);
+  for (let i = 0; i < n; i++) {
+    const when = new Date(NOW - (i * 9 + k * 2 + 1) * HOUR), out = i % 7 === 6, id = `${stamp(when)}-WA${p2(k)}${p2(i)}`, t = (i + k) % 8;
+    if (t === 3) add({ part:'wavideos', chat:c.name, out, when, scene:cam[(i + k) % cam.length], seed:i * 5 + k, mb:4 + (i * 31 + k) % 42, sec:11 + (i * 23 + k * 9) % 120, name:`VID-${id}.mp4` });
+    else if (t === 5) add({ part:'wadocs', chat:c.name, out, when, mb:.1 + i % 5 / 3, type:i % 2 ? 'pdf' : 'xlsx', name:i % 2 ? ['Invitation.pdf', 'Invoice 214.pdf', 'Timetable.pdf'][i % 3] : ['Orders.xlsx', 'Expenses.xlsx', 'Team list.xlsx'][i % 3] });
+    else if (t === 7) add({ part:'wavoice', chat:c.name, out, when, mb:.05 + i % 6 / 20, sec:5 + i * 13 % 70, name:`PTT-${id}.opus` });
+    else add({ part:'waphotos', chat:c.name, out, when, scene:['wish', 'people', 'food', 'hills', 'shot', 'people', 'flower', 'sea'][(i * 3 + k) % 8], seed:i * 13 + k * 5 + 1, mb:.12 + (i * 17 + k) % 30 / 60, name:`IMG-${id}.jpg` });
+  }
+});
+files.filter(f => [4, 9, 60, 75, 87].includes(f.id)).forEach(f => f.state = 'cloud');
+/* Google: what an app may see and clean after the sign-in */
+let google = false, driveTrash = 1120, freed = 0;
+const GMAIL = 5600, G15 = 15000, DRIVE = 6400;
+[['Wedding full video.mp4', 1840, 'mp4', 14], ['Phone backup 2024.zip', 1210, 'zip', 26], ['Office tour raw.mov', 760, 'mov', 9], ['Birthday clips.zip', 540, 'zip', 31], ['Project files old.zip', 410, 'zip', 40], ['Training session.mp4', 365, 'mp4', 19], ['Scanned papers 2023.pdf', 128, 'pdf', 35], ['Catalogue print.pdf', 96, 'pdf', 12], ['House plan.pdf', 74, 'pdf', 28], ['Music mix.zip', 66, 'zip', 45], ['Slides final v3.pptx', 48, 'pptx', 8], ['Old photos scan.zip', 37, 'zip', 50]]
+  .forEach(([name, mb, type, m]) => add({ part:'gdrive', g:'Drive', name, mb, type, when:new Date(NOW - m * 30 * 24 * HOUR) }));
+[['Site photos, set 2', 'Rohan', 24.6], ['Signed agreement scans', 'City Electric', 22.1], ['Tour pictures', 'Meera', 19.8], ['December catalogue', 'Bright Lights', 18.4], ['Design files', 'Kabir', 14.9], ['School annual day', 'Greenfield School', 12.2], ['Price list and brochure', 'Fan World', 9.7], ['Invoice bundle', 'Wire House', 8.3], ['Resume and certificates', 'Ananya', 6.1], ['Meeting recording', 'Vikram', 5.6]]
+  .forEach(([name, from, mb], i) => add({ part:'gmail', g:'Gmail', name, from, mb, when:new Date(NOW - (i * 47 + 20) * 24 * HOUR) }));
+['Big sale ends tonight', 'New arrivals for you', 'Your weekly offers', '50% off on flights', 'Recipes of the week', 'Last chance: extra 20%', 'Top picks this month', 'We miss you', 'Free delivery weekend', 'Festival deals are live', 'Win a voucher', 'Season sale starts now']
+  .forEach((name, i) => add({ part:'gpromo', g:'Gmail', name, from:['Shop offers', 'Travel deals', 'Food news', 'Fashion store'][i % 4], mb:.08 + i % 4 / 12, when:new Date(NOW - (190 + i * 21) * 24 * HOUR) }));
+Object.assign(parts, { gdrive:{ name:'Large files in Drive', c:'#059669' }, gmail:{ name:'Mails with large files', c:'#E11D48' }, gpromo:{ name:'Old promotions', c:'#F59E0B' } });
+
+/* every app on the phone */
+const apps = [['Video player', 'Video', 1480, 612, '#EC4899'], ['Racing game', 'Games', 2350, 184, '#7C3AED'], ['Photo editor', 'Photos and camera', 640, 238, '#0891B2'], ['Shopping', 'Shopping', 486, 291, '#F97316'], ['Short clips', 'Chat and social', 1120, 846, '#4F46E5'], ['Music', 'Music and audio', 890, 405, '#CA8A04'], ['Maps', 'Maps and travel', 720, 166, '#65A30D'], ['Browser', 'Browsers', 560, 322, '#2563EB', 1], ['Food delivery', 'Shopping', 312, 147, '#F97316'], ['Bank', 'Money', 268, 21, '#14B8A6'], ['Notes', 'Work and tools', 94, 8, '#DC2626'], ['Cricket scores', 'News', 142, 77, '#9333EA'], ['Puzzle game', 'Games', 430, 36, '#7C3AED'], ['Camera', 'Phone apps', 210, 12, '#7C8BA1', 1], ['Contacts', 'Phone apps', 64, 3, '#7C8BA1', 1], ['Calculator', 'Phone apps', 18, 0, '#7C8BA1', 1], ['Train tickets', 'Maps and travel', 176, 52, '#65A30D'], ['Fitness', 'Work and tools', 205, 64, '#DC2626']]
+  .map(([name, kind, mb, cache, c, system], id) => ({ id, name, kind, mb, cache, c, system:!!system, gone:false }));
+let appSort = 'big', appQuery = '';
+const appPick = new Set(), liveApps = () => apps.filter(a => !a.gone), appMb = a => a.mb + a.cache, SYSTEM = 9400;
+
+const live = () => files.filter(f => !f.gone);
+
+const autos = [
+  ...[['Good morning wishes', true, 'photos', '#F59E0B'], ['Festival greetings', true, 'photos', '#EC4899'], ['Religious images', false, 'photos', '#7C3AED'], ['Memes and forwards', false, 'photos', '#F43F5E'], ['Screenshots', false, 'photos', '#0EA5E9'], ['Food photos', false, 'photos', '#10B981'], ['Call recordings', false, 'calls', '#F59E0B'], ['Old documents', false, 'docs', '#10B981']].map(([name, on, part, c]) => ({ name, on, part, c, of:'Kinds' })),
+  ...chats.map((x, i) => ({ name:x.name, on:i === 2, c:x.group ? '#0EA5E9' : '#4F46E5', of:x.group ? 'Groups' : 'People', chat:x.name })),
+];
+
+/* ---------- where we are ---------- */
+let at = { v:'home' }, trail = [], sort = 'new', picked = new Set(), query = '', only = 'All', type = 'all', trash = [], look = null, by = 'all', more = false;
+const main = $('#main');
+function go(to, keep) {
+  if (keep !== false && (at.v !== to.v || to.cat)) trail.push({ at: { ...at, by }, top: main.scrollTop });
+  if (['home', 'trash', 'settings'].includes(to.v)) trail = [];
+  at = to; picked.clear(); query = ''; only = 'All'; type = 'all'; by = to.by || 'all';
+  render(); main.scrollTop = 0;
+}
+$('#back').onclick = () => { const b = trail.pop() || { at:{ v:'home' }, top:0 }; at = b.at; by = at.by || 'all'; picked.clear(); query = ''; render(); main.scrollTop = b.top; };
+$('#nav').onclick = e => { const b = e.target.closest('button'); if (b) go({ v:b.dataset.v }); };
+
+function listOf() {
+  let l = live();
+  if (at.v === 'part') l = l.filter(f => f.part === at.part && (!at.cat || catOf(f, at.how) === at.cat));
+  if (at.v === 'chat') l = l.filter(f => f.chat === at.chat && (type === 'all' || f.part === type));
+  return l.sort((a, b) => (sort === 'big' ? b.mb - a.mb : b.when - a.when) || a.id - b.id);
+}
+
+const KINDS = { hills:'Nature', sea:'Nature', flower:'Nature', city:'Other photos', people:'Photos of people', food:'Food', wish:'Good morning wishes', shot:'Screenshots' };
+const catOf = (f, how) => how === 'folder' ? (f.camera ? 'Camera' : f.scene === 'shot' ? 'Screenshots' : 'Download') : f.camera ? 'Camera' : KINDS[f.scene] || 'Other photos';
+
+/* ---------- pieces ---------- */
+const COLORS = { pdf:'#E11D48', xlsx:'#059669', docx:'#2563EB' };
+const label = f => f.type === 'xlsx' ? f.name.split('.').pop().toUpperCase() : f.type ? f.type.toUpperCase() : '';
+const time = s => `${s / 60 | 0}:${p2(s % 60)}`;
+const day = d => { const n = Math.round((new Date(NOW).setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 864e5); return n === 0 ? 'Today' : n === 1 ? 'Yesterday' : d.toLocaleDateString('en-GB', { day:'numeric', month:'long', ...(n > 300 ? { year:'numeric' } : {}) }); };
+const check = '<span class="check">' + icon('check') + '</span>';
+const cloudBtn = (f, cls) => f.state === 'busy' ? `<span class="${cls}"><span class="spin"></span></span>`
+  : `<button class="${cls} ${f.state === 'cloud' ? 'saved' : ''}" data-do="cloud" data-id="${f.id}" aria-label="${f.state === 'cloud' ? 'In the cloud. Bring back to the phone' : 'Move to cloud'}: ${f.name}">${icon(f.state === 'cloud' ? 'done' : 'cloud')}</button>`;
+const canBin = f => !f.camera && f.state === 'phone';
+const rowBadge = f => f.g === 'Gmail' ? f.from[0] : f.type ? label(f) : icon('audio');
+
+function tile(f) {
+  const on = picked.has(f.id);
+  const face = f.scene ? `<img src="${scene(f.scene, f.seed)}" alt="">` : f.type ? `<span class="paper"><em style="background:${COLORS[f.type]}">${label(f)}</em><span>${f.name}</span></span>` : `<span class="paper" style="color:#059669">${icon('audio')}<span>Voice note</span></span>`;
+  return `<div class="tile ${on ? 'picked' : ''}"><button class="pic" data-do="open" data-id="${f.id}" aria-label="Open ${f.name}">${face}</button>
+    <span class="len">${f.sec && f.scene ? time(f.sec) : at.v === 'chat' && sort === 'new' && f.out ? 'You' : size(f.mb)}</span>
+    <button class="tick" role="checkbox" aria-checked="${on}" data-do="tick" data-id="${f.id}" aria-label="Select ${f.name}">${check}</button>
+    ${cloudBtn(f, 'act cloud')}${canBin(f) ? `<button class="act bin" data-do="bin" data-id="${f.id}" aria-label="Delete ${f.name}">${icon('trash')}</button>` : ''}</div>`;
+}
+function fileRow(f) {
+  const on = picked.has(f.id), c = COLORS[f.type] || parts[f.part].c;
+  return `<div class="row"><button class="tick" role="checkbox" aria-checked="${on}" data-do="tick" data-id="${f.id}" aria-label="Select ${f.name}">${check}</button>
+    <button class="open" data-do="open" data-id="${f.id}"><span class="badge" style="background:${c}1F;color:${c};font-size:11px">${rowBadge(f)}</span>
+    <span class="t"><b>${f.name}</b><span>${f.from ? f.from + ', ' : ''}${size(f.mb)}, ${day(f.when)}${f.sec ? ', ' + time(f.sec) : ''}</span></span></button>
+    ${f.g ? '' : cloudBtn(f, 'mini')}${canBin(f) ? `<button class="mini" data-do="bin" data-id="${f.id}" aria-label="Delete ${f.name}">${icon('trash')}</button>` : ''}</div>`;
+}
+function gridOf(l) {
+  if (!l.length) return '<div class="card none">Nothing here</div>';
+  if (sort === 'big') return `<div class="grid">${l.map(tile).join('')}</div>`;
+  const by = new Map(); l.forEach(f => { const d = day(f.when); by.has(d) ? by.get(d).push(f) : by.set(d, [f]); });
+  return [...by].map(([d, a]) => `<div class="day">${d}<button class="tick" role="checkbox" aria-checked="${a.every(f => picked.has(f.id))}" data-do="day" data-ids="${a.map(f => f.id)}" aria-label="Select all of ${d}">${check}</button></div><div class="grid">${a.map(tile).join('')}</div>`).join('');
+}
+const total = l => { const far = l.filter(f => f.state === 'cloud').length; return `<div class="total"><b>${size(sum(l.filter(f => f.state !== 'cloud'), f => f.mb))}</b><span>${many(l.length, 'file')}${far ? ` · ${far} in the cloud` : ''}</span></div>`; };
+const seg = (name, items, on) => `<div class="seg">${items.map(([v, t]) => `<button data-do="${name}" data-v="${v}" class="${v === on ? 'on' : ''}" aria-pressed="${v === on}">${t}</button>`).join('')}</div>`;
+const sorts = () => seg('sort', [['new', 'Newest'], ['big', 'Largest']], sort);
+const autoRow = a => `<div class="row"><span class="badge" style="background:${a.c}1F;color:${a.c}">${a.of === 'Kinds' ? icon('clock') : a.of === 'Groups' ? icon('people') : a.name[0]}</span><span class="t"><b>${a.name}</b><span>${a.on ? 'On, older than 30 days' : 'Off'}</span></span><button class="sw" role="switch" aria-checked="${a.on}" data-do="auto" data-n="${autos.indexOf(a)}" aria-label="Auto delete ${a.name}"></button></div>`;
+
+function ring(name, l, whole, note, used = sum(l, x => x.mb)) {
+  const R = 95, C = 2 * Math.PI * R; let a = 0;
+  const arcs = l.map(x => { const len = x.mb / (whole || used) * C, o = `<circle cx="106" cy="106" r="${R}" stroke="${x.c}" stroke-dasharray="${Math.max(len - 2.500, 1)} ${C}" stroke-dashoffset="${-a}"/>`; a += len; return o; }).join('');
+  const [n, u] = size(used).split(' ');
+  return `<div class="card wheelcard"><h3 style="margin:0 4px;text-align:left">${name}</h3><div class="wheel"><svg viewBox="0 0 212 212" aria-hidden="true"><circle cx="106" cy="106" r="${R}" stroke="var(--free)"/>${arcs}</svg><div><b>${n} <small style="font-size:15px;color:var(--muted)">${u}</small></b><span>${note}</span></div></div>
+    <div class="legend">${l.map(x => `<button ${x.go}><i style="background:${x.c}"></i>${x.name}<b>${size(x.mb)}</b></button>`).join('')}</div></div>`;
+}
+const partOf = k => ({ name:parts[k].short || parts[k].name, c:parts[k].c, mb:sum(live().filter(f => f.part === k && f.state !== 'cloud'), f => f.mb), go:`data-do="part" data-v="${k}"` });
+const appsMb = () => SYSTEM + sum(liveApps(), appMb);
+const binned = g => sum(files.filter(f => f.g === g && f.gone), f => f.mb);
+const NAMES3 = ['Phone', 'WhatsApp', 'Google'];
+let page = 0;
+function cards() {
+  const g = google ? ring('Google storage', [
+    { name:'Drive', c:'#059669', mb:DRIVE - binned('Drive') - Math.max(0, freed - 1120), go:'data-do="part" data-v="gdrive"' },
+    { name:'Gmail, Photos', c:'#E11D48', mb:GMAIL, go:'data-do="part" data-v="gmail"' },
+    { name:'Drive trash', c:'#F59E0B', mb:driveTrash + binned('Drive'), go:'data-do="emptydrive"' }].filter(x => x.mb > 0), G15, 'used of 15 GB')
+    : `<div class="card connect"><span class="big">${icon('drive')}</span><b style="font-size:17px">Clean your Google storage</b><p>See what fills Google Drive and Gmail, and delete large files, mails with large attachments and old promotions from here.</p><button class="btn main" data-do="connect">Connect Google account</button></div>`;
+  return [ring('Phone storage', [...['photos', 'videos', 'calls', 'docs'].map(partOf), { name:'Apps, system', c:'#7C3AED', mb:appsMb(), go:'data-do="apps"' }], 32000, 'used of 32 GB'),
+    ring('WhatsApp storage', ['waphotos', 'wavideos', 'wavoice', 'wadocs'].map(partOf), 0, 'used by WhatsApp'), g];
+}
+const seg3 = () => `${NAMES3.map((n, i) => `<button data-do="page" data-v="${i}" class="${i === page ? 'on' : ''}" aria-pressed="${i === page}">${n}</button>`).join('')}`;
+const dots3 = () => NAMES3.map((n, i) => `<button data-do="page" data-v="${i}" class="${i === page ? 'on' : ''}" aria-label="${n} storage"><i></i></button>`).join('');
+const goRow = (ic, c, name, sub, right, act) => `<button class="row" ${act}><span class="badge" style="background:${c}1F;color:${c}">${icon(ic)}</span><span class="t"><b>${name}</b><span>${sub}</span></span>${right}<span style="color:var(--muted)">${icon('right')}</span></button>`;
+function below() {
+  if (page === 2) {
+    if (!google) return `<p style="font-size:13px;color:var(--muted);line-height:1.5;padding:4px 8px">Google asks you which account to use and what Swift may do. The connection stays on this phone, and you can end it at any time.</p>`;
+    const of = p => live().filter(f => f.part === p), row = (p, ic) => goRow(ic, parts[p].c, parts[p].name, many(of(p).length, p === 'gdrive' ? 'file' : 'mail'), `<span class="num">${size(sum(of(p), f => f.mb))}</span>`, `data-do="part" data-v="${p}"`);
+    return `<h3>Clean Google</h3><div class="card list">${row('gdrive', 'drive')}${row('gmail', 'mail')}${row('gpromo', 'mail')}
+      <div class="row"><span class="badge" style="background:#F59E0B1F;color:#F59E0B">${icon('trash')}</span><span class="t"><b>Trash of Drive</b><span>${size(driveTrash + binned('Drive'))} still count</span></span><button class="pillb" data-do="emptydrive">Empty</button></div>
+      ${goRow('pic', '#4F46E5', 'Google Photos', 'Opens Google’s own clean-up page', '', 'data-do="gphotos"')}</div>
+      <div class="card list"><div class="row"><span class="badge" style="background:var(--soft);color:var(--accent)">Y</span><span class="t"><b>you@example.com</b><span>Connected</span></span><button data-do="leave" style="color:var(--muted);font-size:13px;font-weight:600;padding:10px 0">Disconnect</button></div></div>`;
+  }
+  const list = page === 0 ? autos.filter(a => a.of === 'Kinds') : autos.filter(a => a.of !== 'Kinds');
+  return (page === 1 ? `<div class="card list" style="margin-top:12px">${goRow('people', '#0EA5E9', 'Groups and people', `${chats.filter(c => c.group).length} groups, ${chats.filter(c => !c.group).length} people`, '', 'data-do="wa"')}</div>` : `<div class="card list" style="margin-top:12px">${goRow('apps', '#7C3AED', 'Apps and system files', `${many(liveApps().length, 'app')}, ${size(sum(liveApps(), a => a.cache))} cache`, `<span class="num">${size(appsMb())}</span>`, 'data-do="apps"')}</div>`)
+    + `<h3>Auto delete</h3><button class="search" data-do="autopage" style="margin-bottom:12px">${icon('search')}Search a person, group or kind</button>
+    <div class="card list">${(more ? list : list.slice(0, 5)).map(autoRow).join('')}<button class="row" data-do="more" style="color:var(--accent);font-size:14px;font-weight:700;justify-content:center;min-height:50px">${more ? 'Show less' : 'Show all ' + list.length}</button></div>`;
+}
+function setPage(i, smooth) {
+  page = i; more = false; const p = $('#pager'); if (!p) return;
+  $('#seg3').innerHTML = seg3(); $('#dots3').innerHTML = dots3(); $('#below').innerHTML = below();
+  if (smooth !== null) p.scrollTo({ left: i * p.clientWidth, behavior: smooth ? 'smooth' : 'auto' });
+}
+/* Swipe with a finger, or drag with the mouse. */
+function swipe(p) {
+  let x0 = null, l0 = 0, moved = false, rest;
+  p.scrollLeft = page * p.clientWidth;
+  p.onscroll = () => { clearTimeout(rest); rest = setTimeout(() => { const i = Math.round(p.scrollLeft / p.clientWidth); if (x0 === null && i !== page) setPage(i, null); }, 90); };
+  p.onpointerdown = e => { if (e.pointerType !== 'mouse') return; x0 = e.clientX; l0 = p.scrollLeft; moved = false; };
+  p.onpointermove = e => { if (x0 === null) return; const d = e.clientX - x0; if (!moved && Math.abs(d) < 6) return; if (!moved) { moved = true; p.classList.add('drag'); p.setPointerCapture(e.pointerId); } p.scrollLeft = l0 - d; };
+  p.onpointerup = p.onpointercancel = e => { if (x0 === null) return; const d = e.clientX - x0; x0 = null; if (!moved) return; const i = Math.max(0, Math.min(2, page + (d < -40 ? 1 : d > 40 ? -1 : 0))); setPage(i, true); setTimeout(() => p.classList.remove('drag'), 350); };
+  p.addEventListener('click', e => { if (moved) { e.stopPropagation(); e.preventDefault(); moved = false; } }, true);
+  p.ondragstart = e => e.preventDefault();
+}
+
+/* ---------- apps ---------- */
+function appRow(a) {
+  const on = appPick.has(a.id);
+  return `<div class="row">${a.system ? '<span class="tick" style="visibility:hidden"></span>' : `<button class="tick" role="checkbox" aria-checked="${on}" data-do="apptick" data-id="${a.id}" aria-label="Select ${a.name}">${check}</button>`}
+    <button class="open" data-do="appinfo" data-id="${a.id}"><span class="badge" style="background:${a.c};color:#fff">${a.name[0]}</span><span class="t"><b>${a.name}</b><span>${size(appMb(a))}${a.cache ? ', cache ' + size(a.cache) : ''}</span></span></button>
+    ${a.cache ? `<button class="mini" data-do="appcache" data-id="${a.id}" aria-label="Clear the cache of ${a.name}">${icon('sweep')}</button>` : '<span class="mini"></span>'}${a.system ? '<span class="mini"></span>' : `<button class="mini" data-do="appbin" data-id="${a.id}" aria-label="Uninstall ${a.name}">${icon('trash')}</button>`}</div>`;
+}
+function appList() {
+  const q = appQuery.trim().toLowerCase(), l = liveApps().filter(a => a.name.toLowerCase().includes(q)).sort((a, b) => appSort === 'name' ? a.name.localeCompare(b.name) : appSort === 'cache' ? b.cache - a.cache : appMb(b) - appMb(a));
+  return l.length ? `<div class="card list">${l.map(appRow).join('')}</div>` : `<div class="card none">No app “${appQuery.replace(/[<&]/g, '')}”</div>`;
+}
+/* The phone's own question: Android shows it for every app, no app can skip it. */
+function uninstall(l) {
+  const a = l[0]; if (!a) return;
+  const box = $('#ask'); box.hidden = false;
+  box.innerHTML = `<div class="ask" role="dialog" aria-label="Uninstall ${a.name}"><p style="margin:0 0 6px;font-size:12px">Android asks</p><h4>${a.name}</h4><p>Do you want to uninstall this app?</p><button class="btn main" id="yes">OK</button><button class="btn" id="no" style="border:0">Cancel</button></div>`;
+  const next = () => { box.hidden = true; appPick.delete(a.id); render(); l.length > 1 ? uninstall(l.slice(1)) : 0; };
+  $('#yes').onclick = () => { a.gone = true; next(); toast(`${a.name} uninstalled, ${size(appMb(a))} free`); }; $('#no').onclick = next; $('#yes').focus();
+}
+
+/* ---------- pages ---------- */
+const views = {
+  home() {
+    return `<div class="seg" id="seg3" style="margin-bottom:12px">${seg3()}</div><div class="pager" id="pager">${cards().map(c => `<div>${c}</div>`).join('')}</div><div class="dots" id="dots3">${dots3()}</div><div id="below">${below()}</div>`;
+  },
+  apps() {
+    const l = liveApps(), c = sum(l, a => a.cache), kinds = new Map(); l.forEach(a => kinds.set(a.c, (kinds.get(a.c) || 0) + appMb(a)));
+    return `<div class="stack"><div class="total"><b>${size(appsMb())}</b><span>${many(l.length, 'app')} and the system</span></div></div>
+      <div class="split">${[...kinds].sort((a, b) => b[1] - a[1]).map(([k, mb]) => `<i style="background:${k};flex:${mb}"></i>`).join('')}<i style="background:#64748B;flex:${SYSTEM}"></i></div>
+      <div class="card list"><div class="row"><span class="badge" style="background:var(--soft);color:var(--accent)">${icon('sweep')}</span><span class="t"><b>Cache of all apps</b><span>${size(c)}. Your data stays</span></span><button class="pillb" data-do="allcache" ${c ? '' : 'disabled style="opacity:.4"'}>Clear all</button></div></div>
+      <div class="stack" style="margin-top:14px"><label class="search">${icon('search')}<input id="aq" type="search" placeholder="Search an app" aria-label="Search an app" autocomplete="off" value="${appQuery}"></label>${seg('appsort', [['big', 'Largest'], ['cache', 'Most cache'], ['name', 'Name']], appSort)}</div><div id="applist">${appList()}</div>
+      <div class="card list"><div class="row"><span class="badge" style="background:#64748B1F;color:#64748B">${icon('gear')}</span><span class="t"><b>Android system</b><span>Cannot be cleaned</span></span><span class="num">${size(SYSTEM)}</span></div></div>`;
+  },
+  part() {
+    const l = listOf(), rows = ['docs', 'calls', 'wadocs', 'wavoice', 'gdrive', 'gmail', 'gpromo'].includes(at.part);
+    const ways = at.part === 'photos' && !at.cat ? seg('by', [['all', 'All'], ['kind', 'Kind (AI)'], ['folder', 'Folder']], by) : '';
+    if (ways && by !== 'all') {
+      const m = new Map(); l.forEach(f => { const c = catOf(f, by); m.has(c) ? m.get(c).push(f) : m.set(c, [f]); });
+      const mb = a => sum(a, f => f.mb);
+      return `<div class="stack">${total(l)}${ways}</div><div class="card list">` + [...m].sort((a, b) => mb(b[1]) - mb(a[1])).map(([c, a]) => `<div class="row"><button class="open" data-do="cat" data-v="${c}"><span class="badge" style="background:var(--thumb)"><img src="${scene(a[0].scene, a[0].seed)}" alt=""></span><span class="t"><b>${c}</b><span>${many(a.length, 'file')}, ${size(mb(a))}</span></span></button>${a.some(canBin) ? `<button class="mini" data-do="bincat" data-v="${c}" aria-label="Delete all in ${c}">${icon('trash')}</button>` : ''}</div>`).join('') + '</div>';
+    }
+    return `<div class="stack">${total(l)}${ways}${sorts()}${l.length && l[0].g ? `<div class="card list" style="margin:0 0 12px"><button class="row" data-do="everyone" style="min-height:52px"><span class="t"><b>Select all shown</b></span><span class="tick" role="checkbox" aria-checked="${l.every(f => picked.has(f.id))}">${check}</span></button></div>` : ''}</div>` + (rows ? `<div class="card list">${l.map(fileRow).join('') || '<div class="none">Nothing here</div>'}</div>` : gridOf(l));
+  },
+  wa() {
+    const g = at.group !== false, l = chats.filter(c => c.group === g).map(c => ({ c, f:live().filter(f => f.chat === c.name) })).map(x => ({ ...x, mb:sum(x.f, f => f.mb) })).sort((a, b) => b.mb - a.mb);
+    return `<div class="stack">${seg('who', [['g', 'Groups'], ['p', 'People']], g ? 'g' : 'p')}</div><div class="card list">` + l.map(({ c, f, mb }) => { const col = c.group ? '#0EA5E9' : '#4F46E5'; return `<button class="row" data-do="chat" data-v="${c.name}"><span class="badge" style="background:${col}1F;color:${col}">${c.group ? icon('people') : c.name[0]}</span><span class="t"><b>${c.name}</b><span>${many(f.length, 'file')}</span></span><span class="num">${size(mb)}</span><span style="color:var(--muted)">${icon('right')}</span></button>`; }).join('') + '</div>';
+  },
+  chat() {
+    const a = autos.find(x => x.chat === at.chat);
+    return `<div class="stack">${total(listOf())}<div class="card list" style="margin-bottom:12px"><div class="row"><span class="badge" style="background:var(--soft);color:var(--accent)">${icon('clock')}</span><span class="t"><b>Auto delete</b><span>${a.on ? 'On, older than 30 days' : 'Off for this chat'}</span></span><button class="sw" role="switch" aria-checked="${a.on}" data-do="auto" data-n="${autos.indexOf(a)}" aria-label="Auto delete ${a.name}"></button></div></div>
+      ${seg('type', [['all', 'All'], ['waphotos', 'Photos'], ['wavideos', 'Videos'], ['wadocs', 'Docs'], ['wavoice', 'Voice']], type)}${sorts()}</div>` + gridOf(listOf());
+  },
+  auto() {
+    return `<div class="stack"><label class="search">${icon('search')}<input id="q" type="search" placeholder="Search a person, group or kind" aria-label="Search in auto delete" autocomplete="off" value="${query}"><button data-do="clear" aria-label="Clear search" id="qx" ${query ? '' : 'hidden'}>${icon('x')}</button></label>${seg('only', ['All', 'Kinds', 'Groups', 'People'].map(x => [x, x]), only)}</div><div id="autolist">${autoList()}</div>`;
+  },
+  trash() {
+    const l = trash.flatMap(t => t.f);
+    return `<div class="stack"><div class="total"><b>${size(sum(l, f => f.mb))}</b><span>${many(l.length, 'file')}</span></div></div><div class="card list">` + (l.map(f => `<div class="row"><span class="badge" style="background:var(--thumb);font-size:11px">${f.scene ? `<img src="${scene(f.scene, f.seed)}" alt="">` : label(f) || icon('audio')}</span><span class="t"><b>${f.name}</b><span>${size(f.mb)}, 7 days left</span></span><button data-do="restore" data-id="${f.id}" style="color:var(--accent);font-weight:700;font-size:13px;padding:10px 0">Restore</button></div>`).join('') || '<div class="none">Trash is empty</div>') + '</div>';
+  },
+  settings() {
+    return `<div class="card list">${['All files access', 'Notifications and gallery', 'Battery unrestricted'].map(x => `<div class="row"><span class="t"><b>${x}</b></span><span class="num" style="color:var(--good)">On</span></div>`).join('')}</div><p style="font-size:13px;color:var(--muted);padding:0 4px;line-height:1.5">The other settings stay as they are in the app.</p>`;
+  },
+};
+function autoList() {
+  const q = query.trim().toLowerCase(), l = autos.filter(a => (only === 'All' || a.of === only) && a.name.toLowerCase().includes(q));
+  if (!l.length) return `<div class="card none">No match for “${query.replace(/[<&]/g, '')}”</div>`;
+  return ['Kinds', 'Groups', 'People'].map(o => [o, l.filter(a => a.of === o)]).filter(([, a]) => a.length).map(([o, a]) => `<h3>${o}</h3><div class="card list">${a.map(autoRow).join('')}</div>`).join('');
+}
+
+function render() {
+  const top = main.scrollTop;
+  main.innerHTML = views[at.v]();
+  $('#title').textContent = { home:'Swift', trash:'Trash', settings:'Settings', wa:'WhatsApp', auto:'Auto delete', apps:'Apps and system files' }[at.v] || (at.v === 'chat' ? at.chat : at.cat || parts[at.part].name);
+  $('#back').hidden = ['home', 'trash', 'settings'].includes(at.v);
+  $$('#nav button').forEach(b => b.classList.toggle('on', b.dataset.v === (['trash', 'settings'].includes(at.v) ? at.v : 'home')));
+  main.scrollTop = top;
+  if (at.v === 'home') swipe($('#pager'));
+  dock();
+}
+function dock() {
+  if (at.v === 'apps') {
+    const l = liveApps().filter(a => appPick.has(a.id)); $('#dock').hidden = !l.length;
+    $('#dock').innerHTML = l.length ? `<button class="btn main" data-do="appsbin">Uninstall ${l.length} · ${size(sum(l, appMb))}</button>` : ''; return;
+  }
+  const l = files.filter(f => picked.has(f.id) && !f.gone), del = l.filter(canBin), up = l.filter(f => f.state === 'phone' && !f.g), down = l.filter(f => f.state === 'cloud');
+  $('#dock').hidden = !l.length;
+  $('#dock').innerHTML = !l.length ? '' : (up.length ? `<button class="btn wide" data-do="upmany">To cloud ${up.length}</button>` : down.length ? `<button class="btn wide" data-do="downmany">To phone ${down.length}</button>` : '')
+    + (del.length ? `<button class="btn main" data-do="binmany">Delete ${del.length} · ${size(sum(del, f => f.mb))}</button>${del[0].g ? '' : '<button class="btn" data-do="forever" style="color:var(--bad)">Delete forever</button>'}` : '');
+}
+
+/* ---------- delete, cloud ---------- */
+let timer;
+function toast(text, undo) {
+  $('#toast span').textContent = text; $('#toast button').hidden = !undo; $('#toast button').onclick = () => { $('#toast').classList.remove('on'); undo(); };
+  $('#toast').classList.add('on'); clearTimeout(timer); timer = setTimeout(() => $('#toast').classList.remove('on'), undo ? 5000 : 3200);
+}
+function bin(l) {
+  const kept = l.filter(f => f.camera).length; l = l.filter(canBin);
+  if (!l.length) return toast('Camera photos always stay');
+  const t = { f:l }; l.forEach(f => { f.gone = true; picked.delete(f.id); }); if (!l[0].g) trash.unshift(t); redraw();
+  toast(`${l.length === 1 ? 'Moved' : many(l.length, 'file') + ' moved'} to ${l[0].g ? 'the Trash of ' + l[0].g : 'Trash'}${kept ? `, ${many(kept, 'camera photo')} kept` : ''}`, () => { l.forEach(f => f.gone = false); trash = trash.filter(x => x !== t); redraw(); toast('Restored'); });
+}
+function redraw() { render(); if (look) viewer(); }
+function move(l, to) {
+  l.forEach(f => { f.state = 'busy'; picked.delete(f.id); }); redraw();
+  setTimeout(() => { l.forEach(f => f.state = to); redraw(); toast(to === 'cloud' ? `${l.length === 1 ? 'In the cloud' : many(l.length, 'file') + ' in the cloud'}, removed from the phone` : `Back on the phone${l.length > 1 ? ': ' + many(l.length, 'file') : ''}`); }, 1300);
+}
+function forever(l) {
+  l = l.filter(canBin); const box = $('#ask'); box.hidden = false;
+  box.innerHTML = `<div class="ask" role="dialog" aria-label="Delete forever"><h4>Delete ${l.length === 1 ? 'this file' : many(l.length, 'file')} forever?</h4><p>${size(sum(l, f => f.mb))}. This skips the Trash and cannot be undone.</p><button class="btn main" id="yes">Delete forever</button><button class="btn" id="no" style="border:0">Cancel</button></div>`;
+  $('#yes').onclick = () => { box.hidden = true; l.forEach(f => { f.gone = true; picked.delete(f.id); }); redraw(); toast('Deleted'); }; $('#no').onclick = () => box.hidden = true; $('#no').focus();
+}
+
+/* ---------- viewer ---------- */
+const table = (head, rows, last) => ({ head, rows, last });
+const books = {
+  'Stock': table(['Item', 'Code', 'In stock', 'Sold', 'Price', 'Value'], [['LED bulb 9W', 'LB-09', 340, 122, 85, 28900], ['Extension cord', 'EC-03', 76, 41, 260, 19760], ['Switch board', 'SB-06', 118, 64, 145, 17110], ['Ceiling fan', 'CF-48', 22, 9, 1850, 40700], ['Table lamp', 'TL-11', 31, 17, 640, 19840], ['Copper wire 90 m', 'CW-90', 45, 28, 1420, 63900], ['MCB 32A', 'MC-32', 90, 36, 210, 18900], ['Door bell', 'DB-02', 54, 12, 320, 17280], ['Battery AA (4)', 'BA-04', 210, 180, 120, 25200], ['Torch', 'TO-07', 38, 25, 275, 10450], ['Heater rod', 'HR-15', 27, 31, 480, 12960], ['Iron box', 'IB-10', 19, 8, 990, 18810]], ['Total', '', 1070, 573, '', 293810]),
+  'Orders': table(['Date', 'Customer', 'Items', 'Amount', 'Paid'], [['27 Dec', 'Sharma Traders', 14, 12400, 'Yes'], ['26 Dec', 'City Electric', 6, 5150, 'Yes'], ['24 Dec', 'Hotel Sunrise', 31, 38900, 'No'], ['22 Dec', 'Green Homes', 9, 8720, 'Yes'], ['20 Dec', 'R. K. Stores', 18, 15600, 'No']], ['Total', '', 78, 80770, '']),
+  'Suppliers': table(['Name', 'City', 'Days'], [['Bright Lights', 'Pune', 4], ['Wire House', 'Mumbai', 6], ['Fan World', 'Rajkot', 9]]),
+};
+let book = 'Stock';
+const num = v => typeof v === 'number';
+function sheetView() {
+  const b = books[book], cols = Math.max(b.head.length, 6);
+  const line = (r, i, cls) => `<tr class="${cls || ''}"><th scope="row">${i}</th>${[...Array(cols)].map((_, k) => `<td class="${num(r[k]) ? 'n' : ''}">${r[k] === undefined ? '' : num(r[k]) ? r[k].toLocaleString('en-IN') : r[k]}</td>`).join('')}</tr>`;
+  return `<div class="sheetbox"><div class="cells"><table><thead><tr><th></th>${[...Array(cols)].map((_, k) => `<th scope="col">${String.fromCharCode(65 + k)}</th>`).join('')}</tr></thead><tbody>${line(b.head, 1, 'h')}${b.rows.map((r, i) => line(r, i + 2)).join('')}${b.last ? line(b.last, b.rows.length + 2, 'sum') : ''}</tbody></table></div><div class="tabs">${Object.keys(books).map(k => `<button data-do="book" data-v="${k}" class="${k === book ? 'on' : ''}">${k}</button>`).join('')}</div></div>`;
+}
+const pdfView = f => `<span class="pgno" id="pgno">1 of 3</span><div class="pages" id="pages">
+  <div class="pg"><h4>${f.name.replace('.pdf', '')}</h4><p>Date: 12 November 2026</p><p>This is a sample page. In the app every page of the PDF is shown here, one below the other, and you can zoom with two fingers.</p><table><tr><th>Description</th><th>Amount</th></tr><tr><td>Fixed charge</td><td>240.00</td></tr><tr><td>Units used: 186</td><td>1,302.00</td></tr><tr><td>Tax</td><td>92.50</td></tr><tr><td><b>Total</b></td><td><b>1,634.50</b></td></tr></table><p>Please pay before 28 November 2026.</p></div>
+  <div class="pg"><h4>Page 2</h4><p>1. The first point of the terms stands here, long enough to run over more than one line on the page.</p><p>2. The second point follows with its own text and a short remark at the end.</p><p>3. The third point closes this page.</p></div>
+  <div class="pg"><h4>Page 3</h4><p>Signatures</p><p style="margin-top:80px;border-top:1px solid #9AA0B8;width:46%;padding-top:6px">Name and date</p></div></div>`;
+function viewer() {
+  const l = look.list.filter(f => !f.gone);
+  if (!l.length) return shut();
+  look.i = Math.min(look.i, l.length - 1);
+  const f = l[look.i], far = f.state === 'cloud', v = $('#viewer');
+  const stage = f.type === 'xlsx' ? sheetView() : f.type === 'pdf' ? pdfView(f) : f.type ? `<div class="pages"><div class="pg"><h4>${f.name}</h4><p>Notes from the meeting on Monday.</p><p>The words of a Word file are shown here.</p></div></div>` : f.scene ? `<img src="${scene(f.scene, f.seed)}" alt="${f.name}">${f.sec ? `<span class="playmark">${icon('play')}</span>` : ''}` : `<span class="playmark" style="position:static">${icon('play')}</span>`;
+  const arrows = !f.type && l.length > 1;
+  v.hidden = false;
+  v.innerHTML = `<div class="top"><button class="round" data-do="shut" aria-label="Back">${icon('back')}</button><span class="t"><b>${f.name}</b><span>${size(f.mb)}, ${day(f.when)}, ${look.i + 1} of ${l.length}</span></span>${far ? `<span class="round saved" title="In the cloud">${icon('done')}</span>` : ''}</div>
+    <div class="stage">${stage}${arrows && look.i > 0 ? `<button class="go prev" data-do="prev" aria-label="Previous">${icon('left')}</button>` : ''}${arrows && look.i < l.length - 1 ? `<button class="go nextp" data-do="next" aria-label="Next">${icon('right')}</button>` : ''}</div>
+    <div class="bottom">${canBin(f) ? `<button class="bad" data-do="bin" data-id="${f.id}">${icon('trash')}Delete</button>` : ''}${f.state === 'busy' ? `<button disabled><span class="spin"></span>Moving</button>` : `<button data-do="cloud" data-id="${f.id}">${icon(far ? 'down' : 'cloud')}${far ? 'To phone' : 'To cloud'}</button>`}<button data-do="info" data-id="${f.id}">${icon('info')}Details</button><button data-do="outside">${icon('open')}Open</button></div>`;
+  const pages = $('#pages'); if (pages) pages.onscroll = () => { const mid = pages.scrollTop + pages.clientHeight / 2; $('#pgno').textContent = `${Math.max(1, $$('.pg').filter(p => p.offsetTop < mid).length)} of 3`; };
+}
+function shut() { look = null; $('#viewer').hidden = true; $('#viewer').innerHTML = ''; }
+function open(f) { if (f.g) return toast(`Opens in ${f.g}`); const l = at.v === 'part' || at.v === 'chat' ? listOf() : [f]; look = { list:l, i:l.indexOf(f) }; book = 'Stock'; viewer(); }
+
+/* ---------- taps ---------- */
+document.querySelector('.phone').addEventListener('click', e => {
+  const b = e.target.closest('[data-do]'); if (!b) return;
+  const d = b.dataset, f = files[d.id];
+  ({
+    part: () => go({ v:'part', part:d.v }), wa: () => go({ v:'wa' }), chat: () => go({ v:'chat', chat:d.v }), autopage: () => { go({ v:'auto' }); $('#q').focus(); },
+    who: () => { at = { v:'wa', group:d.v === 'g' }; render(); }, sort: () => { sort = d.v; render(); }, type: () => { type = d.v; picked.clear(); render(); },
+    by: () => { by = d.v; picked.clear(); render(); }, cat: () => go({ v:'part', part:at.part, cat:d.v, how:by }, true), more: () => { more = !more; render(); },
+    bincat: () => bin(listOf().filter(x => catOf(x, by) === d.v)), forever: () => forever(files.filter(x => picked.has(x.id))),
+    only: () => { only = d.v; render(); }, clear: () => { query = ''; render(); $('#q').focus(); },
+    auto: () => { const a = autos[d.n]; a.on = !a.on; at.v === 'auto' ? $('#autolist').innerHTML = autoList() : render(); toast(`Auto delete ${a.on ? 'on' : 'off'}: ${a.name}`); },
+    tick: () => { picked.has(f.id) ? picked.delete(f.id) : picked.add(f.id); render(); },
+    day: () => { const ids = d.ids.split(',').map(Number), all = ids.every(i => picked.has(i)); ids.forEach(i => all ? picked.delete(i) : picked.add(i)); render(); },
+    open: () => open(f), bin: () => bin([f]), cloud: () => f.state === 'cloud' ? move([f], 'phone') : move([f], 'cloud'),
+    binmany: () => bin(files.filter(x => picked.has(x.id))), upmany: () => move(files.filter(x => picked.has(x.id) && x.state === 'phone'), 'cloud'), downmany: () => move(files.filter(x => picked.has(x.id) && x.state === 'cloud'), 'phone'),
+    restore: () => { f.gone = false; trash.forEach(t => t.f = t.f.filter(x => x !== f)); trash = trash.filter(t => t.f.length); render(); toast('Restored'); },
+    shut, prev: () => { look.i--; viewer(); }, next: () => { look.i++; viewer(); }, book: () => { book = d.v; viewer(); },
+    info: () => toast(`${f.state === 'cloud' ? 'Only in the cloud' : 'On the phone'}, ${size(f.mb)}, ${f.when.toLocaleString('en-GB', { day:'numeric', month:'short', hour:'2-digit', minute:'2-digit' })}`),
+    outside: () => toast('Opens the file in another app'),
+    page: () => setPage(+d.v, true), apps: () => { appPick.clear(); appQuery = ''; go({ v:'apps' }); }, appsort: () => { appSort = d.v; render(); },
+    everyone: () => { const l = listOf(), all = l.every(x => picked.has(x.id)); l.forEach(x => all ? picked.delete(x.id) : picked.add(x.id)); render(); },
+    connect: () => { google = true; render(); toast('Connected. Google asks for the account in the real app'); }, leave: () => { google = false; render(); toast('Disconnected'); },
+    gphotos: () => toast('Opens photos.google.com to clean up there'),
+    emptydrive: () => { const box = $('#ask'), mb = driveTrash + binned('Drive'); if (!mb) return toast('The Trash of Drive is empty'); box.hidden = false; box.innerHTML = `<div class="ask" role="dialog" aria-label="Empty the Trash of Drive"><h4>Empty the Trash of Drive?</h4><p>${size(mb)} is deleted for good. This cannot be undone.</p><button class="btn main" id="yes">Delete forever</button><button class="btn" id="no" style="border:0">Cancel</button></div>`;
+      $('#yes').onclick = () => { box.hidden = true; for (let i = files.length; i--;) if (files[i].g === 'Drive' && files[i].gone) files[i].g = 'gone'; driveTrash = 0; freed += mb; render(); toast(`${size(mb)} free in Google`); }; $('#no').onclick = () => box.hidden = true; $('#no').focus(); },
+    apptick: () => { const i = +d.id; appPick.has(i) ? appPick.delete(i) : appPick.add(i); render(); }, appinfo: () => toast('Opens the app’s page in Settings'),
+    appcache: () => { const a = apps[d.id], c = a.cache; a.cache = 0; render(); toast(`${a.name}: ${size(c)} cache cleared`); }, appbin: () => uninstall([apps[d.id]]), appsbin: () => uninstall(liveApps().filter(a => appPick.has(a.id))),
+    allcache: () => { const c = sum(liveApps(), a => a.cache); liveApps().forEach(a => a.cache = 0); render(); toast(`${size(c)} cache cleared`); },
+  })[d.do]?.();
+});
+main.addEventListener('input', e => { if (e.target.id === 'aq') { appQuery = e.target.value; $('#applist').innerHTML = appList(); return; } if (e.target.id !== 'q') return; query = e.target.value; $('#qx').hidden = !query; $('#autolist').innerHTML = autoList(); });
+addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('#ask').hidden) $('#ask').hidden = true; else if (look) shut(); } if (look && e.key === 'ArrowRight') $('.nextp')?.click(); if (look && e.key === 'ArrowLeft') $('.prev')?.click(); });
+
+/* ---------- the list beside the phone ---------- */
+const first = (part, x) => listOfPart(part).find(x);
+const listOfPart = p => live().filter(f => f.part === p).sort((a, b) => b.when - a.when);
+const start = to => { shut(); $('#ask').hidden = true; sort = 'new'; go(to); };
+const tour = [
+  ['Photos as a grid', 'Like the phone’s gallery', () => start({ v:'part', part:'photos' })],
+  ['Check box on every photo and file', 'Tick some, or a whole day', () => { start({ v:'part', part:'photos' }); listOfPart('photos').filter((f, i) => f.state === 'phone' && (canBin(f) || i === 2)).slice(0, 4).forEach(f => picked.add(f.id)); render(); }],
+  ['Delete one photo, one tap', 'No question, with Undo', () => { start({ v:'part', part:'photos' }); const f = first('photos', canBin); if (f) bin([f]); }],
+  ['Move to cloud, one tap', 'No question. Green cloud, same place', () => { start({ v:'part', part:'photos' }); const f = first('photos', x => x.state === 'phone'); if (f) move([f], 'cloud'); }],
+  ['Excel opens in the app', 'Rows, columns and sheets', () => { start({ v:'part', part:'docs' }); const f = first('docs', x => x.type === 'xlsx'); if (f) open(f); }],
+  ['PDF opens in the app', 'All pages', () => { start({ v:'part', part:'docs' }); const f = first('docs', x => x.type === 'pdf'); if (f) open(f); }],
+  ['WhatsApp without categories', 'Groups and people, then all files', () => { start({ v:'wa' }); go({ v:'chat', chat:'Family' }); }],
+  ['Google after WhatsApp', 'Swipe the wheel, connect, clean', () => { start({ v:'home' }); google = true; render(); setPage(2, true); }],
+  ['Every app: cache, uninstall', 'All at once, or one by one', () => start({ v:'apps' })],
+  ['Search in auto delete', 'Find a person, group or kind', () => { start({ v:'auto' }); query = 'a'; only = 'People'; render(); }],
+];
+$('#tour').innerHTML = tour.map(([t, s], i) => `<li><button data-i="${i}"><i>${i + 1}</i><span>${t}<small>${s}</small></span></button></li>`).join('');
+$('#tour').onclick = e => { const b = e.target.closest('button'); if (!b) return; $$('#tour button').forEach(x => x.classList.toggle('on', x === b)); tour[b.dataset.i][2](); };
+$('#theme').onclick = e => { const b = e.target.closest('button'); if (!b) return; $$('#theme button').forEach(x => x.classList.toggle('on', x === b)); document.documentElement.dataset.theme = b.dataset.m; };
+
+render();
+</script>
+</body>
+</html>

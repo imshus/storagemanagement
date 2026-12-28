@@ -169,6 +169,10 @@ object Backend {
         }
     }
 
+    /** Address and headers of a file in the cloud, for Android's own player. The token goes to our server only. */
+    fun cloudAddress(ctx: Context, path: String): Pair<android.net.Uri, Map<String, String>> =
+        android.net.Uri.parse(serverUrl(ctx) + "/v1/cloud" + path) to mapOf("Authorization" to "Bearer ${token(ctx)}")
+
     private fun problem(c: HttpURLConnection, path: String): ApiException {
         val code = c.responseCode
         val text = c.errorStream?.use { it.readBytes().toString(Charsets.UTF_8) } ?: ""

@@ -24,6 +24,13 @@ class AutoRow(private val host: MainActivity) : Kit(host) {
         ripple(row.root)
     }
 
+    /** What to do after a change that was made on another page. */
+    private var then: () -> Unit = {}
+
+    /** Asks for the age and switches on, for all of one part. */
+    fun ask(key: String, done: () -> Unit) { then = done; show(key, null); choose() }
+    fun off(key: String, done: () -> Unit) { then = done; show(key, null); save(null) }
+
     /** The AI kind of the open category, when it is one ("kind:food" is food). */
     private val kind: String? get() = group?.takeIf { it.startsWith("${Groups.KIND}:") }?.substringAfter(':')
 
@@ -109,6 +116,7 @@ class AutoRow(private val host: MainActivity) : Kit(host) {
         show(key, group)
         host.home.showCats()
         host.replan()
-        if (days != null) host.needSchedule { show(key, group) }
+        then()
+        if (days != null) host.needSchedule { show(key, group); then() }
     }
 }

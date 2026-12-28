@@ -73,6 +73,9 @@ All `/v1` calls except register need `Authorization: Bearer <token>`.
 | `GET /v1/labels?since=<ms>` | Labels changed after a timestamp, 2000 per page (`next_since`, `more`) |
 | `GET /v1/stats` | Calls, tokens and dollars spent, per model |
 
+### Public pages
+`GET /` says what the app is and why it asks for Google Drive and Gmail; `GET /privacy` is [PRIVACY.md](../PRIVACY.md) as a web page. Google wants both, on a domain of your own, before it opens the Google connection to everyone. They are off (404) until `APP_DEVELOPER` and `APP_CONTACT_EMAIL` are in `.env`; both values are shown to everyone.
+
 ### Calls behind the app screens
 
 | Call | Screen | What it does |
@@ -104,7 +107,7 @@ Labels are a confidence from 0 to 1 for every category, so a new rule never need
 
 ### Move to cloud
 
-People move files to the cloud and the app then deletes them from the phone. The files go to Amazon S3, storage class S3 Standard, as `swift/<account>/<file id>.bin`. Set-up is in `DEPLOY.md`, section 5; `npm run check-cloud` tries the settings. Off until `S3_BUCKET` and `CLOUD_KEY` are set and the bucket works: `GET /health` says `cloud: {on}`, or `{on: false, problem}` with what is wrong, and the app hides its buttons until then. The server looks again every minute, so no restart is needed once AWS is put right. Without `S3_BUCKET`, files stay in `CLOUD_DIR` on the server instead.
+People move files to the cloud and the app then deletes them from the phone, camera files too. When a file is brought back to the phone, the app deletes it here. Every account has its own storage and never reaches the files of another. The app also opens files straight from here, with `Range` for playing videos. The files go to Amazon S3, storage class S3 Standard, as `swift/<account>/<file id>.bin`. Set-up is in `DEPLOY.md`, section 5; `npm run check-cloud` tries the settings. Off until `S3_BUCKET` and `CLOUD_KEY` are set and the bucket works: `GET /health` says `cloud: {on}`, or `{on: false, problem}` with what is wrong, and the app hides its buttons until then. The server looks again every minute, so no restart is needed once AWS is put right. Without `S3_BUCKET`, files stay in `CLOUD_DIR` on the server instead.
 
 **Encryption.** Each part is encrypted as it arrives (AES-256-CTR, a key of its own for every file, made from `CLOUD_KEY` with HKDF), so neither S3 nor the server's disk ever holds a readable file. Small pictures, names and folders are encrypted with AES-256-GCM. Email addresses, sizes, dates, kinds and SHA-256 values are in the database as they are. S3 encrypts everything once more (SSE-S3). The server has the key, so it is not end-to-end encryption: who runs the server can open files. **Without `CLOUD_KEY` the files are lost**, so keep a copy of it, and back up the database: it says which file is whose.
 

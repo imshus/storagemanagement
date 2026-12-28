@@ -6,7 +6,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 
-/** The files behind one part of a wheel. Tap a file to see it large; swipe it to the left, tick files, or move all of them to the Trash. */
+/** The files behind one part of a wheel: pictures and videos as a grid like the phone's gallery, others as rows. Tap a file to see it large; tick files to delete them or to move them to the cloud and back. */
 class FilesTab(private val host: MainActivity) : Kit(host), Tab {
     private var key = Stock.PHOTOS
     /** The category (see Groups); null = every file of this part on the phone. */
@@ -16,53 +16,77 @@ class FilesTab(private val host: MainActivity) : Kit(host), Tab {
 
     override val title: String get() = name
 
-    private class Row(val swipe: SwipeRow, val root: LinearLayout, val pic: ImageView, val icon: ImageView, val name: TextView, val sub: TextView, val check: CheckDot, val kept: TextView, val lead: View)
+    private class Row(val swipe: SwipeRow, val root: LinearLayout, val pic: ImageView, val icon: ImageView, val name: TextView, val sub: TextView, val check: CheckDot, val kept: TextView, val lead: View, val word: TextView)
 
-    private val total = total()
+    private var meta: Pair<String, String>? = null
+    override fun meta() = meta
     private val list: CardList<Stock.Item, Row> = CardList(this, ::make, ::bind)
-    private var newest = prefs().getString("files_order", "size") == "new"
-    private val order = Seg(ctx, listOf("Largest first", "Newest first")) { i ->
-        newest = i == 1
-        prefs().edit().putString("files_order", if (newest) "new" else "size").apply()
+    private val grid = PhotoGrid(host, object : PhotoGrid.Page {
+        override fun open(f: Stock.Item) = look(f)
+        override fun ticked(f: Stock.Item) = f.path in picked
+        override fun tick(l: List<Stock.Item>, on: Boolean) = this@FilesTab.tick(l, on)
+        override fun delete(f: Stock.Item) = this@FilesTab.delete(f)
+        override fun note(f: Stock.Item) = if (newest) Stock.length(f) else Ui.size(f.size)
+    })
+    /** Pictures are a grid, with the newest first until another order is chosen; other files are rows, the largest first. */
+    private val pictures: Boolean get() = key in Stock.PICTURES
+    private val orderKey: String get() = if (pictures) "grid_order" else "files_order"
+    private var newest = false
+    private val order = Seg(ctx, listOf("Newest", "Largest")) { i ->
+        newest = i == 0
+        prefs().edit().putString(orderKey, if (newest) "new" else "size").apply()
         update()
+        list.view.setSelection(0)
     }
+    /** "All | Kind | Folder" above a whole part. */
+    private val how = FrameLayout(ctx)
     private val all = CheckDot(ctx)
-    private val allCard = column()
+    private val allRow = selectAll(all) {
+        if (allTicked()) picked.clear() else picked.addAll(tickAll().map { it.path })
+        pickedChanged()
+    }
     private val auto = AutoRow(host)
 
     override val view: View
 
     init {
         val head = column()
-        head.addView(total.root)
+        head.addView(how)
         head.addView(auto.view)
-        order.choose(if (newest) 1 else 0)
-        head.addView(order, lp(b = 12))
-        list(allCard).addView(rowView(null, "Select all", null, listOf(all)) {
-            val can = selectable().map { it.path }
-            if (picked.containsAll(can)) picked.clear() else picked.addAll(can)
-            list.notifyDataSetChanged()
-            pickedChanged()
-        }.root)
-        head.addView(allCard)
+        head.addView(order, lp(b = 4))
+        head.addView(allRow)
         list.header(head)
         list.start()
         view = list.view
     }
 
-    /** Camera files are always kept, and the trash cannot take files from the memory card. */
-    private fun selectable() = list.items.filter { !it.camera && !it.card }
+    private fun tickAll() = Cloud.tickAll(ctx, list.items)
+    private fun allTicked() = tickAll().let { l -> l.isNotEmpty() && l.all { it.path in picked } }
 
     private fun pickedChanged() {
-        all.checked = selectable().let { l -> l.isNotEmpty() && l.all { it.path in picked } }
+        all.checked = allTicked()
+        if (pictures) grid.notifyDataSetChanged() else list.notifyDataSetChanged()
         host.dockChanged()
     }
+
+    private fun tick(l: List<Stock.Item>, on: Boolean) {
+        for (f in l) if (on) picked.add(f.path) else picked.remove(f.path)
+        pickedChanged()
+    }
+
+    private fun look(f: Stock.Item) = host.view(list.items, f, Stock.fullName(key))
+    private fun delete(f: Stock.Item) = host.askMove(listOf(f), Stock.fullName(key), all = false)
 
     fun open(k: String, g: String?) {
         key = k
         group = g
-        name = Stock.NAMES[k] ?: "Files"
+        name = Groups.title(k)
         picked.clear()
+        newest = prefs().getString(orderKey, if (pictures) "new" else "size") == "new"
+        order.choose(if (newest) 0 else 1)
+        how.removeAllViews()
+        if (g == null && Groups.ALL in Groups.modes(k)) Groups.seg(host, k, Groups.ALL) { host.openMode(k, it) }?.let { how.addView(it, FrameLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(12) }) }
+        list.view.adapter = if (pictures) grid else list
         list.show(emptyList(), "…")
         update()
         list.view.setSelection(0)
@@ -74,75 +98,83 @@ class FilesTab(private val host: MainActivity) : Kit(host), Tab {
         auto.show(key, group)
         val s = host.snap
         val l = if (s == null || s.files.isEmpty()) null else Groups.items(s, key, group)
-        if (s != null) group?.let { g -> Groups.of(s, key, g.substringBefore(':').takeIf { it in Groups.modes(key) } ?: Groups.modes(key).firstOrNull() ?: "").firstOrNull { it.id == g }?.let { name = it.name } }
-        total.big.text = if (l == null) "…" else Ui.size(l.sumOf { it.size })
-        total.small.text = if (l == null) "" else Ui.count(l.size, "file") + if (l.any { !it.camera && !it.card }) " · swipe to delete" else ""
-        if (l != null) picked.retainAll(l.mapTo(HashSet()) { it.path })
-        order.visibility = if (l != null && l.size > 1) View.VISIBLE else View.GONE
-        list.show(l.orEmpty().let { if (newest) it else it.sortedByDescending { f -> f.size } }, if (l == null) "Reading…" else if (!host.allFiles()) "Allow All files access in Settings first" else "Nothing here")
-        allCard.visibility = if (selectable().size > 1) View.VISIBLE else View.GONE
-        all.checked = selectable().let { x -> x.isNotEmpty() && x.all { it.path in picked } }
+        if (s != null) group?.let { g -> Groups.of(s, key, g.substringBefore(':')).firstOrNull { it.id == g }?.let { name = it.name } }
+        // Files that are only in the cloud are listed too, but take no space here.
+        val away = if (l == null) emptyList() else Groups.away(key, group)
+        meta = if (l == null) null else Ui.size(l.sumOf { it.size }) to filesText(l.size, away.size)
+        if (l != null) picked.retainAll((l + away).mapTo(HashSet()) { it.path })
+        order.visibility = if (l != null && l.size + away.size > 1) View.VISIBLE else View.GONE
+        // Files of the same second always in the same order, so one that goes to the cloud stays exactly where it is.
+        val none = if (l == null) "Reading…" else if (!host.allFiles()) "Allow All files access in Settings first" else "Nothing here"
+        list.show((l.orEmpty() + away).sortedWith(compareByDescending<Stock.Item> { if (newest) it.modified else it.size }.thenByDescending { it.path }), none)
+        if (pictures) grid.show(list.items, newest, none)
+        allRow.visibility = if (tickAll().size > 1) View.VISIBLE else View.GONE
+        all.checked = allTicked()
     }
 
     private fun make(card: LinearLayout): Row {
         val r = rowView(FrameLayout(ctx), "", "")
         val lead = r.root.getChildAt(0) as FrameLayout
-        lead.background = Ui.shape(ctx, Ui.SOFT, 14)
+        lead.background = Ui.shape(ctx, Ui.SOFT, 10)
         lead.clipToOutline = true
-        val ic = icon(R.drawable.ic_doc, Ui.ACCENT)
+        val ic = icon(R.drawable.ic_doc, Ui.ACCENT, 18)
         val pic = ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         lead.addView(ic)
+        val word = text("", 10.5f, weight = 700).apply { gravity = android.view.Gravity.CENTER; setSingleLine(true) }
+        lead.addView(word, FrameLayout.LayoutParams(MATCH, MATCH))
         lead.addView(pic, FrameLayout.LayoutParams(MATCH, MATCH))
         r.sub.oneLine()
         val check = CheckDot(ctx)
         val kept = text("Kept", 12f, Ui.GOOD, 700)
         // A finger-sized area around the tick; the rest of the row opens the file.
-        r.root.addView(FrameLayout(ctx).apply { setPadding(dp(12), dp(10), dp(2), dp(10)); addView(check) }, lp(WRAP, WRAP))
+        r.root.addView(hit(check), 0)
         r.root.addView(kept, lp(WRAP, WRAP, l = 12))
         val swipe = SwipeRow(ctx, r.root)
         card.addView(swipe)
-        return Row(swipe, r.root, pic, ic, r.title, r.sub, check, kept, lead)
+        return Row(swipe, r.root, pic, ic, r.title, r.sub, check, kept, lead, word)
     }
 
     private fun bind(h: Row, f: Stock.Item) {
-        h.swipe.bind(f.path, f.name, Cloud.button(host, f), if (f.camera || f.card) null else ({ host.askMove(listOf(f), Stock.fullName(key), all = false) }))
+        h.swipe.bind(f.path, f.name, Cloud.button(host, f), if (f.stays) null else ({ delete(f) }))
         h.name.text = f.name
-        h.sub.text = lead(Ui.size(f.size), day(f.modified), f.who)
+        val tickable = Cloud.canTick(ctx, f)
+        h.sub.text = lead(Ui.size(f.size), day(f.modified), if (f.cloud != null) "in the cloud" else if (!f.stays) null else if (f.camera) "always kept" else "SD card", f.who)
         // A video gets a larger picture, with its play mark even when there is no picture of it.
         val video = Thumbs.isVideo(f.path)
-        val side = dp(if (video) 64 else 40)
+        val side = dp(if (video) 52 else 32)
         if (h.lead.layoutParams.width != side) h.lead.layoutParams = h.lead.layoutParams.apply { width = side; height = side }
-        h.icon.visibility = if (video) View.INVISIBLE else View.VISIBLE
+        // A document shows what it is: "PDF".
+        val ext = f.name.substringAfterLast('.', "")
+        val doc = !video && Docs.isDoc(f.file)
+        val color = if (doc) Groups.typeColor(FileGroups.docType(ext)) else Stock.color(key)
+        h.word.text = if (doc) ext.uppercase().take(4) else ""
+        h.word.setTextColor(color)
+        h.lead.background = Ui.shape(ctx, Ui.tint(color), 10)
+        h.icon.visibility = if (video || doc) View.INVISIBLE else View.VISIBLE
         h.icon.setImageResource(Stock.icon(key))
         h.icon.setColorFilter(Stock.color(key))
-        Thumbs.into(ctx, h.pic, f.path, f.id, side) { h.pic.visibility = if (it || video) View.VISIBLE else View.INVISIBLE }
+        val pic = { there: Boolean -> h.pic.visibility = if (there || video) View.VISIBLE else View.INVISIBLE }
+        if (doc) { h.pic.tag = null; h.pic.visibility = View.INVISIBLE } else if (f.cloud != null) Cloud.into(ctx, h.pic, f.cloud, pic) else Thumbs.into(ctx, h.pic, f.path, f.id, side, pic)
         h.check.checked = f.path in picked
         val tick = h.check.parent as View
-        tick.visibility = if (f.camera || f.card) View.GONE else View.VISIBLE
-        h.kept.visibility = if (f.camera || f.card) View.VISIBLE else View.GONE
+        tick.visibility = if (tickable) View.VISIBLE else View.INVISIBLE
+        h.kept.visibility = if (tickable) View.GONE else View.VISIBLE
         h.kept.text = if (f.camera) "Kept" else "SD card"
         h.kept.setTextColor(if (f.camera) Ui.GOOD else Ui.MUTED)
         h.root.contentDescription = "${f.name}, ${Ui.size(f.size)}"
         fun pick() {
-            if (f.camera) return host.toast("Camera files are always kept")
-            if (f.card) return host.toast("Files on the SD card cannot go to the Trash")
-            if (!picked.remove(f.path)) picked.add(f.path)
-            h.check.checked = f.path in picked
-            pickedChanged()
+            if (!tickable) return host.toast(if (f.camera) "Camera files are always kept" else "Files on the SD card cannot go to the Trash")
+            h.check.pop = true
+            tick(listOf(f), f.path !in picked)
         }
         tick.contentDescription = "Select ${f.name}"
         tick.setOnClickListener { pick() }
         h.root.setOnLongClickListener { pick(); true }
-        h.root.setOnClickListener { host.view(list.items, f, Stock.fullName(key)) }
+        h.root.setOnClickListener { look(f) }
     }
 
-    override fun dock(): Dock? {
-        val can = selectable()
-        if (can.isEmpty()) return null
-        val sel = can.filter { it.path in picked }
-        if (sel.isEmpty()) return Dock("Delete all ${fmt(can.size)} · ${Ui.size(can.sumOf { it.size })}", cloud = host.toCloud(list.items)) { host.askMove(list.items, Stock.fullName(key), all = true) }
-        return Dock("${toTrash(fmt(sel.size))} · ${Ui.size(sel.sumOf { it.size })}", cloud = host.toCloud(sel) { picked.clear(); list.notifyDataSetChanged(); pickedChanged() }) {
-            host.askMove(sel, Stock.fullName(key), all = false) { picked.clear(); host.dockChanged() }
-        }
+    /** Only for ticked files, like in a gallery: with nothing ticked no tap here can delete anything. */
+    override fun dock(): List<Pill> = list.items.filter { it.path in picked }.let { l ->
+        if (l.isEmpty()) emptyList() else host.tickedDock(l, Stock.fullName(key), whole = group == null && allTicked()) { picked.clear(); pickedChanged() }
     }
 }

@@ -142,8 +142,8 @@ class Sheets(private val host: MainActivity) : Kit(host) {
             host.askMove(l, one ?: if (page == 1) "WhatsApp files" else "Files", all = true) { close() }
         }
         if (Cloud.on(ctx)) panel.addView(button("Move to cloud instead") {
-            val l = files()
-            if (l.isEmpty()) host.toast("Choose something first") else Cloud.ask(host, l, { host.toast(it) }) { close() }
+            val l = files().filter { !it.camera && !it.card } // this page is about freeing space
+            if (l.isEmpty()) host.toast("Choose something first") else Cloud.send(host, l, { host.toast(it) }) { close() }
         }, lp(b = 10))
         panel.addView(go)
         update()

@@ -18,17 +18,17 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import kotlin.math.abs
 
-/** A row of a list with "Move to cloud" and a trash can at its end; swiping the row to the left deletes too. [front] is the row itself; it needs its own click listener. */
+/** A row of a list with the cloud button (green with a tick: it is in the cloud) and a trash can at its end; swiping the row to the left deletes too. [front] is the row itself; it needs its own click listener. */
 @SuppressLint("ViewConstructor")
 class SwipeRow(ctx: Context, val front: LinearLayout) : FrameLayout(ctx) {
     private val kit = Kit(ctx)
-    private val cloud = kit.mini(R.drawable.ic_cloud) { if (!leaving && !dragging) toCloud?.invoke() }
+    private val cloud = CloudMark(ctx).apply { setOnClickListener { if (!leaving && !dragging) toCloud?.tap?.invoke() } }
     private val bin = kit.bin("") { if (!leaving && !dragging) leave() }
     private var key: Any? = null
     /** Null: this row cannot be deleted, so it does not move. */
     private var delete: (() -> Unit)? = null
-    /** Null: the server has no cloud, or this file stays on the phone. */
-    private var toCloud: (() -> Unit)? = null
+    /** Null: the server has no cloud. */
+    private var toCloud: Cloud.Act? = null
 
     private val red = Paint().apply { color = Ui.BAD_FILL }
     private val can = ctx.getDrawable(R.drawable.ic_trash)?.mutate()?.apply { setTint(Color.WHITE) }
@@ -46,15 +46,14 @@ class SwipeRow(ctx: Context, val front: LinearLayout) : FrameLayout(ctx) {
         setWillNotDraw(false)
         addView(front, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         kit.ripple(front)
-        front.addView(cloud)
+        front.addView(cloud, LinearLayout.LayoutParams(kit.dp(36), kit.dp(44)))
         front.addView(bin)
     }
 
     /** Shows another file ([key], called [name]) in this row; the same file again leaves a swipe that is under way alone. */
-    fun bind(key: Any, name: String, toCloud: (() -> Unit)?, delete: (() -> Unit)?) {
+    fun bind(key: Any, name: String, toCloud: Cloud.Act?, delete: (() -> Unit)?) {
         this.toCloud = toCloud
-        cloud.visibility = if (toCloud == null) View.GONE else View.VISIBLE
-        cloud.contentDescription = "Move $name to cloud"
+        cloud.show(toCloud, name)
         this.delete = delete
         bin.visibility = if (delete == null) View.GONE else View.VISIBLE
         bin.contentDescription = "Delete $name"
@@ -153,4 +152,52 @@ class SwipeRow(ctx: Context, val front: LinearLayout) : FrameLayout(ctx) {
     }
 
     companion object { private const val FAR = 0.38f }
+}
+
+/** A file in a list: a tick, what it is, its name with one or two small lines, the cloud and a trash can. */
+class FileRow(kit: Kit, card: LinearLayout) {
+    private val ctx = kit.ctx
+    val check = CheckDot(ctx)
+    /** The finger-sized area around the tick. */
+    val tick: View
+    private val pic = kit.icon(R.drawable.ic_doc, Ui.ACCENT, 18)
+    private val word = kit.text("", 10.5f, weight = 700).apply { gravity = android.view.Gravity.CENTER; setSingleLine(true) }
+    val lead = FrameLayout(ctx).apply { addView(pic); addView(word, FrameLayout.LayoutParams(kit.MATCH, kit.MATCH)) }
+    private val row = kit.rowView(lead, "", "")
+    val name = row.title
+    val sub = with(kit) { row.sub.oneLine() }
+    /** One more line, hidden while it is empty. */
+    val more = with(kit) { text("", 11.5f, Ui.ACCENT, 600).oneLine() }
+    val root: LinearLayout = row.root
+    val swipe: SwipeRow
+
+    init {
+        (name.parent as LinearLayout).addView(more)
+        tick = kit.hit(check)
+        root.addView(tick, 0)
+        swipe = SwipeRow(ctx, root)
+        card.addView(swipe)
+    }
+
+    fun icon(res: Int, color: Int, back: Int = Ui.tint(color)) {
+        word.text = ""
+        pic.visibility = View.VISIBLE
+        pic.setImageResource(res)
+        pic.setColorFilter(color)
+        lead.background = Ui.shape(ctx, back, 10)
+    }
+
+    /** "PDF" */
+    fun letters(t: String, color: Int) {
+        pic.visibility = View.INVISIBLE
+        word.text = t
+        word.setTextColor(color)
+        lead.background = Ui.shape(ctx, Ui.tint(color), 10)
+    }
+
+    fun more(t: String, color: Int = Ui.ACCENT) {
+        more.visibility = if (t.isEmpty()) View.GONE else View.VISIBLE
+        more.text = t
+        more.setTextColor(color)
+    }
 }

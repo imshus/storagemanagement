@@ -1,8 +1,8 @@
 package com.sift.clean
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
-import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
@@ -10,6 +10,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import java.io.File
 import java.util.concurrent.Executors
 
 /** The dark bar near the bottom with a short message and Undo, for the pages outside the main screen. */
@@ -17,10 +18,10 @@ class Snack(from: Activity, root: FrameLayout, bottom: Int) {
     private val kit = Kit(from)
     private val main = Handler(Looper.getMainLooper())
     private val hide = Runnable { box.visibility = View.GONE }
-    private val text = kit.text("", 13f, Color.WHITE).apply { setPadding(0, kit.dp(8), kit.dp(8), kit.dp(8)) }
-    private val link = kit.text("Undo", 13f, 0xFFB4B0FF.toInt(), 700).apply { setPadding(kit.dp(8), kit.dp(10), kit.dp(8), kit.dp(10)) }
+    private val text = kit.text("", 12.5f, Ui.TOAST_INK).apply { setPadding(0, kit.dp(8), kit.dp(8), kit.dp(8)) }
+    private val link = kit.text("Undo", 12.5f, Ui.TOAST_LINK, 700).apply { setPadding(kit.dp(8), kit.dp(10), kit.dp(8), kit.dp(10)) }
     private val box: LinearLayout = kit.across().apply {
-        background = Ui.shape(from, 0xF22A2E45.toInt(), 16)
+        background = Ui.shape(from, Ui.TOAST, 16)
         setPadding(kit.dp(16), kit.dp(4), kit.dp(8), kit.dp(4))
         minimumHeight = kit.dp(46)
         visibility = View.GONE
@@ -39,11 +40,11 @@ class Snack(from: Activity, root: FrameLayout, bottom: Int) {
         link.setOnClickListener { main.removeCallbacks(hide); box.visibility = View.GONE; undo?.invoke() }
         box.visibility = View.VISIBLE
         main.removeCallbacks(hide)
-        main.postDelayed(hide, if (undo != null) 5000 else 4000)
+        main.postDelayed(hide, if (undo != null) 7000 else 4000)
     }
 }
 
-/** Moves single files to the Trash, with Undo (or deletes them for good when the user chose that): the Delete button of the viewer and the swipe in the lists. */
+/** Deletes files with one tap: to the Trash, with Undo and without a question (or for good, after one, when the user chose that). */
 class Bin(private val from: Activity, val snack: Snack) {
     private var jobs = 0
     val busy: Boolean get() = jobs > 0
@@ -61,40 +62,65 @@ class Bin(private val from: Activity, val snack: Snack) {
         }
     }
 
-    /** [what] is the name of the part for the history (never the name of a chat). [gone] and [back] change the page. */
-    fun delete(f: Stock.Item, what: String, gone: (Engine.Batch) -> Unit, back: () -> Unit) {
-        if (f.camera || Rules.folderKind(f.path) == Rules.CAMERA) return snack.show("Swift always keeps camera files. Use your Gallery to delete this one.")
-        if (f.card) return snack.show("Files on the SD card cannot go to the Trash.")
-        fun go() = work({ Engine.moveChosen(from.applicationContext, listOf(f.file to f.kind), what) }) { b ->
-            if (b.moved == 0) return@work snack.show("This file could not be moved")
+    /**
+     * [what] is the name of the part for the history (never the name of a chat). [gone] takes the files off
+     * the page, [back] gets the paths that Undo has put back.
+     */
+    fun delete(files: List<Stock.Item>, what: String, gone: (Engine.Batch) -> Unit, back: (Set<String>) -> Unit) {
+        val can = able(files) ?: return
+        if (Engine.direct(from)) forever(can, what, gone, orTrash = { trash(can, what, gone, back) }) else trash(can, what, gone, back)
+    }
+
+    /** Those that may be deleted; says why when there are none. Files of the camera are never deleted. */
+    private fun able(files: List<Stock.Item>): List<Stock.Item>? {
+        val can = files.filter { !it.stays && Rules.folderKind(it.path) != Rules.CAMERA }
+        if (can.isEmpty()) snack.show(when {
+            files.isEmpty() -> "Choose something first"
+            files.all { it.cloud != null } -> if (files.size == 1) "This file is in the cloud, not on the phone." else "These files are in the cloud, not on the phone."
+            files.any { it.card && !it.camera } -> "Files on the SD card cannot go to the Trash."
+            else -> "Swift always keeps camera files. Use your Gallery to delete them."
+        })
+        return can.ifEmpty { null }
+    }
+
+    private fun trash(can: List<Stock.Item>, what: String, gone: (Engine.Batch) -> Unit, back: (Set<String>) -> Unit) =
+        work({ Engine.moveChosen(from.applicationContext, can.map { it.file to it.kind }, what) }) { b ->
+            if (b.moved == 0) return@work snack.show(if (can.size == 1) "This file could not be moved" else "These files could not be moved")
             gone(b)
-            snack.show("Moved to Trash") {
-                work({ Engine.restoreItems(from.applicationContext, b.items, keep = false) }) { (n, _) ->
-                    if (n == 0) return@work snack.show("It could not be put back. It is in the Trash.")
-                    back()
-                    snack.show("Restored")
+            snack.show((if (can.size == 1) "Moved to Trash" else "${Ui.count(b.moved, "file")} moved to Trash") + if (b.failed > 0) ", ${b.failed} could not be" else "") {
+                work({
+                    Engine.restoreItems(from.applicationContext, b.items, keep = false)
+                    b.items.map { it.orig }.filterTo(HashSet()) { File(it).isFile }
+                }) { on ->
+                    if (on.isEmpty()) return@work snack.show("It could not be put back. It is in the Trash.")
+                    back(on)
+                    snack.show(if (on.size == b.moved) "Restored" else "${Ui.count(on.size, "file")} restored, the others are in the Trash")
                 }
             }
         }
-        if (Engine.direct(from)) {
-            AlertDialog.Builder(from)
-                .setTitle("Delete forever?")
-                .setMessage("${f.name}, ${Ui.size(f.size)}, will be deleted from the phone for good. This cannot be undone." +
-                    if (f.read == WaAuto.Read.IMPORTANT) "\n\nThis looks like an ID card, an important paper or a photo of a person." else "")
-                .setPositiveButton("Delete forever") { _, _ ->
-                    work({ Engine.deleteChosen(from.applicationContext, listOf(f.file to f.kind), what) }) { b ->
-                        if (b.moved == 0) return@work snack.show("This file could not be deleted")
-                        gone(b)
-                        snack.show("Deleted for good")
-                    }
+
+    /** Deletes files for good; this does ask. [orTrash]: the Trash is offered instead. */
+    fun forever(files: List<Stock.Item>, what: String, gone: (Engine.Batch) -> Unit, orTrash: (() -> Unit)? = null) {
+        val can = able(files) ?: return
+        val risky = can.count { it.read == WaAuto.Read.IMPORTANT }
+        val unread = can.count { it.read == WaAuto.Read.NOT_YET }
+        val b = AlertDialog.Builder(from)
+            .setTitle(if (can.size == 1) "Delete forever?" else "Delete ${Ui.count(can.size, "file")} forever?")
+            .setMessage(
+                (if (can.size == 1) "${can[0].name}, ${Ui.size(can[0].size)}," else Ui.size(can.sumOf { it.size })) + " will be deleted from the phone for good. This cannot be undone." +
+                    (if (risky == 0) "" else "\n\n${if (can.size == 1) "This looks" else "$risky of them look"} like an ID card, an important paper or a photo of a person.") +
+                    if (unread == 0) "" else "\n\nThe AI has not read ${if (can.size == 1) "it" else "$unread of them"} yet, so Swift cannot tell if ${if (unread == 1) "it is" else "they are"} important.",
+            )
+            .setPositiveButton("Delete forever") { _, _ ->
+                work({ Engine.deleteChosen(from.applicationContext, can.map { it.file to it.kind }, what) }) { x ->
+                    if (x.moved == 0) return@work snack.show(if (can.size == 1) "This file could not be deleted" else "These files could not be deleted")
+                    gone(x)
+                    snack.show("${if (can.size == 1) "Deleted for good" else "${Ui.count(x.moved, "file")} deleted for good"}, ${Ui.size(x.bytes)} freed" + if (x.failed > 0) ". ${x.failed} could not be deleted" else "")
                 }
-                .setNeutralButton("Move to Trash") { _, _ -> go() }
-                .setNegativeButton("Cancel", null).show()
-        } else if (f.read != WaAuto.Read.IMPORTANT) go() else AlertDialog.Builder(from)
-            .setTitle("Move to Trash?")
-            .setMessage("${f.name}\n\nThis looks like an ID card, an important paper or a photo of a person. You can restore it for 7 days.")
-            .setPositiveButton("Move to Trash") { _, _ -> go() }
-            .setNegativeButton("Cancel", null).show()
+            }
+            .setNegativeButton("Cancel", null)
+        if (orTrash != null) b.setNeutralButton("Move to Trash") { _, _ -> orTrash() }
+        b.show()
     }
 
     /** Says once that rows can be swiped. */
@@ -106,16 +132,74 @@ class Bin(private val from: Activity, val snack: Snack) {
     }
 
     companion object {
-        /** The list [now] with the restored [file] back in its place, as it was in [before]. The list may have been read again since. */
-        fun <T> with(now: List<T>, before: List<T>, file: T, path: (T) -> String): List<T> {
-            if (now.any { path(it) == path(file) }) return now
-            val above = before.subList(0, maxOf(0, before.indexOf(file))).mapTo(HashSet(), path)
-            val at = now.indexOfLast { path(it) in above } + 1
-            return now.subList(0, at) + file + now.subList(at, now.size)
+        /** The list [now] with those of [before] whose paths are in [back], in their old places. The list may have been read again since. */
+        fun <T> with(now: List<T>, before: List<T>, back: Set<String>, path: (T) -> String): List<T> {
+            val here = now.associateBy(path)
+            val old = before.mapTo(HashSet(), path)
+            return before.mapNotNull { here[path(it)] ?: it.takeIf { x -> path(x) in back } } + now.filter { path(it) !in old }
         }
 
         private val one = Executors.newSingleThreadExecutor { r -> Thread(r, "bin").apply { isDaemon = true } }
         /** The bar and the bin for a page with buttons at its bottom. */
-        fun on(a: Activity): Bin = Bin(a, Snack(a, a.findViewById(android.R.id.content), 132))
+        fun on(a: Activity): Bin = Bin(a, Snack(a, a.findViewById(android.R.id.content), 84))
+    }
+}
+
+/**
+ * The floating buttons on the pages of their own: the cloud, and Delete with one tap (a long press deletes for good, after a
+ * question). They are there only while something is ticked, so no tap can empty a whole list by mistake.
+ */
+@SuppressLint("ViewConstructor")
+class PickBar(private val from: Activity, /** Asked for at the first tap: made earlier, its bar with Undo would be lost when the page gets its content. */ private val bins: () -> Bin, private val what: () -> String, private val picked: () -> List<Stock.Item>, private val page: Page) : FrameLayout(from) {
+    interface Page {
+        /** These have left the phone. */
+        fun gone(paths: Set<String>)
+        /** Undo has put these back. */
+        fun back(paths: Set<String>)
+        /** Shows the clouds as they are now; [back]: files that have just come back to the phone. */
+        fun paint(back: CloudAway)
+        /** Reads the phone's files again. */
+        fun reload()
+        /** Why nothing can be deleted at the moment. */
+        fun wait(): String? = null
+        /** Everything there is on the page is ticked, without a search: then only the cloud is offered. */
+        fun whole(): Boolean = false
+    }
+
+    private val bin: Bin get() = bins()
+    private val kit = Kit(from)
+    private val pills = PillBar(kit)
+    private val say = { m: String -> android.widget.Toast.makeText(from, m, android.widget.Toast.LENGTH_LONG).show() }
+
+    init { Cloud.follow(this, from, page::paint, page::reload) }
+
+    /** The whole screen: [content], and the buttons over its end. Takes the place of the page's own frame. */
+    fun over(content: View): View {
+        content.fitsSystemWindows = false
+        setBackgroundColor(Ui.BG)
+        fitsSystemWindows = true
+        val match = ViewGroup.LayoutParams.MATCH_PARENT
+        addView(content, LayoutParams(match, match))
+        addView(pills.view, LayoutParams(match, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+        return this
+    }
+
+    private fun ready(go: () -> Unit) {
+        val wait = page.wait()
+        if (wait != null) bin.snack.show(wait) else if (!bin.busy) go()
+    }
+
+    fun update() {
+        val l = picked()
+        val can = l.filter { !it.stays }
+        val out = ArrayList<Pill>()
+        val up = Cloud.offers(from, l)
+        if (up) out.add(Pill(Cloud.label(l), R.drawable.ic_cloud) { picked().let { Cloud.send(from, it, say) } })
+        else if (l.any { it.cloud != null }) out.add(Pill(Cloud.backLabel(l), R.drawable.ic_phone) { Cloud.restore(from, picked().mapNotNull { it.cloud }, say) })
+        if (can.isNotEmpty() && !(up && l.size > 1 && page.whole())) out.add(Pill("Delete · ${kit.fmt(can.size)}", R.drawable.ic_trash, red = true, hold = { ready { bin.forever(picked(), what(), { page.gone(it.paths) }) } }) {
+            ready { bin.delete(picked(), what(), { page.gone(it.paths) }, page::back) }
+        })
+        pills.show(out)
+        kit.room(this, out.isNotEmpty())
     }
 }

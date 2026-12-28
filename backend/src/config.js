@@ -1,7 +1,6 @@
 // Reads settings from environment variables (and backend/.env if present).
 // Secrets live only here, never in the repo or the APK.
 import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -29,6 +28,8 @@ export function loadConfig() {
     root,
     host: str('HOST', '0.0.0.0'),
     port: num('PORT', 8787),
+    // Who stands on the public pages "/" and "/privacy" (pages.js); without both there are no pages.
+    pages: { developer: str('APP_DEVELOPER', undefined), email: str('APP_CONTACT_EMAIL', undefined) },
     // MongoDB when MONGO_DB_URL is set; otherwise a local SQLite file at DB_PATH.
     mongo: {
       url: str('MONGO_DB_URL', undefined),
@@ -72,10 +73,10 @@ export function loadConfig() {
     cloud: {
       key: str('CLOUD_KEY', undefined),
       s3: bucket && { bucket, region: str('AWS_REGION', 'ap-south-1') },
-      dir: str('CLOUD_DIR', undefined) ? path.resolve(root, str('CLOUD_DIR')) : bucket && path.join(tmpdir(), 'swift-upload'),
+      dir: str('CLOUD_DIR', undefined) ? path.resolve(root, str('CLOUD_DIR')) : bucket && path.join(root, 'data', 'upload'), // not the temp folder: on many servers that is a small disk in memory
       quotaBytes: num('CLOUD_GB_PER_USER', 5) * 1e9,
       totalBytes: num('CLOUD_GB_TOTAL', 50) * 1e9,
-      minFreeBytes: num('CLOUD_KEEP_FREE_GB', 2) * 1e9,
+      minFreeBytes: num('CLOUD_KEEP_FREE_GB', 1) * 1e9,
       maxFileBytes: Math.min(num('CLOUD_MAX_FILE_GB', 2), bucket ? 5 : Infinity) * 1e9, // S3 takes up to 5 GB at once
       // Files come in parts of this size: nginx refuses bodies over 1 MB unless told otherwise.
       chunkBytes: num('CLOUD_CHUNK_BYTES', 900_000),

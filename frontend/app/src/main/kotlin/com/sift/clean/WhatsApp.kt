@@ -166,11 +166,23 @@ object WhatsApp {
         match(store, raw.filter { !it.third && it.first.path !in known }, known)
         val links = store.waFiles()
         val names = WaContacts.names(ctx) // numbers become the names saved on the phone
+        return raw.map { (f, kind, sent) -> linked(f.path, f.length(), f.lastModified(), kind, sent, links[f.path], names) }.sortedByDescending { it.modified }
+    }
+
+    /** WhatsApp files that are only in the cloud, by the path they had, with their chat. */
+    fun away(ctx: Context, files: Map<String, CloudStored>): List<WaFile> {
+        if (files.isEmpty()) return emptyList()
+        val links = LabelStore.get(ctx).waFiles()
+        val names = WaContacts.names(ctx)
+        return files.mapNotNull { (path, s) ->
+            val kind = kindOfFolder(path.substringAfter("/Media/").substringBefore('/')) ?: return@mapNotNull null
+            linked(path, s.size, s.time, kind, "/Sent/" in path, links[path], names)
+        }
+    }
+
+    private fun linked(path: String, size: Long, modified: Long, kind: String, sent: Boolean, l: WaFile?, names: WaNames?): WaFile {
         fun named(s: String) = WaTitle.clean(s).let { names?.of(it) ?: it }
-        return raw.map { (f, kind, sent) ->
-            val l = links[f.path]
-            WaFile(f.path, f.length(), f.lastModified(), kind, sent, l?.chat?.let { if (l.isGroup) WaTitle.clean(it) else named(it) }, l?.isGroup ?: false, l?.sender?.let { named(it) })
-        }.sortedByDescending { it.modified }
+        return WaFile(path, size, modified, kind, sent, l?.chat?.let { if (l.isGroup) WaTitle.clean(it) else named(it) }, l?.isGroup ?: false, l?.sender?.let { named(it) })
     }
 
     /** Links files to notifications: same kind, closest time within 5 minutes; documents by name first. */
@@ -295,26 +307,6 @@ object WhatsApp {
         return AutoPlan(go, counts)
     }
 
-    // ------------------------------------------------------------ remove
-
-    fun moveToTrash(ctx: Context, files: List<WaFile>): String {
-        val r = Engine.moveOther(ctx, files.map { it.file to "whatsapp_${it.kind}" })
-        ServerSync.report(ctx, "trash", r.moved, r.bytes, r.failed, what = "WhatsApp files")
-        return "WHATSAPP: moved ${r.moved} files to SiftTrash (restorable for 7 days), failed=${r.failed}"
-    }
-
-    fun deleteForever(ctx: Context, files: List<WaFile>): String {
-        var deleted = 0
-        var bytes = 0L
-        val gone = ArrayList<String>()
-        for (w in files) {
-            val len = w.file.length()
-            if (w.file.isFile && w.file.delete()) { deleted++; bytes += len; gone.add(w.path) }
-        }
-        if (gone.isNotEmpty()) android.media.MediaScannerConnection.scanFile(ctx, gone.toTypedArray(), null, null)
-        ServerSync.report(ctx, "delete_forever", deleted, bytes, files.size - deleted)
-        return "WHATSAPP: $deleted files deleted for good (${Ui.size(bytes)} freed), failed=${files.size - deleted}"
-    }
 }
 
 /** Receives notifications once the user turns on Notification access for Sift; keeps only WhatsApp's. */

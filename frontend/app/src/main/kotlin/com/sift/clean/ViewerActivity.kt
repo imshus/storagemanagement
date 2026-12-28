@@ -7,6 +7,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
 import android.view.Gravity
@@ -25,10 +26,13 @@ import java.util.Locale
 import java.util.concurrent.Executors
 
 /**
- * One file on the whole screen: swipe to the next, pinch or double tap to zoom. Photos, videos,
- * audio, PDF pages and the words of other documents show here; Open shows a file in its own app.
+ * One file on the whole screen: swipe to the next, pinch or double tap to zoom. Photos, videos, audio,
+ * the pages of a PDF, the tables of Excel files and the words of other documents show here; Open shows a
+ * file in its own app.
  * Delete, or pushing a picture up, moves the file to the Trash with Undo; a file from the Trash can
- * be restored or deleted for good.
+ * be restored or deleted for good. Files in the cloud have a green cloud and open straight from
+ * there: videos and audio play while they load, the others are fetched into the app's own folder for
+ * a while. A file that goes to the cloud or comes back stays on screen, as what it is now.
  */
 class ViewerActivity : Activity() {
 
@@ -37,15 +41,18 @@ class ViewerActivity : Activity() {
         /** Too long for an Intent, so the list is handed over here. Gone when Android has closed the app: then the viewer closes too. */
         private var show: Show? = null
 
-        /** Path and size of files that left their list here. Minus = it left the Trash. */
+        /** Path and size of files that left their list here. Minus = it left the Trash. 0 = it went to the cloud, or left it. */
         private val gone = HashMap<String, Long>()
 
         /** A video plays at once; a recording only with [listen], when its play button was tapped. */
         fun open(from: Activity, files: List<Stock.Item>, at: Int, what: String, trash: Map<String, Engine.TrashItem> = emptyMap(), listen: Boolean = false) {
             if (files.isEmpty()) return
-            show = Show(ArrayList(files), at.coerceIn(0, files.size - 1), what, trash, listen)
+            show = Show(files.mapTo(ArrayList(files.size)) { f -> f.cloud?.let { Cloud.item(from, it, f) } ?: f }, at.coerceIn(0, files.size - 1), what, trash, listen)
             from.startActivity(Intent(from, ViewerActivity::class.java))
         }
+
+        /** Files that are in the cloud, not on the phone. */
+        fun openCloud(from: Activity, files: List<CloudStored>, at: Int) = open(from, files.map { Cloud.item(from, it) }, at, "Cloud")
 
         /** For the page that opened the viewer: what is gone since it asked last. */
         fun takeGone(): Map<String, Long> = HashMap(gone).also { gone.clear() }
@@ -53,26 +60,38 @@ class ViewerActivity : Activity() {
         /** Shows a file in the phone's own app for it. */
         fun openOutside(from: Activity, path: String, say: (String) -> Unit) {
             Thread {
+                val f = File(path)
+                val type = mime(f)
                 val uri = try {
                     from.contentResolver.query(
                         MediaStore.Files.getContentUri("external"), arrayOf(MediaStore.Files.FileColumns._ID),
                         "${MediaStore.Files.FileColumns.DATA} = ?", arrayOf(path), null,
                     )?.use { c -> if (c.moveToFirst()) ContentUris.withAppendedId(MediaStore.Files.getContentUri("external"), c.getLong(0)) else null }
                 } catch (_: Exception) { null }
-                from.runOnUiThread {
-                    if (uri == null) return@runOnUiThread say("Not in the phone's file list; open it from the Files app")
-                    val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(File(path).extension.lowercase(Locale.ROOT)) ?: "*/*"
-                    try {
-                        from.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-                    } catch (_: Exception) { say("No app to open this file") }
-                }
+                // Documents of WhatsApp and new files are often not in Android's list; then Swift hands them over itself.
+                from.runOnUiThread { if (f.isFile) hand(from, uri ?: CloudFiles.uri(from, f), type, say) else say("This file is not on the phone any more") }
             }.start()
         }
 
+        private fun known(name: String): String? = MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase(Locale.ROOT))
+
+        /** By its name, or by how it begins: WhatsApp saves some documents without an ending. */
+        fun mime(f: File): String = known(f.name) ?: if (isPdf(f)) "application/pdf" else "*/*"
+
+        private fun isPdf(f: File): Boolean = try { f.inputStream().use { s -> val b = ByteArray(5); s.read(b) == 5 && String(b, Charsets.ISO_8859_1) == "%PDF-" } } catch (_: java.io.IOException) { false }
+
+        private fun hand(from: Activity, uri: Uri, type: String, say: (String) -> Unit) = try {
+            from.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        } catch (_: Exception) { say("There is no app on this phone to open this file") }
+
+        /** On mobile data the app asks before it loads more than this. */
+        private const val MUCH = 20_000_000L
+
         private val AUDIO = setOf("mp3", "m4a", "aac", "opus", "ogg", "oga", "amr", "wav", "flac", "awb", "mid")
+        private val SHEETS = setOf("xlsx", "xlsm", "xls", "ods", "csv", "tsv")
     }
 
-    private enum class Look { IMAGE, VIDEO, AUDIO, PDF, WORDS, OTHER }
+    private enum class Look { IMAGE, VIDEO, AUDIO, PDF, SHEET, WORDS, OTHER }
 
     private fun look(f: Stock.Item): Look {
         val ext = f.path.substringAfterLast('.', "").lowercase(Locale.ROOT)
@@ -82,10 +101,14 @@ class ViewerActivity : Activity() {
             Thumbs.isImage(f.path) -> Look.IMAGE
             Thumbs.isVideo(f.path) -> Look.VIDEO
             ext == "pdf" -> Look.PDF
+            ext in SHEETS -> Look.SHEET
             Docs.isDoc(f.file) -> Look.WORDS
-            else -> Look.OTHER
+            else -> odd.getOrPut(f.file.path) { if (isPdf(f.file)) Look.PDF else Look.OTHER }
         }
     }
+
+    /** Files whose name does not say what they are. */
+    private val odd = HashMap<String, Look>()
 
     private lateinit var on: Show
     private lateinit var kit: Kit
@@ -97,6 +120,7 @@ class ViewerActivity : Activity() {
     private lateinit var bin: Bin
     private lateinit var hint: TextView
     private val pool = Executors.newFixedThreadPool(2)
+    private val net = lazy { Executors.newFixedThreadPool(3) }
 
     private val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
     private val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
@@ -116,13 +140,15 @@ class ViewerActivity : Activity() {
         kit = Kit(this)
 
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK); fitsSystemWindows = true }
-        pager = SwipePager(this, { Cell() }, { c, i -> c.fill(on.files[i]) }, { c, dir -> if (dir == 0) !c.canPush else c.zoom.visibility == View.VISIBLE && c.zoom.canPan(dir) })
+        pager = SwipePager(this, { Cell() }, { c, i -> c.fill(on.files[i]) }, { c, dir -> if (dir == 0) !c.canPush else c.pans(dir) })
         pager.onPage = { i ->
             val swiped = i != on.at
             on.at = i
             pager.each { if (it !== pager.current) it.stop() }
             titles()
-            if (swiped) pager.current.play(listen = false) // the next video starts too
+            pager.current.arrive()
+            // The next video starts too; from the cloud only when that costs nothing.
+            if (swiped && (on.files[i].cloud == null || Cloud.metered(this) != true)) pager.current.play(listen = false)
         }
         root.addView(pager, FrameLayout.LayoutParams(MATCH, MATCH))
         top = buildTop()
@@ -150,10 +176,21 @@ class ViewerActivity : Activity() {
     private fun say(msg: String) = bin.snack.show(msg)
     private fun <T> work(job: () -> T, done: (T) -> Unit) = bin.work(job, done)
 
-    /** Files that went to the cloud leave the list. */
-    private val cloudTold = { left: Set<String> ->
-        for (f in on.files.filter { it.path in left }) drop(f, f.size)
-        if (left.isNotEmpty() && on.files.isEmpty()) finish() else if (left.isNotEmpty()) Cloud.note?.let { say(it) }
+    /** What a file is after it went to the cloud, or came back from there; null when nothing changed. */
+    private fun now(f: Stock.Item): Stock.Item? {
+        val c = f.cloud ?: return Cloud.far(f.path)?.let { Cloud.item(this, it, f) }
+        val back = Cloud.landed(this, c) ?: return null
+        return Stock.Item(back.path, c.size, c.time, f.kind, who = f.who, tag = f.tag, camera = Rules.folderKind(back.path) == Rules.CAMERA)
+    }
+
+    private val cloudTold = { changed: Set<String> ->
+        if (changed.isNotEmpty() && on.trash.isEmpty()) {
+            val new = HashMap<Stock.Item, Stock.Item>()
+            for ((i, f) in on.files.withIndex()) now(f)?.let { new[f] = it; on.files[i] = it; gone[f.path] = 0 }
+            if (new.isNotEmpty()) pager.each { it.swap(new) }
+        }
+        if (!Cloud.running) Cloud.news()?.let { say(it) }
+        titles()
     }
     override fun onStart() { super.onStart(); Cloud.listeners.add(cloudTold) }
     override fun onStop() { Cloud.listeners.remove(cloudTold); super.onStop() }
@@ -165,6 +202,8 @@ class ViewerActivity : Activity() {
 
     override fun onDestroy() {
         pool.shutdownNow()
+        if (net.isInitialized()) net.value.shutdownNow()
+        if (::pager.isInitialized) pager.each { it.leave() }
         super.onDestroy()
     }
 
@@ -187,12 +226,14 @@ class ViewerActivity : Activity() {
         t.addView(title)
         t.addView(sub)
         r.addView(t, LinearLayout.LayoutParams(0, WRAP, 1f).apply { leftMargin = dp(6) })
+        mark = kit.icon(R.drawable.ic_cloud_done, 0xFF34D399.toInt(), 24)
+        r.addView(mark, LinearLayout.LayoutParams(dp(24), dp(24)).apply { leftMargin = dp(10) })
         return r
     }
 
     private fun buildBottom(): LinearLayout {
         val r = LinearLayout(this).apply { background = shade(false); setPadding(dp(8), dp(24), dp(8), dp(10)) }
-        fun add(icon: Int, name: String, tap: () -> Unit) {
+        fun add(icon: Int, name: String, tap: () -> Unit): LinearLayout {
             val b = kit.column().apply {
                 gravity = Gravity.CENTER_HORIZONTAL
                 contentDescription = name
@@ -203,12 +244,13 @@ class ViewerActivity : Activity() {
             }
             kit.ripple(b)
             r.addView(b, LinearLayout.LayoutParams(0, WRAP, 1f))
+            return b
         }
         if (on.trash.isEmpty()) {
-            add(R.drawable.ic_trash, "Delete") { delete() }
-            if (Cloud.on(this)) add(R.drawable.ic_cloud, "To cloud") { file()?.let { Cloud.ask(this, listOf(it), ::say) } }
+            add(R.drawable.ic_trash, "Delete") { if (file()?.cloud != null) deleteStored() else delete() }
+            move = add(R.drawable.ic_cloud, "To cloud") { file()?.let { f -> f.cloud?.let { Cloud.restore(this, listOf(it), ::say) } ?: Cloud.send(this, listOf(f), ::say) } }
             add(R.drawable.ic_info, "Details") { details() }
-            add(R.drawable.ic_open, "Open") { file()?.let { openOutside(this, it.path) { m -> say(m) } } }
+            add(R.drawable.ic_open, "Open") { file()?.let { pager.current.outside(it) } }
         } else {
             add(R.drawable.ic_restore, "Restore") { restore() }
             add(R.drawable.ic_info, "Details") { details() }
@@ -217,10 +259,24 @@ class ViewerActivity : Activity() {
         return r
     }
 
+    /** "To cloud", or "To phone" for a file that is in the cloud. */
+    private var move: LinearLayout? = null
+    /** The green cloud next to the name. */
+    private lateinit var mark: View
+
     private fun titles() {
         val f = file() ?: return
+        mark.visibility = if (on.trash.isEmpty() && Cloud.has(this, f)) View.VISIBLE else View.GONE
+        mark.contentDescription = if (f.cloud != null) "In the cloud" else "In the cloud too"
+        move?.let { b ->
+            val far = f.cloud != null
+            b.visibility = if (far || Cloud.on(this)) View.VISIBLE else View.GONE
+            (b.getChildAt(0) as ImageView).setImageResource(if (far) R.drawable.ic_restore else R.drawable.ic_cloud)
+            (b.getChildAt(1) as TextView).text = if (far) "To phone" else "To cloud"
+            b.contentDescription = if (far) "Move this file back to the phone" else "Move this file to cloud"
+        }
         title.text = f.name
-        sub.text = listOfNotNull("${kit.fmt(pager.at + 1)} of ${kit.fmt(pager.count)}", Ui.size(f.size), if (f.modified > 0) kit.day(f.modified) else null, f.who).joinToString(" · ")
+        sub.text = listOfNotNull("${kit.fmt(pager.at + 1)} of ${kit.fmt(pager.count)}", Ui.size(f.size), if (f.cloud != null) "in the cloud" else null, if (f.modified > 0) kit.day(f.modified) else null, f.who).joinToString(" · ")
     }
 
     /** A tap on the picture hides everything but the picture. */
@@ -242,9 +298,14 @@ class ViewerActivity : Activity() {
             contentDescription = "Play"
             addView(kit.icon(R.drawable.ic_play, Color.WHITE, 34))
         }
+        /** All pages of a PDF, and the tables of an Excel file; made when the first one is opened. */
+        private var pdf: PdfView? = null
+        private var sheet: SheetPage? = null
+        /** The file that is open as a table. */
+        private var book: Book? = null
         private val pages = kit.across().apply { background = Ui.shape(context, 0xB3000000.toInt(), 999); setPadding(dp(4), 0, dp(4), 0) }
         private val pageText = kit.text("", 13f, Color.WHITE, 600)
-        /** The words of a Word, Excel, PowerPoint or text file. */
+        /** The words of a Word, PowerPoint or text file. */
         private val words = kit.text("", 15f, 0xF0FFFFFF.toInt()).apply { setLineSpacing(0f, 1.25f); setPadding(dp(20), dp(84), dp(20), dp(128)); setOnClickListener { bars() } }
         private val page = ScrollView(context).apply { isFillViewport = true; visibility = GONE; addView(words) }
         private var player: VideoView? = null
@@ -252,6 +313,10 @@ class ViewerActivity : Activity() {
         private var pdfAt = 0
         private var pdfCount = 0
         private var sharp = false
+        /** How far a file from the cloud has come. */
+        private val wait = kit.text("", 13f, Color.WHITE, 600).apply { background = Ui.shape(context, 0xB3000000.toInt(), 999); setPadding(dp(16), dp(9), dp(16), dp(9)); visibility = GONE }
+        /** A file of the cloud that is fetched once its page is on screen. */
+        private var todo: Stock.Item? = null
 
         init {
             addView(zoom, LayoutParams(MATCH, MATCH))
@@ -271,20 +336,42 @@ class ViewerActivity : Activity() {
             }
             pages.addView(pageText, 1)
             addView(pages, LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(104) })
+            addView(wait, LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(104) })
             zoom.onTap = { bars() }
             zoom.onZoom = { f?.let { if (!sharp && look(it) != Look.VIDEO) { sharp = true; read(it, again = true) } } }
-            zoom.onFlick = { dir -> if (pdfCount > 1) turn(dir) }
             middle.setOnClickListener { bars() }
         }
 
         /** Pictures, videos and recordings can be pushed up to delete them; in a document that is reading on. */
-        val canPush: Boolean get() = on.trash.isEmpty() && !zoom.zoomed && f?.let { look(it) in setOf(Look.IMAGE, Look.VIDEO, Look.AUDIO) } == true
+        val canPush: Boolean get() = on.trash.isEmpty() && f?.cloud == null && !zoom.zoomed && f?.let { look(it) in setOf(Look.IMAGE, Look.VIDEO, Look.AUDIO) } == true
+
+        /** The page itself uses a finger that moves right (1) or left (-1). */
+        fun pans(dir: Int): Boolean = when {
+            zoom.visibility == View.VISIBLE -> zoom.canPan(dir)
+            pdf?.visibility == View.VISIBLE -> pdf!!.canPan(dir)
+            sheet?.visibility == View.VISIBLE -> sheet!!.canPan(dir)
+            else -> false
+        }
+
+        /** Closes the document that is open here. */
+        fun leave() {
+            pdf?.run { close(); visibility = View.GONE }
+            sheet?.visibility = View.GONE
+            book = null
+        }
 
         /** Starts a video at once, and a recording when it is to be heard. */
         fun play(listen: Boolean) { f?.let { if (look(it) == Look.VIDEO || listen && look(it) == Look.AUDIO) start(it) } }
 
+        /** The file of this page went to the cloud or came back. */
+        fun swap(new: Map<Stock.Item, Stock.Item>) {
+            fill(f?.let { new[it] } ?: return)
+            if (this === pager.current) arrive()
+        }
+
         fun fill(item: Stock.Item) {
             stop()
+            leave()
             f = item
             sharp = false
             pdfAt = 0
@@ -296,11 +383,87 @@ class ViewerActivity : Activity() {
             play.visibility = View.GONE
             middle.visibility = View.GONE
             page.visibility = View.GONE
+            wait.visibility = View.GONE
             words.text = ""
+            todo = null
+            val c = item.cloud
+            if (c != null && !item.file.isFile) far(item, c) else near(item)
+        }
+
+        // ------------------------------------------------- from the cloud
+
+        /** A file that is only in the cloud: its small picture now, the rest as soon as it is here. */
+        private fun far(item: Stock.Item, c: CloudStored) {
+            val l = look(item)
+            if (l == Look.AUDIO || l == Look.OTHER) return near(item) // these have no picture to wait for
+            Cloud.small(c.id)?.let { zoom.show(it) } ?: later {
+                val b = Cloud.readSmall(applicationContext, c)
+                runOnUiThread { if (b != null && f === item && !isDestroyed && !item.file.isFile) zoom.show(b) }
+            }
+            if (l == Look.VIDEO) return offerPlay(item) // plays while it loads
+            // The photo next to this one is fetched ahead, unless that costs something.
+            if (l == Look.IMAGE && item.size < MUCH && Cloud.metered(context) != true) fetch(item, c) { near(item) } else todo = item
+        }
+
+        /** This page is on screen now. */
+        fun arrive() {
+            val item = todo ?: return
+            todo = null
+            item.cloud?.let { c -> costly(item) { fetch(item, c) { near(item) } } }
+        }
+
+        /** Asks before much is loaded with mobile data. */
+        private fun costly(item: Stock.Item, go: () -> Unit) {
+            if (item.size < MUCH || Cloud.metered(context) != true) return go()
+            play.visibility = View.GONE
+            tell(if (look(item) == Look.VIDEO) R.drawable.ic_video else R.drawable.ic_cloud, "${item.name}\n\nThe phone is on mobile data. Loading this file uses ${Ui.size(item.size)} of it.", "Load it") {
+                middle.visibility = View.GONE
+                zoom.visibility = View.VISIBLE
+                go()
+            }
+        }
+
+        private fun later(job: () -> Unit) { try { net.value.execute(job) } catch (_: java.util.concurrent.RejectedExecutionException) {} } // closing
+
+        /** Loads the whole file; stops when the page shows another one. */
+        private fun fetch(item: Stock.Item, c: CloudStored, done: () -> Unit) {
+            wait.text = "Loading…"
+            wait.visibility = View.VISIBLE
+            later {
+                var said = 0L
+                val r = try {
+                    Result.success(Cloud.open(applicationContext, c, { have ->
+                        val t = System.currentTimeMillis()
+                        if (t - said > 200) { said = t; runOnUiThread { if (f === item) wait.text = "Loading ${have * 100 / maxOf(1, c.size)}%" } }
+                    }) { if (f !== item || isDestroyed) throw CloudMove.Stopped("") })
+                } catch (e: Exception) { Result.failure(e) }
+                runOnUiThread {
+                    if (f !== item || isDestroyed) return@runOnUiThread
+                    wait.visibility = View.GONE
+                    r.onSuccess { done() }.onFailure { e ->
+                        CleanLog.add("CLOUD: not opened (${e.javaClass.simpleName}: ${e.message})")
+                        tell(R.drawable.ic_cloud, Cloud.trouble(e), "Try again") { fill(item); arrive() }
+                    }
+                }
+            }
+        }
+
+        /** Opens the file in the phone's own app for it. */
+        fun outside(item: Stock.Item) {
+            val c = item.cloud ?: return openOutside(this@ViewerActivity, item.path, ::say)
+            fun go() = hand(this@ViewerActivity, CloudFiles.uri(context, c.id, item.name), mime(item.file), ::say)
+            if (item.file.isFile) return go()
+            stop()
+            costly(item) { fetch(item, c) { near(item); go() } }
+        }
+
+        /** A file that can be read here and now. */
+        private fun near(item: Stock.Item) {
             when (look(item)) {
-                Look.IMAGE -> { Thumbs.ready(item.path)?.let { zoom.show(it) }; read(item) }
-                Look.PDF -> read(item)
-                Look.WORDS -> { zoom.visibility = View.GONE; readWords(item) }
+                Look.IMAGE -> { zoom.visibility = View.VISIBLE; Thumbs.ready(item.path)?.let { zoom.show(it) }; read(item) }
+                Look.PDF -> readPdf(item, null)
+                Look.SHEET -> readSheet(item)
+                Look.WORDS -> readWords(item)
                 Look.VIDEO -> { Thumbs.ready(item.path)?.let { zoom.show(it) }; read(item); offerPlay(item) }
                 Look.AUDIO -> { tell(R.drawable.ic_audio, item.who ?: item.name, null); offerPlay(item) }
                 Look.OTHER -> tell(R.drawable.ic_doc, "${item.name}\n\nSwift cannot show ${item.file.extension.uppercase(Locale.ROOT).ifEmpty { "these" }} files here.", "Open in another app")
@@ -308,7 +471,7 @@ class ViewerActivity : Activity() {
         }
 
         /** Text instead of a picture. */
-        private fun tell(icon: Int, t: String, button: String?) {
+        private fun tell(icon: Int, t: String, button: String?, tap: () -> Unit = { f?.let { outside(it) } }) {
             zoom.visibility = View.GONE
             middle.visibility = View.VISIBLE
             badge.setImageResource(icon)
@@ -316,10 +479,83 @@ class ViewerActivity : Activity() {
             text.text = t
             action.visibility = if (button == null || on.trash.isNotEmpty()) View.GONE else View.VISIBLE
             action.text = button
-            action.setOnClickListener { f?.let { openOutside(this@ViewerActivity, it.path) { m -> say(m) } } }
+            action.setOnClickListener { tap() }
+        }
+
+        private fun later(item: Stock.Item, job: () -> Unit) { try { pool.execute { if (f === item) job() } } catch (_: java.util.concurrent.RejectedExecutionException) {} } // closing
+
+        private fun readPdf(item: Stock.Item, password: String?) {
+            val v = pdf ?: PdfView(context).also { v ->
+                pdf = v
+                v.onTap = { bars() }
+                v.onPage = { p, n -> pdfAt = p; pageText.text = "Page ${kit.fmt(p + 1)} of ${kit.fmt(n)}" }
+                addView(v, 1, LayoutParams(MATCH, MATCH))
+            }
+            v.visibility = View.VISIBLE
+            v.open(item.file, password) { r ->
+                if (f !== item || isDestroyed) return@open
+                r.onSuccess { n ->
+                    zoom.visibility = View.GONE
+                    pdfCount = n
+                    pages.visibility = if (n > 1) View.VISIBLE else View.GONE
+                }.onFailure { e ->
+                    v.visibility = View.GONE
+                    CleanLog.add("VIEWER: PDF not opened (${e.javaClass.simpleName})")
+                    if (e !is SecurityException) return@onFailure tell(R.drawable.ic_doc, "${item.name}\n\nThis PDF cannot be shown here. It is damaged or not complete.", "Open in another app")
+                    if (!PdfBook.knowsPasswords()) return@onFailure tell(R.drawable.ic_doc, "${item.name}\n\nThis PDF has a password. This phone's Android cannot open it inside Swift, but a PDF app can.", "Open in another app")
+                    tell(R.drawable.ic_doc, "${item.name}\n\n" + if (password == null) "This PDF has a password." else "This password is not right.", "Enter password") { askPassword(item) }
+                }
+            }
+        }
+
+        /** The password is only used to open the file now; it is not kept. */
+        private fun askPassword(item: Stock.Item) {
+            val field = android.widget.EditText(this@ViewerActivity).apply {
+                inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                hint = "Password of this PDF"
+            }
+            val box = FrameLayout(context).apply { setPadding(dp(22), dp(8), dp(22), 0); addView(field) }
+            AlertDialog.Builder(this@ViewerActivity).setTitle("Open with password").setView(box)
+                .setPositiveButton("Open") { _, _ -> if (f === item && field.text.isNotEmpty()) { middle.visibility = View.GONE; readPdf(item, field.text.toString()) } }
+                .setNegativeButton("Cancel", null).show()
+            field.requestFocus()
+        }
+
+        private fun readSheet(item: Stock.Item) {
+            val india = Locale.getDefault().country == "IN" || java.util.TimeZone.getDefault().id in setOf("Asia/Kolkata", "Asia/Calcutta")
+            later(item) {
+                val r = try { SheetTable.open(item.file, india).let { b -> Result.success(b to b.read(0)) } } catch (e: Throwable) { Result.failure(e) }
+                runOnUiThread {
+                    if (f !== item || isDestroyed) return@runOnUiThread
+                    r.onSuccess { (b, s) ->
+                        zoom.visibility = View.GONE
+                        val v = sheet ?: SheetPage(kit, ::readTable).also { v ->
+                            sheet = v
+                            addView(v, 1, LayoutParams(MATCH, MATCH).apply { topMargin = dp(64); bottomMargin = dp(84) })
+                        }
+                        book = b
+                        v.visibility = View.VISIBLE
+                        v.show(b.names, s)
+                    }.onFailure { e ->
+                        CleanLog.add("VIEWER: table not opened (${e.javaClass.simpleName})")
+                        tell(R.drawable.ic_doc, "${item.name}\n\n${(e as? SheetProblem)?.message ?: "This file is damaged or not complete."}", "Open in another app")
+                    }
+                }
+            }
+        }
+
+        /** Another sheet of the open file. */
+        private fun readTable(i: Int, done: (Sheet) -> Unit) {
+            val item = f ?: return
+            val b = book ?: return
+            later(item) {
+                val s = try { b.read(i) } catch (_: Throwable) { null }
+                runOnUiThread { if (book === b && !isDestroyed) { if (s != null) done(s) else say("This sheet cannot be read") } }
+            }
         }
 
         private fun readWords(item: Stock.Item) {
+            zoom.visibility = View.GONE
             try {
                 pool.execute {
                     if (f !== item) return@execute
@@ -337,28 +573,20 @@ class ViewerActivity : Activity() {
 
         /** Reads the picture in the background: as large as the screen, or in detail once zoomed in ([again]). */
         private fun read(item: Stock.Item, again: Boolean = false) {
-            val page = pdfAt
             val px = if (again) minOf(4096, screen * 2) else screen
             try {
                 pool.execute {
-                    if (f !== item || pdfAt != page) return@execute // swiped on
-                    var n = 0
+                    if (f !== item) return@execute // swiped on
                     val b: Bitmap? = try {
                         when (look(item)) {
-                            Look.PDF -> Pictures.pdf(item.file, page, px) { n = it }
                             Look.VIDEO -> Thumbs.large(applicationContext, item.path, item.id, px)
                             else -> Pictures.load(item.path, px, screen = true)
                         }
                     } catch (_: Throwable) { null }
                     runOnUiThread {
-                        if (f !== item || pdfAt != page || isDestroyed) return@runOnUiThread
-                        if (n > 1) { pdfCount = n; pages.visibility = View.VISIBLE; pageText.text = "Page ${page + 1} of $n" }
+                        if (f !== item || isDestroyed) return@runOnUiThread
                         if (b != null) zoom.show(b, again)
-                        else if (!again && look(item) != Look.VIDEO) tell(
-                            if (look(item) == Look.PDF) R.drawable.ic_doc else R.drawable.ic_photo,
-                            if (look(item) == Look.PDF) "This PDF cannot be shown here. It may have a password." else "This photo cannot be opened. The file is damaged or not complete.",
-                            "Open in another app",
-                        )
+                        else if (!again && look(item) != Look.VIDEO) tell(R.drawable.ic_photo, "This photo cannot be opened. The file is damaged or not complete.", "Open in another app")
                     }
                 }
             } catch (_: java.util.concurrent.RejectedExecutionException) {} // closing
@@ -366,10 +594,7 @@ class ViewerActivity : Activity() {
 
         private fun turn(step: Int) {
             val to = pdfAt + step
-            if (to !in 0 until pdfCount) return
-            pdfAt = to
-            sharp = false
-            f?.let { read(it) }
+            if (to in 0 until pdfCount) pdf?.go(to)
         }
 
         private fun offerPlay(item: Stock.Item) {
@@ -386,10 +611,21 @@ class ViewerActivity : Activity() {
             // Above the buttons at the bottom; for audio only its controls are seen.
             addView(v, LayoutParams(if (audio) dp(1) else MATCH, if (audio) dp(1) else MATCH, Gravity.CENTER).apply { bottomMargin = dp(if (audio) 0 else 96); topMargin = dp(if (audio) 0 else 64) })
             v.setMediaController(MediaController(this@ViewerActivity).apply { setAnchorView(if (audio) this@Cell else v) })
-            v.setOnPreparedListener { v.start(); if (!audio) zoom.visibility = View.GONE }
+            val c = item.cloud?.takeIf { !item.file.isFile }
+            v.setOnPreparedListener { v.start(); wait.visibility = View.GONE; if (!audio) zoom.visibility = View.GONE }
             v.setOnCompletionListener { stop(); offerPlay(item) }
-            v.setOnErrorListener { _, _, _ -> stop(); offerPlay(item); say("This file cannot be played here. Tap Open."); true }
-            v.setVideoPath(item.path)
+            v.setOnErrorListener { _, _, _ ->
+                stop()
+                offerPlay(item)
+                // It does not play while it loads: then the whole file first.
+                if (c != null) costly(item) { play.visibility = View.GONE; fetch(item, c) { near(item); start(item) } } else say("This file cannot be played here. Tap Open.")
+                true
+            }
+            if (c == null) return v.setVideoPath(item.path)
+            wait.text = "Loading…"
+            wait.visibility = View.VISIBLE
+            val (uri, key) = Backend.cloudAddress(context, "/files/${c.id}")
+            v.setVideoURI(uri, key)
         }
 
         fun stop() {
@@ -397,6 +633,7 @@ class ViewerActivity : Activity() {
             player = null
             v.stopPlayback()
             removeView(v)
+            wait.visibility = View.GONE
             f?.let { if (look(it) == Look.VIDEO) zoom.visibility = View.VISIBLE; offerPlay(it) }
         }
     }
@@ -415,7 +652,7 @@ class ViewerActivity : Activity() {
     private fun delete() {
         val f = file() ?: return
         var i = 0
-        bin.delete(f, on.what, gone = { b ->
+        bin.delete(listOf(f), on.what, gone = { b ->
             i = drop(f, b.bytes)
             if (on.files.isEmpty()) { // the list below shows that it is empty
                 android.widget.Toast.makeText(this, if (b.items.firstOrNull()?.day == "") "Deleted for good" else "Moved to Trash", android.widget.Toast.LENGTH_SHORT).show()
@@ -426,6 +663,22 @@ class ViewerActivity : Activity() {
             on.files.add(i.coerceIn(0, on.files.size), f)
             pager.show(on.files.size, i)
         })
+    }
+
+    /** Deletes a file in the cloud. */
+    private fun deleteStored() {
+        val f = file() ?: return
+        val c = f.cloud ?: return
+        val twins = Cloud.twins(this, c)
+        AlertDialog.Builder(this).setTitle("Delete from the cloud?")
+            .setMessage("${c.name}, ${Ui.size(c.size)}, will be deleted from your cloud for good. If it is not on a phone too, there is no other copy. This cannot be undone." +
+                if (twins.isEmpty()) "" else "\n\nThe same file is also in ${twins.joinToString(", ") { it.path.substringBeforeLast('/', "the main folder").substringAfterLast('/') }}, and the cloud keeps it only once. It goes from there too.")
+            .setPositiveButton("Delete forever") { _, _ ->
+                work({ Cloud.delete(applicationContext, listOf(c)) }) {
+                    drop(f, 0)
+                    if (on.files.isEmpty()) { android.widget.Toast.makeText(this, "Deleted from the cloud", android.widget.Toast.LENGTH_SHORT).show(); finish() } else say("Deleted from the cloud")
+                }
+            }.setNegativeButton("Cancel", null).show()
     }
 
     private fun restore() {
@@ -457,6 +710,14 @@ class ViewerActivity : Activity() {
 
     private fun details() {
         val f = file() ?: return
+        f.cloud?.let { c ->
+            val l = listOfNotNull(
+                "Size: ${Ui.size(c.size)}", if (c.taken > 0) "Date: ${kit.day(c.taken)}" else null, "In your cloud since ${kit.day(c.savedAt)}",
+                if (c.path.isNotEmpty()) "Folder on the phone: ${c.path.substringBeforeLast('/', "the main folder")}" else null, "Storage: ${Cloud.email(this) ?: "signed out"}",
+            )
+            AlertDialog.Builder(this).setTitle(c.name).setMessage(l.joinToString("\n")).setPositiveButton("Close", null).show()
+            return
+        }
         val t = on.trash[f.path]
         val path = t?.orig ?: f.path
         work({ if (f.id >= 0 && Thumbs.isImage(path)) LabelStore.get(applicationContext).labelOf(f.id) else null }) { l ->

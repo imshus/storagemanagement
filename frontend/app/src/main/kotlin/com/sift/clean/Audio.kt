@@ -133,6 +133,12 @@ object Audio {
         return Clip(id, path, size, duration, modified, mime, kind, call.number, contact, call.at, call.direction)
     }
 
+    /** A recording that is only in the cloud, by the path it had. How long it is, is not known. */
+    fun away(path: String, s: CloudStored): Clip {
+        val c = clip(-1, path, s.size, 0, s.second, "", Flags(), forceCall = s.kind == "call_recording")
+        return if (c.kind == s.kind || s.kind !in KINDS) c else Clip(-1, path, s.size, 0, s.second, "", s.kind)
+    }
+
     /** The kind from folder, file name and MediaStore flags. */
     private fun kindOf(path: String, f: Flags): String {
         val p = path.lowercase(Locale.ROOT)
@@ -307,29 +313,5 @@ object Audio {
         for (d in dirs) if (d.listFiles()?.isEmpty() == true) d.delete()
         if (paths.isNotEmpty()) android.media.MediaScannerConnection.scanFile(ctx, paths.toTypedArray(), null, null)
         return "CALL FOLDERS: put $back recordings back, failed=$failed"
-    }
-
-    // ------------------------------------------------------------ remove
-
-    /** Moves the clips to SiftTrash/<day> (restorable from the Trash tab for 7 days). */
-    fun moveToTrash(ctx: Context, clips: List<Clip>): String {
-        val r = Engine.moveAudio(ctx, clips.map { File(it.path) to it.kind })
-        ServerSync.report(ctx, "trash", r.moved, r.bytes, r.failed, what = if (clips.all { it.kind == "call_recording" }) "Call recordings" else "Audio")
-        return "AUDIO: moved ${r.moved} files to SiftTrash (restorable for 7 days), failed=${r.failed}"
-    }
-
-    /** Deletes the clips for good. */
-    fun deleteForever(ctx: Context, clips: List<Clip>): String {
-        var deleted = 0
-        var bytes = 0L
-        val gone = ArrayList<String>()
-        for (c in clips) {
-            val f = File(c.path)
-            val len = f.length()
-            if (f.isFile && f.delete()) { deleted++; bytes += len; gone.add(c.path) }
-        }
-        if (gone.isNotEmpty()) android.media.MediaScannerConnection.scanFile(ctx, gone.toTypedArray(), null, null)
-        ServerSync.report(ctx, "delete_forever", deleted, bytes, clips.size - deleted)
-        return "AUDIO: $deleted files deleted for good (${bytes / 1_048_576} MB freed), failed=${clips.size - deleted}"
     }
 }

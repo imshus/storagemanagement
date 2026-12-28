@@ -79,7 +79,7 @@ class CloudService : Service() {
         val stop = PendingIntent.getService(this, 1, Intent(this, CloudService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_cloud)
-            .setContentTitle(if (p?.back == true) "Bringing files back" else "Moving files to the cloud")
+            .setContentTitle(when (p?.doing) { Cloud.Doing.BACK -> "Moving files back to the phone"; Cloud.Doing.COPY -> "Copying files to the cloud"; else -> "Moving files to the cloud" })
             .setContentText(if (p == null) "Starting…" else "${p.at} of ${p.of} · ${p.percent}%")
             .setProgress(100, p?.percent ?: 0, p == null)
             .setOnlyAlertOnce(true)
@@ -98,7 +98,7 @@ class CloudService : Service() {
         fun start(ctx: Context) {
             try { ctx.startService(Intent(ctx, CloudService::class.java)) } catch (e: Exception) {
                 CleanLog.add("cloud: could not start (${e.javaClass.simpleName})")
-                Cloud.note = "Open Swift and tap Go on"
+                Cloud.stuck("Open Swift and tap Go on")
             }
         }
     }

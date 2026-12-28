@@ -32,7 +32,7 @@ object FileGroups {
     fun docType(ext: String): String = when (ext.lowercase(Locale.ROOT)) {
         "pdf" -> "PDF"
         "doc", "docx", "odt", "rtf" -> "Word"
-        "xls", "xlsx", "ods", "csv", "tsv" -> "Excel"
+        "xls", "xlsx", "xlsm", "ods", "csv", "tsv" -> "Excel"
         "ppt", "pptx", "odp" -> "PowerPoint"
         "txt", "md", "htm", "html", "epub" -> "Text and web"
         else -> UNTAGGED.getValue(sentAs(ext))
@@ -80,36 +80,6 @@ object FileGroups {
     const val INSTALLERS = "apk"
     const val THUMBS = "thumbs"
     const val OTHER = "otherfiles"
-
-    // ---------------------------------------------- inside one WhatsApp chat
-
-    const val BY_TYPE = "t"
-    const val BY_KIND = "k"
-    const val BY_SENDER = "s"
-    const val ALL = "all"
-    const val UNKNOWN = "?"
-    const val ME = "me"
-
-    /**
-     * How the files at [path] are split next; null = they are listed. A chat is split by file type (a group
-     * by sender first, if chosen), and its photos and documents again by what the AI says they are.
-     */
-    fun chatSplit(path: List<String>, bySender: Boolean): String? = when {
-        path.isEmpty() -> if (bySender) BY_SENDER else BY_TYPE
-        path.last().startsWith("$BY_SENDER:") -> BY_TYPE
-        path.last() == "$BY_TYPE:image" || path.last() == "$BY_TYPE:document" -> BY_KIND
-        else -> null
-    }
-
-    fun chatValue(split: String, kind: String, tag: String?, sender: String?, mine: Boolean): String = when (split) {
-        BY_TYPE -> kind
-        BY_KIND -> tag?.takeIf { it.isNotEmpty() } ?: UNKNOWN
-        else -> if (mine) ME else sender?.takeIf { it.isNotBlank() } ?: UNKNOWN
-    }
-
-    /** Whether a file belongs to every category on the [path] that is open. */
-    fun inPath(path: List<String>, kind: String, tag: String?, sender: String?, mine: Boolean): Boolean =
-        path.all { it == ALL || it.substringAfter(':') == chatValue(it.substringBefore(':'), kind, tag, sender, mine) }
 
     /** App categories in the order they are listed when the sizes are equal. */
     const val PHONE_APPS = "Phone's own apps"

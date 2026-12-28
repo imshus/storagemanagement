@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Swift</title>
+<style>html,body{margin:0;height:100%;overflow:hidden}iframe{border:0;width:100%;height:100%;display:block}</style>
+</head>
+<body>
+<!-- Shows only the phone from swift-3.6.html. Edit that file; refresh this page to see the change. -->
+<iframe id="app" src="swift-3.6.html" title="Swift"></iframe>
+<script>
+document.getElementById('app').addEventListener('load', e => {
+  const doc = e.target.contentDocument, style = doc.createElement('style');
+  style.textContent = `
+    .side{display:none}
+    body{flex-direction:row;justify-content:center;align-items:center;padding:20px;gap:0}
+    @media (max-width:500px){
+      body{padding:0}
+      .phone{width:100%;height:100vh;height:100dvh;min-height:0;border:0;border-radius:0;box-shadow:none}
+      .status{display:none}
+    }`;
+  doc.head.appendChild(style);
+});
+</script>
+</body>
+</html>

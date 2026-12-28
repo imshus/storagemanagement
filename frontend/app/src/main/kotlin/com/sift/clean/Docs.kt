@@ -66,7 +66,7 @@ object Docs {
 
     val EXTS = setOf(
         "pdf", "doc", "docx", "odt", "rtf", "txt", "md", "csv", "tsv",
-        "xls", "xlsx", "ods", "ppt", "pptx", "odp", "htm", "html", "epub",
+        "xls", "xlsx", "xlsm", "ods", "ppt", "pptx", "odp", "htm", "html", "epub",
     )
 
     /** Most words sent per document (the backend takes 8000). */
@@ -168,6 +168,18 @@ object Docs {
         }
     }
 
+    /** Documents that are only in the cloud, by the path they had, with the label they got when they were here. */
+    fun away(ctx: Context, files: Map<String, CloudStored>): List<Item> {
+        if (files.isEmpty()) return emptyList()
+        val store = LabelStore.get(ctx)
+        val hashes = store.allDocHashes()
+        val labels = store.allDocLabels()
+        return files.map { (path, s) ->
+            val h = hashes[path]?.takeIf { it.first == s.size }?.third
+            Item(Doc(-1, path, s.size, s.second, ""), h, h?.let { labels[it] }?.let { Label.of(it) })
+        }
+    }
+
     // ------------------------------------------------------------------- hash
 
     /**
@@ -239,7 +251,7 @@ object Docs {
     /** The words of a file that is no PDF, about [max] letters at most. */
     private fun words(f: File, ext: String, max: Int): String = when (ext) {
         "docx" -> zipXml(f, max) { it == "word/document.xml" }
-        "xlsx" -> SheetText.read(f, max)
+        "xlsx", "xlsm" -> SheetText.read(f, max)
         "pptx" -> zipXml(f, max) { Regex("""ppt/slides/slide\d+\.xml""").matches(it) }
         "odt", "ods", "odp" -> zipXml(f, max) { it == "content.xml" }
         "epub" -> epub(f, max)
@@ -581,27 +593,5 @@ object Docs {
 
     fun mimeOf(d: Doc): String = d.mime.ifBlank {
         android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(d.ext) ?: "*/*"
-    }
-
-    /** Moves the documents to SiftTrash/<day> (restorable from the Trash tab for 7 days). */
-    fun moveToTrash(ctx: Context, items: List<Item>): String {
-        val r = Engine.moveOther(ctx, items.map { it.doc.file to it.kind })
-        ServerSync.report(ctx, "trash", r.moved, r.bytes, r.failed, what = "Documents")
-        return "DOCS: moved ${r.moved} files to SiftTrash (restorable for 7 days), failed=${r.failed}"
-    }
-
-    /** Deletes the documents for good. */
-    fun deleteForever(ctx: Context, items: List<Item>): String {
-        var deleted = 0
-        var bytes = 0L
-        val gone = ArrayList<String>()
-        for (it in items) {
-            val f = it.doc.file
-            val len = f.length()
-            if (f.isFile && f.delete()) { deleted++; bytes += len; gone.add(f.path) }
-        }
-        if (gone.isNotEmpty()) android.media.MediaScannerConnection.scanFile(ctx, gone.toTypedArray(), null, null)
-        ServerSync.report(ctx, "delete_forever", deleted, bytes, items.size - deleted)
-        return "DOCS: $deleted files deleted for good (${Ui.size(bytes)} freed), failed=${items.size - deleted}"
     }
 }

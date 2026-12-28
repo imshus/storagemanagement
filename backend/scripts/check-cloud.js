@@ -4,6 +4,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { diskFull } from '../src/cloud.js';
 import { loadConfig } from '../src/config.js';
 import { createCrypt, KEY_RE } from '../src/crypt.js';
 import { checkStorage, createStorage, Problem } from '../src/storage.js';
@@ -22,6 +23,8 @@ const plain = randomBytes(1_000_000);
 try {
   console.log(`Storage: ${c.s3 ? `Amazon S3, bucket ${c.s3.bucket}, region ${c.s3.region}` : c.dir}`);
   mkdirSync(c.dir, { recursive: true, mode: 0o700 });
+  const full = await diskFull(c);
+  if (full) throw new Problem(`No file can be stored: ${full}. Set CLOUD_DIR to a folder on a larger disk`);
   const used = await checkStorage(store, crypt, { mark: false });
   console.log(used ? '1. CLOUD_KEY is the one the stored files were encrypted with' : '1. Reached. Nothing is stored here yet');
   const enc = crypt.file(id).update(plain);

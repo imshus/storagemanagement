@@ -36,8 +36,8 @@ android {
         applicationId = "com.sift.clean"
         minSdk = 26
         targetSdk = 36
-        versionCode = 41
-        versionName = "3.4.0"
+        versionCode = 46
+        versionName = "3.8.0"
         buildConfigField("String", "BACKEND_URL", "\"$backendUrl\"")
     }
 
@@ -76,6 +76,11 @@ android {
             signingConfig = signingConfigs.findByName("upload") ?: signingConfigs.getByName("debug")
         }
     }
+}
+
+dependencies {
+    // The only library: Google's own sign-in window, for cleaning Drive and Gmail.
+    implementation("com.google.android.gms:play-services-auth:22.0.0")
 }
 
 kotlin {

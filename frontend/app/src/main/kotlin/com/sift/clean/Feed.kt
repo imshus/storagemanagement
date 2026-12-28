@@ -79,6 +79,8 @@ object Feed {
         "gear" -> R.drawable.ic_gear
         "scan" -> R.drawable.ic_scan
         "cloud" -> R.drawable.ic_cloud
+        "apps" -> R.drawable.ic_apps
+        "google" -> R.drawable.ic_drive
         else -> R.drawable.ic_trash
     }
 }

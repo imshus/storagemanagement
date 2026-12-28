@@ -97,3 +97,17 @@ object AutoRules {
     fun mayGo(days: Int, ageMs: Long, camera: Boolean, byMe: Boolean, restored: Boolean, read: WaAuto.Read): Boolean =
         !camera && ageMs >= 0 && WaAuto.verdict(byMe, ageMs, maxOf(days, 1) * DAY, restored, read) == WaAuto.Verdict.GO
 }
+
+/** Finds a name in the list of auto delete. */
+object AutoFind {
+    /** Every word of [q] is somewhere in [name]; a number is found with or without spaces and country code. */
+    fun match(name: String, q: String): Boolean {
+        val want = q.trim().lowercase()
+        if (want.isEmpty()) return true
+        val n = name.lowercase()
+        if (want.split(' ').all { it.isEmpty() || it in n }) return true
+        if (want.any { it.isLetter() }) return false
+        val digits = want.filter { it.isDigit() }.trimStart('0')
+        return digits.length >= 3 && digits in name.filter { it.isDigit() }
+    }
+}

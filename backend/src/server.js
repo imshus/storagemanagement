@@ -9,6 +9,7 @@ import { createClassifier } from './classifier.js';
 import { createCloud } from './cloud.js';
 import { checkConfig, loadConfig } from './config.js';
 import { HttpError, readBody, readJson, send } from './http.js';
+import { createPages } from './pages.js';
 import { openStore } from './store/index.js';
 import { createProvider } from './providers/index.js';
 import { CATEGORIES, TAXONOMY_V } from './taxonomy.js';
@@ -350,6 +351,8 @@ export function createApp({ config, db, provider, cloud = createCloud({ config, 
     }),
 
     'GET /v1/stats': authed(async (req, res) => send(res, 200, await db.stats())),
+
+    ...createPages(config.pages),
   };
 
   return async function handle(req, res) {

@@ -41,7 +41,8 @@ class Toggle(ctx: Context) : View(ctx) {
             stateDescriptionCompat()
             if (isAttachedToWindow && isShown) {
                 ValueAnimator.ofFloat(at, if (v) 1f else 0f).apply {
-                    duration = 200
+                    duration = 300
+                    interpolator = EASE
                     addUpdateListener { at = it.animatedValue as Float; invalidate() }
                 }.start()
             } else {
@@ -104,13 +105,25 @@ class Toggle(ctx: Context) : View(ctx) {
 /** The design's round tick. [onPicture] is the smaller one with a white ring, for photo tiles. */
 class CheckDot(ctx: Context, private val onPicture: Boolean = false) : View(ctx) {
     var checked = false
-        set(v) { if (field != v) { field = v; invalidate() } }
+        set(v) {
+            if (field == v) return
+            field = v
+            if (v && isAttachedToWindow && isShown && pop) { // the tick pops in; not while a list is being filled
+                scaleX = .7f
+                scaleY = .7f
+                animate().scaleX(1f).scaleY(1f).setDuration(300).setInterpolator(EASE).start()
+            }
+            pop = false
+            invalidate()
+        }
+    /** The next change comes from a finger. */
+    var pop = false
 
     private val size = Ui.dp(ctx, if (onPicture) 22 else 24)
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = Ui.dp(ctx, 2).toFloat() }
     private val tick = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE; color = Color.WHITE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+        style = Paint.Style.STROKE; color = Ui.ON_ACCENT; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
     }
     private val path = Path()
 
@@ -140,6 +153,7 @@ class CheckDot(ctx: Context, private val onPicture: Boolean = false) : View(ctx)
             path.lineTo(o + 19 * u, o + 7 * u)
             canvas.drawPath(path, tick)
         }
+        if (!checked && onPicture) { fill.color = 0x40000000; canvas.drawCircle(c, c, c, fill) } // the ring is seen on a white picture too
         if (!checked || onPicture) {
             ring.color = if (onPicture) Color.WHITE else Ui.CHECK_OFF
             canvas.drawCircle(c, c, r, ring)
@@ -151,6 +165,7 @@ class CheckDot(ctx: Context, private val onPicture: Boolean = false) : View(ctx)
 @SuppressLint("ViewConstructor")
 class Seg(
     ctx: Context, labels: List<String>, columns: Int = labels.size, private val multi: Boolean = false,
+    /** The chosen button is filled: the three tabs of Home. */ private val strong: Boolean = false,
     private val onPick: (Int) -> Unit,
 ) : LinearLayout(ctx) {
     private val on = BooleanArray(labels.size)
@@ -167,11 +182,12 @@ class Seg(
                 val i = r * columns + c
                 val b = TextView(ctx).apply {
                     text = name
-                    textSize = 13f
+                    textSize = if (strong) 12.5f else 11.5f
                     typeface = Ui.semi()
                     gravity = Gravity.CENTER
                     setSingleLine(true)
-                    setPadding(p, Ui.dp(ctx, 9), p, Ui.dp(ctx, 9))
+                    minHeight = Ui.dp(ctx, 36)
+                    setPadding(p, Ui.dp(ctx, 7), p, Ui.dp(ctx, 7))
                     isClickable = true
                     isFocusable = true
                     setOnClickListener {
@@ -200,14 +216,14 @@ class Seg(
     fun chosen(): List<Int> = on.indices.filter { on[it] }
 
     private fun paintAll() = buttons.forEachIndexed { i, b ->
-        b.setTextColor(if (on[i]) Ui.INK else Ui.MUTED)
-        b.background = if (on[i]) Ui.shape(context, Ui.SEG_ON, 11) else null
+        b.setTextColor(if (!on[i]) Ui.MUTED else if (strong) Ui.ON_ACCENT else Ui.INK)
+        b.background = if (on[i]) Ui.shape(context, if (strong) Ui.ACCENT else Ui.SEG_ON, 11) else null
         b.isSelected = on[i]
     }
 }
 
 /** The storage wheel: a ring of coloured parts, the total in the middle. Tap a part to look at it. */
-class WheelView(ctx: Context) : View(ctx) {
+class WheelView(ctx: Context, private val size: (Long) -> String = Ui::size) : View(ctx) {
     class Part(val key: String, val name: String, val color: Int, val bytes: Long)
 
     private var parts: List<Part> = emptyList()
@@ -224,9 +240,9 @@ class WheelView(ctx: Context) : View(ctx) {
     private val d = resources.displayMetrics.density
     private val sp = resources.displayMetrics.scaledDensityCompat()
     private val arc = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val big = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.DEFAULT_BOLD; textSize = 34 * sp; letterSpacing = -0.04f; fontFeatureSettings = "tnum" }
-    private val unit = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.DEFAULT_BOLD; textSize = 15 * sp }
-    private val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 12 * sp; textAlign = Paint.Align.CENTER }
+    private val big = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Ui.serif(); textSize = 22 * sp; fontFeatureSettings = "lnum, tnum" }
+    private val unit = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.DEFAULT; textSize = 13.5f * sp }
+    private val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 11 * sp; textAlign = Paint.Align.CENTER }
     private val box = RectF()
 
     @Suppress("DEPRECATION")
@@ -242,9 +258,13 @@ class WheelView(ctx: Context) : View(ctx) {
         val from = if (share.size == to.size) share.copyOf() else FloatArray(to.size)
         describe()
         if (from.contentEquals(to)) { invalidate(); return }
+        run(from, to)
+    }
+
+    private fun run(from: FloatArray, to: FloatArray) {
         anim?.cancel()
         anim = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 900
+            duration = 1100
             interpolator = EASE
             addUpdateListener {
                 val t = it.animatedValue as Float
@@ -253,6 +273,13 @@ class WheelView(ctx: Context) : View(ctx) {
             }
             start()
         }
+    }
+
+    /** Draws itself again from the start, when its page comes on screen. */
+    fun draw() {
+        if (parts.isEmpty() || anim?.isRunning == true) return
+        val to = FloatArray(parts.size) { (parts[it].bytes.toDouble() / full).toFloat().coerceIn(0f, 1f) }
+        run(FloatArray(to.size), to)
     }
 
     fun pick(key: String?) {
@@ -266,20 +293,20 @@ class WheelView(ctx: Context) : View(ctx) {
     }
 
     private fun describe() {
-        contentDescription = "${Ui.size(used)} $note. " + parts.filter { it.bytes > 0 }.joinToString(", ") { "${it.name} ${Ui.size(it.bytes)}" }
+        contentDescription = "${size(used)} $note. " + parts.filter { it.bytes > 0 }.joinToString(", ") { "${it.name} ${size(it.bytes)}" }
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val s = minOf(MeasureSpec.getSize(widthMeasureSpec), (236 * d).toInt())
+        val s = minOf(MeasureSpec.getSize(widthMeasureSpec), (SIZE * d).toInt())
         setMeasuredDimension(s, s)
     }
 
     override fun onDraw(canvas: Canvas) {
-        val u = width / 236f
+        val u = width / 212f
         val c = width / 2f
-        val r = 98 * u
+        val r = 95 * u
         box.set(c - r, c - r, c + r, c + r)
-        val round = 2 * Math.PI.toFloat() * 98
+        val round = 2 * Math.PI.toFloat() * 95
         var at = 0f
         parts.forEachIndexed { i, p ->
             val len = share.getOrElse(i) { 0f } * round
@@ -287,34 +314,36 @@ class WheelView(ctx: Context) : View(ctx) {
                 val on = p.key == picked
                 arc.color = p.color
                 arc.alpha = if (on || picked == null && focus == 0f) 255 else (255 * (1f - 0.72f * focus)).toInt()
-                arc.strokeWidth = (if (on) 22 + 7 * focus else 22f) * u
+                arc.strokeWidth = (if (on) 14 + 5 * focus else 14f) * u
                 canvas.drawArc(box, -90 + at / round * 360, maxOf(len - 2.5f, 1f) / round * 360, false, arc)
                 at += len
             }
         }
         val sel = parts.firstOrNull { it.key == picked }
-        val (num, un) = Ui.size(sel?.bytes ?: used).split(' ').let { it[0] to it.getOrElse(1) { "" } }
+        val (num, un) = size(sel?.bytes ?: used).split(' ').let { it[0] to it.getOrElse(1) { "" } }
         big.color = Ui.INK
         unit.color = Ui.MUTED
         small.color = Ui.MUTED
         val gap = 2 * d
         val w = big.measureText(num) + gap + unit.measureText(un)
-        val y = c + 6 * d
+        // The name only while a part is chosen: the page's legend says the rest.
+        val line = sel?.name ?: note.takeIf { used == 0L }
+        val y = c + (if (line == null) 7 else 2) * d
         canvas.drawText(num, c - w / 2, y, big)
         canvas.drawText(un, c - w / 2 + big.measureText(num) + gap, y, unit)
-        canvas.drawText(sel?.name ?: note, c, y + 19 * d, small)
+        if (line != null) canvas.drawText(line, c, y + 17 * d, small)
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> return true
             MotionEvent.ACTION_UP -> {
-                val u = width / 236f
+                val u = width / 212f
                 val x = e.x - width / 2f
                 val y = e.y - height / 2f
                 val far = hypot(x, y) / u
-                if (far < 74) { if (picked != null) pick(picked) else performClick() }
-                else if (far < 122) {
+                if (far < 70) { if (picked != null) pick(picked) else performClick() }
+                else if (far < 112) {
                     val turn = ((Math.toDegrees(atan2(x.toDouble(), -y.toDouble())) + 360) % 360 / 360).toFloat()
                     var at = 0f
                     parts.forEachIndexed { i, p ->
@@ -330,6 +359,8 @@ class WheelView(ctx: Context) : View(ctx) {
     }
 
     override fun performClick(): Boolean { super.performClick(); return true }
+
+    companion object { /** Its width in dp. */ const val SIZE = 156 }
 }
 
 /** A thin bar cut into coloured parts: what a page's categories take. Small ones at the end share one grey part. */
@@ -363,7 +394,7 @@ class SplitBar(ctx: Context) : View(ctx) {
     }
 }
 
-/** Two or more pages side by side: swipe between them. As tall as the tallest page. */
+/** Two or more pages side by side: swipe between them. As tall as the page on screen; while they move, as the taller of the two. */
 class PagerView(ctx: Context) : ViewGroup(ctx) {
     var page = 0
         private set
@@ -379,18 +410,18 @@ class PagerView(ctx: Context) : ViewGroup(ctx) {
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
         val exact = MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY)
-        var h = 0
-        for (i in 0 until childCount) {
-            getChildAt(i).measure(exact, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
-            h = maxOf(h, getChildAt(i).measuredHeight)
+        for (i in 0 until childCount) getChildAt(i).measure(exact, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+        val h = if (w == 0) 0 else {
+            val left = (scrollX / w).coerceIn(0, maxOf(0, childCount - 1))
+            val moving = dragging || anim?.isRunning == true
+            (0 until childCount).filter { it == page || moving && (it == left || it == left + 1) }.maxOfOrNull { getChildAt(it).measuredHeight } ?: 0
         }
-        for (i in 0 until childCount) getChildAt(i).measure(exact, MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY))
         setMeasuredDimension(w, h)
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         val w = r - l
-        for (i in 0 until childCount) getChildAt(i).layout(i * w, 0, (i + 1) * w, b - t)
+        for (i in 0 until childCount) getChildAt(i).layout(i * w, 0, (i + 1) * w, getChildAt(i).measuredHeight)
         if (!dragging && anim?.isRunning != true) scrollTo(page * w, 0)
     }
 
@@ -404,11 +435,13 @@ class PagerView(ctx: Context) : ViewGroup(ctx) {
                 duration = 320
                 interpolator = EASE
                 addUpdateListener { scrollTo(it.animatedValue as Int, 0) }
+                addListener(object : android.animation.AnimatorListenerAdapter() { override fun onAnimationEnd(a: android.animation.Animator) { post { requestLayout() } } })
                 start()
             }
         } else {
             scrollTo(next * width, 0)
         }
+        requestLayout()
         if (changed) onPage?.invoke(next)
     }
 
@@ -424,6 +457,7 @@ class PagerView(ctx: Context) : ViewGroup(ctx) {
         val dx = abs(e.x - downX)
         if (!dragging && dx > slop && dx > abs(e.y - downY)) {
             dragging = true
+            requestLayout()
             parent?.requestDisallowInterceptTouchEvent(true)
         }
         return dragging

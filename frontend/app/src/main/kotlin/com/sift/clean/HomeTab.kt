@@ -15,21 +15,21 @@ import java.util.Calendar
 import java.util.Locale
 
 /**
- * Home from the design: the Phone and WhatsApp wheels, Auto cleanup, Schedule. Below them "More"
- * keeps what the design has no place for: the AI scans, the lists by kind and the WhatsApp names.
+ * Home from the design: the Phone, WhatsApp and Google wheels and the first switches of auto delete. Below them
+ * the schedule and "More" keep what the design has no place for: the AI scans, the lists by kind and the WhatsApp names.
  */
 class HomeTab(private val host: MainActivity) : Kit(host), Tab {
     override val title = "Swift"
 
     private inner class Wheel(val name: String, val keys: List<String>, val note: (Stock.Snapshot) -> String) {
-        val card = column().apply { background = Ui.shape(ctx, Ui.CARD, 22); setPadding(dp(16), dp(20), dp(16), dp(14)); shadow(this) }
+        val card = column().apply { background = Ui.shape(ctx, Ui.CARD, 18, Ui.LINE); setPadding(dp(16), dp(18), dp(16), dp(14)); shadow(this) }
         val ring = WheelView(ctx)
         val legend = column()
         private var s: Stock.Snapshot? = null
 
         init {
-            card.addView(text(name, 16f, weight = 700), lp(l = 4, b = 16))
-            card.addView(ring, LinearLayout.LayoutParams(dp(236), dp(236)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(14) })
+            card.contentDescription = name
+            card.addView(ring, LinearLayout.LayoutParams(dp(WheelView.SIZE), dp(WheelView.SIZE)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(12); bottomMargin = dp(18) })
             card.addView(legend)
             ring.onPicked = { labels() }
         }
@@ -46,36 +46,14 @@ class HomeTab(private val host: MainActivity) : Kit(host), Tab {
 
         private fun labels() {
             val s = s ?: return
-            legend.removeAllViews()
             // Only parts that have something in them; Free is always worth knowing.
             val used = keys.filter { s.size(it) > 0 || s.onCard(it) > 0 || it == Stock.FREE }
+            legend(legend, used.map { k ->
+                // Photos that are all on the memory card take no space of the phone, but they are there.
+                val card = if (s.size(k) == 0L) s.onCard(k) else 0L
+                Cell(Stock.NAMES[k] ?: k, if (k == Stock.FREE) Ui.MUTED else Stock.color(k), if (card > 0) "${Ui.size(card)} (SD)" else Ui.size(s.size(k)), ring.picked == k) { if (k == Stock.FREE) ring.pick(k) else host.openKind(k) }
+            })
             if (used.isEmpty()) legend.addView(text("No WhatsApp files found on this phone", 13f, Ui.MUTED).apply { gravity = Gravity.CENTER }, lp(b = 8))
-            used.chunked(3).forEachIndexed { i, part ->
-                val r = LinearLayout(ctx)
-                for (c in 0 until 3) {
-                    val k = part.getOrNull(c)
-                    r.addView(if (k == null) View(ctx) else label(s, k), lp(0, WRAP, 1f, l = if (c > 0) 6 else 0))
-                }
-                legend.addView(r, lp(t = if (i > 0) 6 else 0))
-            }
-        }
-
-        private fun label(s: Stock.Snapshot, k: String): View {
-            val on = ring.picked == k
-            val v = column().apply {
-                background = Ui.shape(ctx, if (on) Ui.SOFT else 0, 14, if (on) Ui.tint(Ui.ACCENT, 0x38) else null)
-                setPadding(dp(10), dp(8), dp(10), dp(8))
-                setOnClickListener { if (k == Stock.FREE) ring.pick(k) else host.openKind(k) }
-            }
-            ripple(v)
-            val top = across()
-            top.addView(View(ctx).apply { background = Ui.shape(ctx, if (k == Stock.FREE) Ui.MUTED else Stock.color(k), 3) }, LinearLayout.LayoutParams(dp(8), dp(8)).apply { rightMargin = dp(6) })
-            top.addView(text(Stock.NAMES[k] ?: k, 11f, Ui.MUTED).oneLine())
-            v.addView(top)
-            // Photos that are all on the memory card take no space of the phone, but they are there.
-            val card = if (s.size(k) == 0L) s.onCard(k) else 0L
-            v.addView(text(if (card > 0) "${Ui.size(card)} (SD)" else Ui.size(s.size(k)), 13f, weight = 700).apply { fontFeatureSettings = "tnum" }, lp(WRAP, WRAP, t = 2))
-            return v
         }
     }
 
@@ -83,10 +61,14 @@ class HomeTab(private val host: MainActivity) : Kit(host), Tab {
     override val view = page(body)
     private val phone = Wheel("Phone storage", Stock.PHONE_KEYS) { "used of ${Ui.size(it.total).replace(".0 ", " ")}" }
     private val wa = Wheel("WhatsApp storage", Stock.WA_KEYS) { "used by WhatsApp" }
+    private val google = GoogleHome(host)
+    /** What stands under the first two wheels; under the Google wheel stands its own list. */
+    private val local = column()
     private val access = column()
     private val pager = PagerView(ctx)
-    private val which = Seg(ctx, listOf("Phone", "WhatsApp")) { pager.go(it) }
-    private val dots = across().apply { gravity = Gravity.CENTER }
+    private val which = Seg(ctx, NAMES, strong = true) { pager.go(it) }
+    /** The way to the chats, on the WhatsApp page. */
+    private val chats = column()
     private val cats: LinearLayout
     private val seg: Seg
     private val onOff = Toggle(ctx)
@@ -101,31 +83,54 @@ class HomeTab(private val host: MainActivity) : Kit(host), Tab {
     private val changeTime = link("Change time") { pickRunTime() }
     private val lastRun = text("", 12f, Ui.MUTED)
     private val needs = column()
-    /** Categories without files are hidden until this is tapped. */
-    private var showEmpty = false
+    private val plan: Row
+    /** How often and when; shown once the row of the schedule is tapped. */
+    private val planBox = column()
     private var photoScan: Row? = null
     private var cloudRow: Row? = null
-    private var unreadRow: Row? = null
     private var docScan: Row? = null
 
     init {
         body.addView(access)
-        body.addView(which, lp(b = 12))
+        body.addView(across().apply { addView(which, lp(0, WRAP, 1f)); addView(host.bell, LinearLayout.LayoutParams(dp(46), dp(46)).apply { leftMargin = dp(8) }) }, lp(t = 6, b = 12))
         // Room for the cards' soft shadow while pages move sideways.
         pager.addView(FrameLayout(ctx).apply { setPadding(dp(2), 0, dp(2), dp(6)); clipToPadding = false; addView(phone.card) })
         pager.addView(FrameLayout(ctx).apply { setPadding(dp(2), 0, dp(2), dp(6)); clipToPadding = false; addView(wa.card) })
+        pager.addView(FrameLayout(ctx).apply { setPadding(dp(2), 0, dp(2), dp(6)); clipToPadding = false; addView(google.card) })
         pager.onPage = { pageChanged() }
         body.addView(pager, lp())
-        body.addView(dots, lp(t = 4))
+        body.addView(local)
+        body.addView(google.below)
 
-        head(body, "Auto cleanup", pill("+ Auto") { host.sheets.addRule(pager.page) })
-        cats = list(body)
+        row(list(chats), badge(R.drawable.ic_people, Ui.SKY), "Groups and people", null, listOf(arrow())) { host.openWhatsApp(WhatsAppActivity.GROUPS) }
+        local.addView(chats, lp(t = 6))
+        head(local, "Auto delete")
+        val find = across().apply {
+            background = Ui.shape(ctx, Ui.CARD, 16, Ui.LINE)
+            setPadding(dp(14), 0, dp(14), 0)
+            contentDescription = "Search auto delete"
+            isFocusable = true
+            addView(icon(R.drawable.ic_search, Ui.MUTED), LinearLayout.LayoutParams(dp(20), dp(20)).apply { rightMargin = dp(10) })
+            addView(text("Search", 12.5f, Ui.MUTED), lp(0, WRAP, 1f))
+            setOnClickListener { host.searchAuto() }
+            Ui.press(this)
+        }
+        ripple(find)
+        local.addView(find, lp(MATCH, dp(46), b = 12))
+        cats = list(local)
 
+        head(local, "Schedule")
         onOff.contentDescription = "Scheduled cleanup"
         onOff.onChange = { on -> schedule(if (on) Scheduler.Freq.DAILY else Scheduler.Freq.OFF) }
-        head(body, "Schedule", onOff)
+        plan = row(list(local), badge(R.drawable.ic_clock, Ui.ACCENT, Ui.SOFT), "Automatic cleanup", "", listOf(onOff)) {
+            planBox.visibility = if (planBox.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            showSchedule()
+        }
+        plan.sub.maxLines = 2
+        planBox.visibility = View.GONE
+        local.addView(planBox, lp())
         seg = Seg(ctx, FREQS.map { it.second }) { schedule(FREQS[it].first) }
-        body.addView(seg, lp())
+        planBox.addView(seg, lp())
         at.timeInMillis = Scheduler.firstRun(ctx, Scheduler.Freq.DAILY)
         date = input().apply { setOnClickListener { pickDate() } }
         clock = input().apply { setOnClickListener { pickTime() } }
@@ -142,19 +147,19 @@ class HomeTab(private val host: MainActivity) : Kit(host), Tab {
         form("Repeat every (days)", days)
         custom.addView(button("Save", Style.PRIMARY) { saveCustom() }, lp(t = 12))
         holder.visibility = View.GONE
-        body.addView(holder, lp(t = 10))
+        planBox.addView(holder, lp(t = 10))
         customBox = holder
         val run = across()
         run.addView(icon(R.drawable.ic_clock, Ui.MUTED), LinearLayout.LayoutParams(dp(20), dp(20)).apply { rightMargin = dp(8) })
         run.addView(text("Next run ", 13f, Ui.MUTED))
         run.addView(next, lp(0, WRAP, 1f))
         run.addView(changeTime)
-        body.addView(run, lp(l = 4, t = 4, r = 4))
-        body.addView(lastRun, lp(l = 32, r = 4))
-        body.addView(needs, lp(t = 10))
+        planBox.addView(run, lp(l = 4, t = 4, r = 4))
+        planBox.addView(lastRun, lp(l = 32, r = 4))
+        local.addView(needs)
 
-        head(body, "More")
-        more = list(body)
+        head(local, "More")
+        more = list(local)
 
         Stock.last(ctx)?.let { phone.show(it); wa.show(it) }
         showCustom()
@@ -164,30 +169,33 @@ class HomeTab(private val host: MainActivity) : Kit(host), Tab {
     val page: Int get() = pager.page
     fun openPage(i: Int, smooth: Boolean = true) = pager.go(i, smooth)
 
-    override fun shown() { showAccess(); showSchedule() }
+    override fun shown() { showAccess(); showSchedule(); showGoogle() }
+
+    /** Something changed in the Google account. */
+    fun googleChanged() = google.show()
+
+    /** Reads the account when its page comes on screen; [Google] then tells about every change. */
+    private fun showGoogle() {
+        google.show()
+        if (pager.page == GOOGLE) Google.load(ctx)
+    }
 
     override fun update() {
         host.snap?.let { phone.show(it); wa.show(it) }
         showAccess()
         showSchedule()
-        showCats()
+        showAuto()
         showMore()
     }
 
     private fun pageChanged() {
         which.choose(pager.page)
-        dots.removeAllViews()
-        for (i in 0..1) {
-            val on = i == pager.page
-            val hit = FrameLayout(ctx).apply {
-                contentDescription = if (i == 0) "Phone storage" else "WhatsApp storage"
-                isSelected = on
-                setOnClickListener { pager.go(i) }
-                addView(View(ctx).apply { background = Ui.shape(ctx, if (on) Ui.ACCENT else Ui.CHECK_OFF, 4) }, FrameLayout.LayoutParams(dp(if (on) 22 else 8), dp(8), Gravity.CENTER))
-            }
-            dots.addView(hit, LinearLayout.LayoutParams(dp(if (on) 28 else 14), dp(24)))
-        }
-        showCats()
+        local.visibility = if (pager.page == GOOGLE) View.GONE else View.VISIBLE
+        google.below.visibility = if (pager.page == GOOGLE) View.VISIBLE else View.GONE
+        chats.visibility = if (pager.page == 1) View.VISIBLE else View.GONE
+        if (pager.page == GOOGLE) { showGoogle(); google.draw(); return host.dockChanged() }
+        (if (pager.page == 1) wa else phone).ring.draw()
+        showAuto()
         showMore()
         host.dockChanged()
     }
@@ -210,83 +218,35 @@ class HomeTab(private val host: MainActivity) : Kit(host), Tab {
         c.addView(button("Allow", Style.PRIMARY) { if (!host.allFiles()) host.requestAllFiles() else host.requestRuntimePerms() })
     }
 
-    // --------------------------------------------------------- auto cleanup
+    // ---------------------------------------------------------- auto delete
 
-    private fun catRow(icon: Int, color: Int, name: String, info: String, on: Boolean, extra: View? = null, open: (() -> Unit)? = null, change: (Boolean) -> Unit) {
-        val t = Toggle(ctx).apply { checked = on; contentDescription = name; onChange = change }
-        row(cats, badge(icon, color), name, info, listOfNotNull(extra, t), open).title.apply { isSingleLine = false; maxLines = 2 }
-    }
+    /** The switches may have changed: works them out again and then shows them. */
+    fun showCats() = host.readAuto()
 
-    /** The trash can of a category; none when there is nothing in it that can go. */
-    private fun binFor(files: List<Stock.Item>, what: String, name: String): View? =
-        if (files.all { it.camera || it.card }) null else bin("all in $name") { host.askMove(files, what, all = true, name = name) }
-
-    fun showCats() {
+    /** The first switches for this wheel: those that are on, then what takes the most space. */
+    fun showAuto() {
+        if (pager.page == GOOGLE) return
         cats.removeAllViews()
-        unreadRow = null
-        val s = host.snap
-        var hidden = 0
-        if (s == null) return cats.addView(none("Reading your files…"))
-        if (pager.page == 0) {
-            val on = Rules.load(ctx).map { it.category }.toSet()
-            val min = ServerSync.minConfPct(ctx) / 100.0
-            // Photos the AI has still to read are in no category yet: said here, or the list looks empty.
-            val wait = s.unread.filter { it.group == Engine.UNREAD }
-            if (wait.isNotEmpty() || Scans.photosRunning) {
-                unreadRow = row(cats, badge(R.drawable.ic_scan, Ui.ACCENT, Ui.SOFT), if (s.labeled == 0) "Sort your photos" else "Not sorted yet", "", listOf(pill("Scan") { host.scanPhotos() })) { host.openPhotos(Engine.UNREAD) }
-            }
-            val byKind = s.catalog.groupBy { it.group }
-            for (k in KIND_ORDER) {
-                val name = Rules.TRASHABLE[k] ?: continue
-                val all = byKind[k].orEmpty()
-                if (all.isEmpty() && !showEmpty) { hidden++; continue }
-                val go = all.count { it.wouldClean(k, min) }
-                val info = "${Ui.count(all.size, "photo")} · ${Ui.size(all.sumOf { it.size })}" + if (go < all.size) " · ${fmt(go)} can go" else ""
-                catRow(Kinds.icon(k), Kinds.color(k), name, info, k in on, binFor(all.map { Stock.ofPhoto(it) }, "Photos", name), open = { host.openPhotos(k) }) { x ->
-                    host.setKind(k, x)
-                    if (x) host.needSchedule()
-                }
-            }
+        val l = host.autoList(pager.page)
+        if (l == null) return cats.addView(none(if (host.allFiles()) "Reading your files…" else "Allow access first"))
+        for (e in l.take(FIRST)) {
+            val t = Toggle(ctx)
+            host.auto.listen(t, e)
+            val b = badge(R.drawable.ic_doc, e.color)
+            val letter = text("", 13f, weight = 700).apply { gravity = Gravity.CENTER }
+            b.addView(letter, FrameLayout.LayoutParams(MATCH, MATCH))
+            host.auto.mark(b, letter, e)
+            row(cats, b, e.name, null, listOf(t), e.open)
         }
-        for (r in Stock.rules(ctx).filter { it.page == pager.page }) {
-            // The rows that are always there, for a part of WhatsApp this phone has no files of.
-            if (r.base && s.files[r.type].isNullOrEmpty() && !showEmpty) { hidden++; continue }
-            val go = Stock.going(s, r)
-            val info = (if (r.days > 0) "older than ${r.days} days" else "any age") + if (go.isEmpty()) " · nothing to clean now" else " · ${Ui.count(go.size, "item")} · ${Ui.size(go.sumOf { it.size })}"
-            val x = if (r.base) binFor(s.files[r.type].orEmpty(), Stock.fullName(r.type), Stock.fullName(r.type)) else text("×", 20f, Ui.MUTED).apply {
-                contentDescription = "Remove rule"
-                gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(dp(32), dp(40))
-                setOnClickListener {
-                    Stock.saveRules(ctx, AutoRules.remove(Stock.rules(ctx), r))
-                    CleanLog.add("auto rule removed: ${r.type}${if (r.group != null) " (one category)" else ""} > ${r.days} days")
-                    showCats()
-                    host.replan()
-                }
-            }
-            val name = r.group?.let { "${Groups.nameOf(it)} (${Stock.inText(r.type)})" } ?: Stock.fullName(r.type)
-            catRow(Stock.icon(r.type), if (r.base) Ui.GOOD else Ui.ACCENT, name, info, r.on, x, { if (r.group == null) host.openKind(r.type) else host.openGroup(r.type, r.group) }) { on ->
-                fun save() {
-                    Stock.saveRules(ctx, AutoRules.set(Stock.rules(ctx), r, on))
-                    CleanLog.add("auto rule ${if (on) "on" else "off"}: ${r.type}${if (r.group != null) " (one category)" else ""} > ${r.days} days")
-                    host.replan()
-                    if (on) host.needSchedule()
-                }
-                if (on) host.docsAtNight(listOf(r.type), { save() }, { showCats() }) else save()
-            }
-        }
-        if (cats.childCount == 0) cats.addView(none(if (host.allFiles()) "Nothing to clean here yet" else "Allow access first"))
-        if (hidden > 0 || showEmpty) {
-            cats.addView(line(), LinearLayout.LayoutParams(MATCH, maxOf(1, dp(1))))
-            cats.addView(link(if (showEmpty) "Hide empty categories" else "Show ${Ui.count(hidden, "empty category", "empty categories")}") { showEmpty = !showEmpty; showCats() })
-        }
-        showScans()
+        if (l.isEmpty()) cats.addView(none(if (host.allFiles()) "Nothing to clean here yet" else "Allow access first"))
+        if (cats.childCount > 0) cats.addView(line(), LinearLayout.LayoutParams(MATCH, maxOf(1, dp(1))))
+        cats.addView(link(if (l.size > FIRST) "Show all ${fmt(l.size)}" else "Open auto delete") { host.go(MainActivity.Page.AUTO) }.apply { gravity = Gravity.CENTER; minimumHeight = dp(50) }, lp())
     }
 
     // ------------------------------------------------------------- schedule
 
     fun showSchedule() {
-        if (customBox.visibility == View.VISIBLE) return // a date is being chosen: leave the form alone
+        if (customBox.visibility == View.VISIBLE && planBox.visibility == View.VISIBLE) return // a date is being chosen: leave the form alone
         val f = Scheduler.freq(ctx)
         val next = Scheduler.nextAt(ctx)
         val live = f != Scheduler.Freq.OFF && next > 0
@@ -295,6 +255,7 @@ class HomeTab(private val host: MainActivity) : Kit(host), Tab {
         this.next.text = if (Cleaner.running) "running now" else if (live && next > System.currentTimeMillis()) time(next) else if (live) "soon" else "off"
         changeTime.visibility = if (live && f != Scheduler.Freq.CUSTOM) View.VISIBLE else View.INVISIBLE
         val last = prefs().getLong("last_run_at", 0L)
+        plan.sub.text = if (Cleaner.running) "Running now" else if (!live) "Off. Tap to choose how often" else "${FREQS.firstOrNull { it.first == f }?.second ?: "On"} · next run ${this.next.text}"
         lastRun.visibility = if (last > 0) View.VISIBLE else View.GONE
         lastRun.text = "Last run ${time(last)} · ${prefs().getString("last_run", "")}"
         // Without these two, many phones run the clean late or not at all.
@@ -318,6 +279,7 @@ class HomeTab(private val host: MainActivity) : Kit(host), Tab {
 
     fun schedule(f: Scheduler.Freq) {
         if (f == Scheduler.Freq.CUSTOM) {
+            planBox.visibility = View.VISIBLE
             customBox.visibility = View.VISIBLE
             customBox.post { view.smoothScrollBy(0, maxOf(0, bottomOf(customBox) - view.height)) }
             return
@@ -388,6 +350,7 @@ class HomeTab(private val host: MainActivity) : Kit(host), Tab {
     // ----------------------------------------------------------------- more
 
     private fun showMore() {
+        if (pager.page == GOOGLE) return
         more.removeAllViews()
         val s = host.snap
         if (pager.page == 0) {
@@ -395,6 +358,7 @@ class HomeTab(private val host: MainActivity) : Kit(host), Tab {
             docScan = row(more, badge(R.drawable.ic_doc, Ui.ACCENT, Ui.SOFT), "Sort documents with AI", "", listOf(pill("Sort") { host.scanDocs() }))
             showScans()
             deleteRow(s)
+            row(more, badge(R.drawable.ic_apps, Ui.VIOLET), "Apps", "Every app: size, clear cache, uninstall", listOf(arrow())) { host.go(MainActivity.Page.APPS) }
             cloudRow = if (!Cloud.on(ctx)) null else row(more, badge(R.drawable.ic_cloud, Ui.ACCENT, Ui.SOFT), "Cloud", "", listOf(arrow())) { ctx.startActivity(Intent(ctx, CloudActivity::class.java)) }
             showCloud()
             val cam = s?.catalog?.count { it.isCamera } ?: 0
@@ -404,13 +368,6 @@ class HomeTab(private val host: MainActivity) : Kit(host), Tab {
             row(more, badge(R.drawable.ic_doc, Ui.DOCS), "Documents by kind", "Auto delete per kind", listOf(arrow())) { host.go(MainActivity.Page.DOC_KINDS) }
         } else {
             deleteRow(s)
-            val known = s?.wa.orEmpty().filter { it.known }
-            for ((name, group) in listOf("Groups" to true, "People" to false)) {
-                val l = known.filter { it.isGroup == group }
-                val n = l.distinctBy { it.chat }.size
-                val sub = if (n == 0) "No names yet" else "${if (group) Ui.count(n, "group") else "${fmt(n)} people"} · ${Ui.count(l.size, "file")} · auto delete per chat"
-                row(more, badge(if (group) R.drawable.ic_people else R.drawable.ic_person, Ui.GOOD), name, sub, listOf(arrow())) { host.openWhatsApp(if (group) WhatsAppActivity.GROUPS else WhatsAppActivity.PEOPLE) }
-            }
             row(more, badge(R.drawable.ic_key, Ui.ACCENT, Ui.SOFT), "Names from WhatsApp backup", if (WaBackup.hasKey(ctx)) "On: new backups are read automatically" else "Every chat, old files too. Set up once", listOf(arrow())) {
                 ctx.startActivity(Intent(ctx, WaBackupActivity::class.java))
             }
@@ -427,8 +384,8 @@ class HomeTab(private val host: MainActivity) : Kit(host), Tab {
         val left = Cloud.left(ctx)
         val p = Cloud.now
         r.sub.text = when {
-            p != null -> "${if (p.back) "Bringing back" else "Moving"} ${fmt(p.at)} of ${fmt(p.of)} · ${p.percent}%"
-            Cloud.email(ctx) == null -> "Move files off this phone. Sign in once"
+            p != null -> "${p.doing.text} ${fmt(p.at)} of ${fmt(p.of)} · ${p.percent}%"
+            Cloud.email(ctx) == null -> "Your own storage. Sign in once"
             left > 0 -> "${Ui.count(left, "file")} waiting"
             else -> "${Ui.count(Cloud.count(ctx), "file")} · ${Ui.size(Cloud.used(ctx))} of ${Ui.size(Cloud.quota(ctx))}"
         }
@@ -453,32 +410,32 @@ class HomeTab(private val host: MainActivity) : Kit(host), Tab {
             r.sub.maxLines = 2
             (r.root.getChildAt(r.root.childCount - 1) as TextView).apply { text = if (running) "Stop" else label; setTextColor(if (running) Ui.BAD else Ui.ACCENT) }
         }
-        val wait = s?.unread.orEmpty().filter { it.group == Engine.UNREAD }
-        set(unreadRow, Scans.photosRunning, Scans.photoText, "${Ui.count(wait.size, "photo")} · ${Ui.size(wait.sumOf { it.size })} · the AI has not read them", "Scan")
         set(photoScan, Scans.photosRunning, Scans.photoText, if (s == null) "…" else "${fmt(s.labeled)} of ${Ui.count(s.galleryTotal, "photo")} read", "Scan")
         set(docScan, Scans.docsRunning, Scans.docText, if (s == null) "…" else "${fmt(s.docs.count { it.label != null })} of ${Ui.count(s.docs.size, "document")} sorted", "Sort")
     }
 
     // ----------------------------------------------------------------- dock
 
-    override fun dock(): Dock? {
-        if (pager.page != 0) return null
-        val s = host.snap ?: return null
-        val plan = host.plan ?: return null
+    override fun dock(): List<Pill> {
+        if (pager.page != 0) return emptyList()
+        val s = host.snap ?: return emptyList()
+        val plan = host.plan ?: return emptyList()
         return when {
-            plan.isNotEmpty() -> Dock("Review next cleanup · ${Ui.size(plan.sumOf { it.item.size })}") { host.sheets.review(plan) }
-            Scans.photosRunning -> Dock("Scanning photos…", enabled = false)
-            s.unread.any { it.group == Engine.UNREAD } && host.galleryOk() -> Dock("Scan photos with AI") { host.scanPhotos() }
-            else -> Dock("Nothing to clean", enabled = false)
+            plan.isNotEmpty() -> listOf(Pill("Review next cleanup · ${Ui.size(plan.sumOf { it.item.size })}", R.drawable.ic_sweep) { host.sheets.review(plan) })
+            Scans.photosRunning -> emptyList()
+            s.labeled == 0 && s.unread.any { it.group == Engine.UNREAD } && host.galleryOk() -> listOf(Pill("Scan photos with AI", R.drawable.ic_scan) { host.scanPhotos() })
+            else -> emptyList()
         }
     }
 
     companion object {
+        private val NAMES = listOf("Phone", "WhatsApp", "Google")
+        private const val GOOGLE = 2
         private val FREQS = listOf(
             Scheduler.Freq.DAILY to "Daily", Scheduler.Freq.EVERY_3_DAYS to "3 days",
             Scheduler.Freq.WEEKLY to "Weekly", Scheduler.Freq.CUSTOM to "Custom",
         )
-        /** Order of the design, then the kinds it does not show. */
-        private val KIND_ORDER = listOf("wishes_greeting", "festival", "god_religious", Rules.SCREENSHOT, "meme_forward", "food", "nature", "other")
+        /** So many switches of auto delete are shown here. */
+        private const val FIRST = 4
     }
 }

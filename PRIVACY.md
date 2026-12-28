@@ -1,8 +1,8 @@
-# Sift Clean: Privacy Policy
+# Swift: Privacy Policy
 
-Last updated: 26 December 2026
+Last updated: 28 December 2026
 
-Sift Clean ("the app") helps you clean your Android phone: it sorts photos, documents and audio, and moves the ones you choose to a trash folder on your phone. This policy explains what the app reads, what it sends, and what is kept.
+Swift ("the app") helps you clean your Android phone: it sorts photos, documents and audio, and moves the ones you choose to a trash folder on your phone. This policy explains what the app reads, what it sends, and what is kept.
 
 **Developer:** [Company or developer name]
 **Contact:** [contact email]
@@ -17,14 +17,26 @@ These are read and processed on your phone only. They are never uploaded, with o
 - **Exported WhatsApp chats** that you share to the app. The app reads which file each person sent. Only the file name, chat name and sender are kept; the chat text is dropped after reading.
 - **Your WhatsApp backup** (only if you enter its 64-digit key). The app opens the encrypted backup WhatsApp saves on your phone, reads the file name, chat name, sender and contact name for each file, and deletes the opened copy right after. Only file name, chat and sender are kept. Messages are not saved. The key is stored encrypted on your phone, is never sent anywhere, and you can remove it in the app.
 - **Contacts** (optional, only after you allow it). The app reads contact names and phone numbers to show a person's name instead of a number in the WhatsApp lists. They are not saved by the app and never uploaded.
-- **The size of each app** (optional, only after you allow Usage access). The app reads the names, kinds and sizes of installed apps to show what fills the phone. It does not read when or how you use them. The list is not saved and never uploaded.
+- **The size of each app** (optional, only after you allow Usage access). The app reads the names, kinds, sizes and cache sizes of installed apps to show what fills the phone. It does not read when or how you use them. The list is not saved and never uploaded. Without Usage access the Apps page shows the names only.
 - **The trash folder** (`SiftTrash`), the app's local database and its settings.
 
 You can delete all of this by clearing the app's storage or uninstalling it. Files in `SiftTrash` are deleted after 7 days, or when you empty the trash. If you switch on "Delete without the Trash", files you delete are gone at once.
 
-## What is sent to the Sift server
+## Google account (optional)
 
-The app connects to the Sift server (`phoneclean.amitaash.com`) to sort photos and documents with AI.
+You can connect your Google account to clean Google Drive and Gmail from the app. Nothing is connected until you tap **Connect Google account** and agree on Google's own page.
+
+- **What the app reads:** your email address; how much storage your account uses; of your own files in Drive the name, size, type, date, link and whether they are shared, also of those in the Trash of Drive; of mails with large attachments and of promotions older than 6 months the sender, subject, date, size and the first words. The app does not open files or read whole mails.
+- **What the app changes:** only what you delete. Files and mails you choose are moved to Google's own Trash, where they stay for 30 days and can be restored. On the page **Trash of Drive** you can restore files, or delete them for good after a question. Mails are never deleted for good.
+- **Where it goes:** the phone talks to Google directly. Nothing from your Google account is sent to the Swift server, to the AI or to anyone else. File names, senders and mails are held only while the app is open and are not saved. The phone keeps only your email address and what you allowed. Google Play services holds the access itself; the app never sees your password.
+- **Ending it:** **Disconnect** on the Google page ends the access at Google and removes what the phone kept. You can also remove it at https://myaccount.google.com/connections.
+- **Google Photos** cannot be cleaned by other apps; the app only opens it for you.
+
+The app's use of information received from Google APIs adheres to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements.
+
+## What is sent to the Swift server
+
+The app connects to the Swift server (`phoneclean.amitaash.com`) to sort photos and documents with AI.
 
 - **Device registration:** a random install ID and the phone's maker and model (for example "OPPO CPH2213"). The server gives the phone a token. No account, name, email or phone number is asked for, unless you use Move to cloud.
 - **Photos you scan** (when you tap Scan; before each scheduled clean; and, after your first scan, new photos when you open the app): a small, reduced copy of each photo, its folder name, size and dimensions, and a fingerprint (hash) of the file. The server asks an AI model what kind of photo it is (for example "good morning wish", "screenshot", "festival greeting") and stores the result: the kind, a short caption, any words seen in the photo, and the fingerprint. **The photo copy itself is not stored.**
@@ -34,13 +46,14 @@ The app connects to the Sift server (`phoneclean.amitaash.com`) to sort photos a
 
 ### Move to cloud (optional)
 
-You can move files off your phone to your own space in the cloud: through the Sift server into its storage at Amazon Web Services (Amazon S3). This happens only for files you choose, after a question, and only once you have made a cloud account.
+You can move files off your phone to your own space in the cloud, and back: through the Swift server into its storage at Amazon Web Services (Amazon S3). This happens only for files you choose with the cloud button, and only once you have made a cloud account. Every account has its own storage; nobody sees the files of another account.
 
 - **What is sent:** the whole file, its name, folder, size, date and kind, and a small picture of it for the list. A file's name can contain a person's name or number (call recordings often do). Photos and videos can contain the place where they were taken.
 - **Your account:** your email address and a password. The password and the recovery code are stored only in a scrambled form (scrypt and SHA-256) that cannot be turned back. The email address is used to sign in; no mail is sent to it.
 - **How it is protected:** files travel over an encrypted connection (HTTPS). The server encrypts every file, its small picture, its name and its folder (AES-256) before storing them, so Amazon cannot read them. Your email address and each file's size, date, kind and fingerprint are stored as they are. Only a phone signed in to your account can list or fetch your files. The key is kept on the server, so the operator of the server could technically open them.
-- **What happens on your phone:** each file is deleted from the phone after the server has checked its copy and Amazon S3 has confirmed that it is stored complete.
-- **How long they are kept:** until you delete them in the app. An upload that was not finished is removed after 7 days. These files are not sent to the AI and not shared with anyone else.
+- **What happens on your phone:** each file is deleted from the phone after the server has checked its copy and Amazon S3 has confirmed that it is stored complete. This goes for camera photos and videos and files on the memory card too. Bringing a file back puts it into its old folder; once the phone has checked it, the copy in the cloud is deleted.
+- **Opening files in the cloud:** photos and documents you open there are kept for a while in the app's own folder on the phone, at most about 200 MB, where other apps cannot read them. Signing out deletes them. If you tap **Open**, the app you choose can read that one file. The phone also notes which of its files are in your cloud, to mark them in the lists.
+- **How long they are kept:** until you delete them in the app or bring them back to the phone. An upload that was not finished is removed after 7 days. These files are not sent to the AI and not shared with anyone else.
 - **Deleting everything:** Cloud, the menu at the top, **Delete account** removes the account and all its files at once. Without the app, write to the contact address above from the email address of the account.
 
 ### AI processing
@@ -51,7 +64,9 @@ To sort photos and documents, the server sends the reduced photo or the masked d
 
 - It does not sell or share your data with advertisers. There are no ads and no analytics or tracking libraries.
 - It does not upload WhatsApp messages, contacts or the list of your apps. It does not upload your audio, call recordings, videos or WhatsApp files unless you send them with Move to cloud. (Photos and documents in WhatsApp folders are sorted by the AI like other photos and documents, as described above.)
-- It never deletes photos taken with the phone's camera, and the automatic clean never moves photos the AI recognises as ID cards or documents. It moves personal photos only from WhatsApp chats where you switch on auto delete.
+- It does not send anything from your Google account to our server or to the AI.
+- It uninstalls an app only when you ask for it and confirm Android's own question.
+- It never deletes photos taken with the phone's camera (they leave the phone only when you move them to the cloud), and the automatic clean never moves photos the AI recognises as ID cards or documents. It moves personal photos only from WhatsApp chats where you switch on auto delete.
 
 ## Automatic clean
 
@@ -63,11 +78,12 @@ The automatic clean is on from the start, and the app says so the first time it 
 - **Photos and audio:** to list them through Android's media store.
 - **Notification access** (optional, notification-reader build only): to read WhatsApp notifications as described above.
 - **Contacts** (optional): to show saved names instead of phone numbers in the WhatsApp lists.
-- **Usage access** (optional): to show how much space each app takes.
+- **Usage access** (optional): to show how much space and cache each app takes.
+- **Request to uninstall apps:** for **Uninstall** on the Apps page; Android asks you for every app.
 - **Alarms & reminders:** to run the scheduled clean at the time you set.
 - **Ignoring battery optimization** (optional): so the phone does not stop the scheduled clean.
 - **Notifications:** to tell you when a clean has run.
-- **Internet:** to reach the Sift server.
+- **Internet:** to reach the Swift server, and Google if you connect your account.
 - **Foreground service (data sync):** so a move to the cloud goes on when you leave the app. A notification shows it and can pause it.
 
 ## Keeping and deleting data

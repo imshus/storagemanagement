@@ -27,9 +27,9 @@ class ActivityTab(private val host: MainActivity) : Kit(host), Tab {
         for (e in l) {
             val c = card(body)
             val top = across()
-            top.addView(badge(Feed.icon(e.icon), Ui.ACCENT, Ui.SOFT), LinearLayout.LayoutParams(dp(40), dp(40)).apply { rightMargin = dp(12) })
+            top.addView(badge(Feed.icon(e.icon), Ui.ACCENT, Ui.SOFT), LinearLayout.LayoutParams(dp(32), dp(32)).apply { rightMargin = dp(12) })
             val t = column()
-            t.addView(text(e.title, 14f, weight = 700))
+            t.addView(text(e.title, 12.5f, weight = 700))
             t.addView(text(time(e.at) + if (e.note.isEmpty()) "" else " · ${e.note}", 12f, Ui.MUTED))
             top.addView(t, lp(0, WRAP, 1f))
             c.addView(top)
@@ -37,7 +37,7 @@ class ActivityTab(private val host: MainActivity) : Kit(host), Tab {
             val stats = LinearLayout(ctx)
             e.stats.forEachIndexed { i, (v, name) ->
                 val b = column().apply { background = Ui.shape(ctx, Ui.BG, 12); setPadding(dp(10), dp(8), dp(10), dp(8)) }
-                b.addView(text(v, 14f, weight = 700))
+                b.addView(text(v, 13f, weight = 700))
                 b.addView(text(name, 11f, Ui.MUTED))
                 stats.addView(b, lp(0, WRAP, 1f, l = if (i > 0) 6 else 0))
             }
@@ -56,32 +56,27 @@ class KindsTab(private val host: MainActivity, private val docs: Boolean) : Kit(
 
     override fun shown() = update()
 
-    /** Everything on this page, as files that can be moved. */
-    private fun files(): List<Stock.Item> = host.snap.let { s -> if (s == null) emptyList() else if (docs) s.docs.map { Stock.ofDoc(it) } else s.clips.map { Stock.ofClip(it) } }
-
-    override fun dock(): Dock? {
-        val can = files().filter { !it.card }
-        return if (can.isEmpty()) null else Dock("Delete all ${if (docs) "documents" else "audio"} · ${Ui.size(can.sumOf { it.size })}", cloud = host.toCloud(can)) { host.askMove(files(), title, all = true) }
-    }
+    private var meta: Pair<String, String>? = null
+    override fun meta() = meta
 
     override fun update() {
         body.removeAllViews()
         val s = host.snap
-        val t = total()
-        body.addView(t.root)
         val all: Map<String, Pair<Int, Long>> = if (s == null) emptyMap()
         else if (docs) s.docs.groupBy { it.kind }.mapValues { (_, l) -> l.size to l.sumOf { it.doc.size } }
         else s.clips.groupBy { it.kind }.mapValues { (_, l) -> l.size to l.sumOf { it.size } }
-        t.big.text = if (s == null) "…" else Ui.size(all.values.sumOf { it.second })
-        t.small.text = if (s == null) "" else Ui.count(all.values.sumOf { it.first }, "file")
-        body.addView(text("Switch on = every cleanup moves that kind to the trash once it is a day old.", 12f, Ui.MUTED), lp(l = 4, r = 4, b = 10))
+        meta = if (s == null) null else Ui.size(all.values.sumOf { it.second }) to filesText(all.values.sumOf { it.first }, if (docs) Cloud.away.docs.size else Cloud.away.clips.size)
+        body.addView(text("Switch on = every cleanup moves that kind to the trash once it is a day old.", 12f, Ui.MUTED), lp(l = 4, t = 4, r = 4, b = 10))
         val names = if (docs) Docs.KINDS else Audio.KINDS
+        val far = if (docs) Cloud.away.docs.map { it.kind to it.doc.size } else Cloud.away.clips.map { it.kind to it.size }
+        val away = far.groupingBy { it.first }.eachCount()
+        val both = far.groupBy({ it.first }, { it.second })
         if (s == null) return body.addView(none("Reading…"))
         val l = list(body)
-        val (used, empty) = names.keys.partition { (all[it]?.first ?: 0) > 0 }
-        for (k in used.sortedByDescending { all[it]?.second ?: 0L } + if (showEmpty) empty else emptyList()) {
+        val (used, empty) = names.keys.partition { (all[it]?.first ?: 0) + (away[it] ?: 0) > 0 }
+        for (k in used.sortedByDescending { (all[it]?.second ?: 0L) + both[it].orEmpty().sum() } + if (showEmpty) empty else emptyList()) {
             val (n, bytes) = all[k] ?: (0 to 0L)
-            row(l, badge(if (docs) R.drawable.ic_doc else R.drawable.ic_audio, if (docs) Ui.DOCS else Ui.AUDIO), names[k] ?: k, "${Ui.count(n, "file")} · ${Ui.size(bytes)}", listOfNotNull(clear(k, n), toggle(k))) { open(k) }.title.apply { isSingleLine = false; maxLines = 2 }
+            row(l, badge(if (docs) R.drawable.ic_doc else R.drawable.ic_audio, if (docs) Ui.DOCS else Ui.AUDIO), names[k] ?: k, Cloud.count(n, away[k] ?: 0) + if (n > 0) " · ${Ui.size(bytes)}" else "", listOfNotNull(clear(k, n), toggle(k))) { open(k) }.title.apply { isSingleLine = false; maxLines = 2 }
         }
         val left = all[Docs.UNSORTED]?.first ?: 0
         if (docs && left > 0) row(l, badge(R.drawable.ic_dots, Ui.OTHER, Ui.SOFT), "Not sorted yet", "${Ui.count(left, "file")} the AI has not read", listOfNotNull(clear(Docs.UNSORTED, left), arrow())) { open(Docs.UNSORTED) }
@@ -106,38 +101,11 @@ class KindsTab(private val host: MainActivity, private val docs: Boolean) : Kit(
         )
     }
 
-    /** Switching on asks first: it can move many old files at once. */
     private fun toggle(kind: String): Toggle {
         val t = Toggle(ctx)
-        val name = Engine.kindName(kind)
-        t.contentDescription = name
+        t.contentDescription = Engine.kindName(kind)
         t.checked = kind in Rules.fileKinds(ctx)
-        t.onChange = { on ->
-            if (!on) {
-                Rules.setFileKind(ctx, kind, false)
-                CleanLog.add("auto delete off: $kind")
-                host.replan()
-            } else {
-                AlertDialog.Builder(ctx)
-                    .setTitle("Auto delete: $name?")
-                    .setMessage(
-                        "Every automatic clean moves all files of this kind that are more than 1 day old to the trash, old ones too. " +
-                            "You can restore them for 7 days; then they are deleted for good." +
-                            (if (docs) "\n\nDocuments the AI marked Important always stay. " + MainActivity.DOCS_AT_NIGHT else ""),
-                    )
-                    .setPositiveButton("Turn on") { _, _ ->
-                        Rules.setFileKind(ctx, kind, true)
-                        if (docs) Rules.setDocsAtNight(ctx)
-                        CleanLog.add("auto delete on: $kind")
-                        t.checked = true
-                        host.replan()
-                        host.needSchedule()
-                    }
-                    .setNegativeButton("Cancel") { _, _ -> t.checked = false }
-                    .setOnCancelListener { t.checked = false }
-                    .show()
-            }
-        }
+        t.onChange = { on -> KindSwitch(host).change(kind, on) { t.checked = it } }
         return t
     }
 }
@@ -149,14 +117,14 @@ class SettingsTab(private val host: MainActivity) : Kit(host), Tab {
     override val view = page(body)
     private class Perm(val on: View, val ask: View, val ok: () -> Boolean)
     private val perms = ArrayList<Perm>()
-    private val conf = text("", 14f, Ui.ACCENT, 700)
+    private val conf = text("", 12.5f, Ui.ACCENT, 700)
     private val test = Toggle(ctx)
     private val direct = Toggle(ctx)
     private val cloud: Row
     private val device = text("", 12f, Ui.MUTED)
 
     init {
-        body.addView(text("Appearance", 12f, Ui.MUTED), lp(l = 4, r = 4, b = 6))
+        body.addView(caps("Appearance"), lp(l = 4, t = 6, r = 4, b = 10))
         val modes = listOf("system", "light", "dark")
         val seg = Seg(ctx, listOf("System", "Light", "Dark")) { i -> if (Ui.mode(ctx) != modes[i]) { Ui.setMode(ctx, modes[i]); host.recreate() } }
         seg.choose(modes.indexOf(Ui.mode(ctx)))
@@ -189,7 +157,7 @@ class SettingsTab(private val host: MainActivity) : Kit(host), Tab {
         row(list(body), null, "Delete without the Trash", "Frees the space at once. Swift asks first, because it cannot be undone. The automatic clean still uses the Trash.", listOf(direct)).sub.apply { isSingleLine = false }
 
         head(body, "Cloud")
-        cloud = row(list(body), badge(R.drawable.ic_cloud, Ui.ACCENT, Ui.SOFT), "Move to cloud", "", listOf(arrow())) { start(Intent(ctx, CloudActivity::class.java)) }
+        cloud = row(list(body), badge(R.drawable.ic_cloud, Ui.ACCENT, Ui.SOFT), "Your cloud storage", "", listOf(arrow())) { start(Intent(ctx, CloudActivity::class.java)) }
 
         head(body, "Privacy")
         body.addView(button("Privacy policy") {
@@ -204,7 +172,7 @@ class SettingsTab(private val host: MainActivity) : Kit(host), Tab {
 
     private fun perm(list: LinearLayout, name: String, sub: String?, ok: () -> Boolean, ask: () -> Unit) {
         val right = FrameLayout(ctx)
-        val on = text("On", 13f, Ui.GOOD, 700)
+        val on = text("On", 12.5f, Ui.GOOD, 700)
         val btn = pill("Allow", ask)
         right.addView(on)
         right.addView(btn)
@@ -223,7 +191,7 @@ class SettingsTab(private val host: MainActivity) : Kit(host), Tab {
         conf.text = "${ServerSync.minConfPct(ctx)}%"
         test.checked = Rules.dryRun(ctx)
         direct.checked = Engine.direct(ctx)
-        cloud.sub.text = if (!Cloud.on(ctx)) "Not available on the server yet" else Cloud.email(ctx) ?: "Sign in to move files off this phone"
+        cloud.sub.text = if (!Cloud.on(ctx)) "Not available on the server yet" else Cloud.email(ctx) ?: "Sign in. Every login has its own storage"
         val id = prefs().getString("device_id", null)
         device.text = "Device ID: ${id ?: "not registered yet"}\nGive this ID when asking for this phone's data to be deleted from the server."
     }
