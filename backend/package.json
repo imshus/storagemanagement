@@ -13,9 +13,12 @@
     "dev": "node --watch src/server.js --local",
     "local": "node src/server.js --local",
     "test": "node --test",
-    "try": "node scripts/try-image.js"
+    "try": "node scripts/try-image.js",
+    "cloud-key": "node -p \"crypto.randomBytes(32).toString('hex')\"",
+    "check-cloud": "node scripts/check-cloud.js"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1197.0",
     "mongodb": "^7.10.0",
     "openai": "^7.74.1"
   }

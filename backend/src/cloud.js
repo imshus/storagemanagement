@@ -1,16 +1,19 @@
 // "Move to cloud": people keep files on this server and free space on their phone.
-// The phone deletes its own copy only after /finish has read the stored file back and
-// found the same sha256, so /finish must never say "done" for anything else.
+// The phone deletes its own copy only after /finish has read the file back, found the same
+// sha256 and stored it, so /finish must never say "done" for anything else.
 //
-// Off unless CLOUD_DIR is set. Files lie in CLOUD_DIR/<account>/<file id>.bin; names,
-// sizes and accounts are in the database. Back up CLOUD_DIR: it may hold the only copy.
+// Off unless CLOUD_KEY and S3_BUCKET (or CLOUD_DIR) are set. Parts are encrypted as they
+// arrive and collected in CLOUD_DIR/<account>/<file id>.part; the whole file then goes to
+// storage.js as <account>/<file id>.bin. Names, sizes and accounts are in the database.
 import { createHash, randomBytes, randomInt, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
+import { createCrypt, KEY_RE } from './crypt.js';
 import { HttpError, readBody, readJson, send } from './http.js';
+import { checkStorage, createStorage, Problem, sizeOf } from './storage.js';
 
 const HASH_RE = /^[0-9a-f]{64}$/;
 const ID_RE = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -18,6 +21,7 @@ const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]+\.[^\s@]{2,}$/;
 const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no I, O, 0, 1
 const MAX_THUMB = 200_000;
 const STALLED_MS = 7 * 24 * 3600_000;
+const PRIVATE = { 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' };
 
 const derive = promisify(scrypt);
 const COST = { N: 32_768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 };
@@ -46,14 +50,27 @@ const line = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').
 
 export function createCloud({ config, db, log = console.log }) {
   const c = config.cloud;
-  if (!c?.dir) {
-    return { on: false, info: { on: false }, handle: async () => { throw new HttpError(503, 'cloud storage is not set up on this server'); }, sweep: async () => 0 };
-  }
+  const off = (problem) => {
+    if (problem) log(`cloud: off. ${problem}`);
+    return { info: { on: false, ...(problem ? { problem } : {}) }, handle: async () => { throw new HttpError(503, 'cloud storage is not set up on this server'); }, start: async () => {}, sweep: async () => 0 };
+  };
+  if (!c?.dir) return off();
+  if (!KEY_RE.test(c.key ?? '')) return off(c.key ? 'CLOUD_KEY must be 64 characters, 0-9 and a-f' : 'CLOUD_KEY is not set');
 
-  const file = (f, ext) => path.join(c.dir, f.account_id, `${f.id}.${ext}`);
-  const sizeOf = async (p) => { try { return (await fs.stat(p)).size; } catch (e) { if (e.code === 'ENOENT') return -1; throw e; } };
-  const drop = async (f) => { for (const ext of ['part', 'bin', 'jpg']) await fs.rm(file(f, ext), { force: true }); };
-  const shown = (f) => ({ id: f.id, sha256: f.sha256, size: f.size, name: f.name, path: f.path, kind: f.kind, taken_at: f.taken_at, saved_at: f.done_at, thumb: Boolean(f.thumb) });
+  const crypt = createCrypt(c.key);
+  const storage = createStorage(c);
+  // Trouble with the storage is not the phone's fault: it keeps its file and tries again later.
+  const store = Object.fromEntries(['put', 'same', 'size', 'read', 'write', 'get', 'remove', 'removeAll'].map((k) => [k, async (...a) => {
+    try { return await storage[k](...a); } catch (e) {
+      log(`cloud: ${storage.explain(e)}`);
+      throw new HttpError(503, 'The cloud storage does not answer. Try again later.');
+    }
+  }]));
+
+  const part = (f) => path.join(c.dir, f.account_id, `${f.id}.part`);
+  const key = (f, ext) => `${f.account_id}/${f.id}.${ext}`;
+  const drop = async (f) => { await store.remove([key(f, 'bin'), key(f, 'jpg')]); await fs.rm(part(f), { force: true }); };
+  const shown = (f) => ({ id: f.id, sha256: f.sha256, size: f.size, name: crypt.openText(f.name, `${f.id} name`), path: crypt.openText(f.path, `${f.id} path`), kind: f.kind, taken_at: f.taken_at, saved_at: f.done_at, thumb: Boolean(f.thumb) });
 
   // One request at a time per file: two uploads of the same file would write over each other.
   const busy = new Map();
@@ -111,10 +128,13 @@ export function createCloud({ config, db, log = console.log }) {
     }
   }
 
-  async function sha256Of(p) {
-    const h = createHash('sha256');
-    for await (const chunk of createReadStream(p, { highWaterMark: 1 << 20 })) h.update(chunk);
-    return h.digest('hex');
+  /** Reads the encrypted file back. The sha256 of it as it lies there, or null when it does not decrypt to the file the phone has. */
+  async function proof(f) {
+    const stored = createHash('sha256');
+    const plain = createHash('sha256');
+    const d = crypt.file(f.id);
+    for await (const chunk of createReadStream(part(f), { highWaterMark: 1 << 20 })) { stored.update(chunk); plain.update(d.update(chunk)); }
+    return plain.digest('hex') === f.sha256 ? stored.digest('hex') : null;
   }
 
   async function begin(accountId, body) {
@@ -123,22 +143,23 @@ export function createCloud({ config, db, log = console.log }) {
     if (!HASH_RE.test(sha256)) throw new HttpError(400, '"sha256" must be a lowercase sha256 hex string');
     if (!Number.isSafeInteger(size) || size <= 0) throw new HttpError(400, '"size" must be the size in bytes');
     const taken = Number(body.taken_at);
-    const about = { name: line(body.name, 255), path: line(body.path, 1000), kind: line(body.kind, 40), taken_at: Number.isSafeInteger(taken) && taken > 0 ? taken : 0 };
+    const about = (id) => ({ name: crypt.sealText(line(body.name, 255), `${id} name`), path: crypt.sealText(line(body.path, 1000), `${id} path`), kind: line(body.kind, 40), taken_at: Number.isSafeInteger(taken) && taken > 0 ? taken : 0 });
     let f = await db.cloudFileByHash(accountId, sha256);
     if (f && f.size !== size) throw new HttpError(400, '"size" does not match this file');
     if (!f) {
       await room(accountId, size);
-      f = { id: randomUUID(), account_id: accountId, sha256, size, ...about, state: 'up', thumb: 0, created_at: Date.now(), updated_at: Date.now(), done_at: 0 };
+      const id = randomUUID();
+      f = { id, account_id: accountId, sha256, size, ...about(id), state: 'up', thumb: 0, created_at: Date.now(), updated_at: Date.now(), done_at: 0, stored_sha256: '' };
       if (!(await db.addCloudFile(f))) f = await db.cloudFileByHash(accountId, sha256); // another request was faster
     } else if (f.state !== 'done') {
-      await db.updateCloudFile(f.id, { ...about, updated_at: Date.now() });
+      await db.updateCloudFile(f.id, { ...about(f.id), updated_at: Date.now() });
     }
     if (f.state === 'done') {
-      if ((await sizeOf(file(f, 'bin'))) === size) return { id: f.id, offset: size, done: true };
+      if ((await store.size(key(f, 'bin'))) === size) return { id: f.id, offset: size, done: true };
       log(`cloud: stored file ${f.id} is missing, it is uploaded again`);
       await db.updateCloudFile(f.id, { state: 'up', done_at: 0, updated_at: Date.now() });
     }
-    return { id: f.id, offset: Math.max(0, await sizeOf(file(f, 'part'))), done: false };
+    return { id: f.id, offset: Math.max(0, await sizeOf(part(f))), done: false };
   }
 
   async function append(f, offset, req) {
@@ -147,55 +168,57 @@ export function createCloud({ config, db, log = console.log }) {
       const now = await db.cloudFile(f.id); // it may have changed while this part was on its way
       if (!now) throw new HttpError(404, 'no such file');
       if (now.state === 'done') throw new HttpError(409, 'This file is complete already', { offset: f.size });
-      const p = file(f, 'part');
+      const p = part(f);
       const have = Math.max(0, await sizeOf(p));
       if (offset !== have) throw new HttpError(409, 'The upload goes on at another place', { offset: have });
       if (have + buf.length > f.size) throw new HttpError(400, 'More bytes than the file has');
       await fs.mkdir(path.dirname(p), { recursive: true, mode: 0o700 });
       const h = await fs.open(p, have ? 'r+' : 'w', 0o600);
-      try { await h.write(buf, 0, buf.length, have); } finally { await h.close(); }
+      try { await h.write(crypt.file(f.id, have).update(buf), 0, buf.length, have); } finally { await h.close(); }
       return { offset: have + buf.length };
     });
   }
 
-  /** Reads the stored file back. Only when every byte is right does the phone hear "done". */
+  /** Only when every byte is right, and stored, does the phone hear "done". */
   const finish = (id) => alone(id, async () => {
     const f = await db.cloudFile(id);
     if (!f) throw new HttpError(404, 'no such file');
-    const from = file(f, f.state === 'done' ? 'bin' : 'part');
-    const have = await sizeOf(from);
-    if (have !== f.size && f.state !== 'done') throw new HttpError(409, 'The upload is not complete', { offset: Math.max(0, have) });
-    if (have !== f.size || (await sha256Of(from)) !== f.sha256) {
-      await drop(f);
+    const again = async () => { // the next upload writes over what is stored
+      await fs.rm(part(f), { force: true });
       await db.updateCloudFile(f.id, { state: 'up', thumb: 0, done_at: 0, updated_at: Date.now() });
       log(`cloud: file ${f.id} was damaged, it has to be uploaded again`);
       throw new HttpError(422, 'The file was damaged on the way. Send it again.', { offset: 0 });
-    }
-    if (f.state !== 'done') {
-      const h = await fs.open(from, 'r+');
-      try { await h.sync(); } finally { await h.close(); }
-      await fs.rename(from, file(f, 'bin'));
-      if (process.platform !== 'win32') { // the new name must survive a power cut too
-        const d = await fs.open(path.dirname(from));
-        try { await d.sync(); } finally { await d.close(); }
+    };
+    if (f.state === 'done') {
+      if (!(await store.same(key(f, 'bin'), f.size, f.stored_sha256))) await again();
+    } else {
+      const have = await sizeOf(part(f));
+      if (have !== f.size) throw new HttpError(409, 'The upload is not complete', { offset: Math.max(0, have) });
+      const stored_sha256 = (await proof(f)) ?? (await again());
+      await store.put(key(f, 'bin'), part(f), f.size, stored_sha256);
+      await db.updateCloudFile(f.id, { state: 'done', stored_sha256, done_at: Date.now(), updated_at: Date.now() });
+      await fs.rm(part(f), { force: true });
+      if (!(await db.cloudFile(f.id))) { // the account was deleted meanwhile
+        await store.remove([key(f, 'bin')]);
+        throw new HttpError(404, 'no such file');
       }
-      await db.updateCloudFile(f.id, { state: 'done', done_at: Date.now(), updated_at: Date.now() });
     }
     return { id: f.id, done: true, sha256: f.sha256, size: f.size };
   });
 
   /** Sends a file, or a part of it ("Range: bytes=500-") so a broken download can go on. */
-  async function download(req, res, p, type) {
-    const size = await sizeOf(p);
-    if (size < 0) throw new HttpError(404, 'no such file');
+  async function download(req, res, f) {
+    const size = f.size;
     const m = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
     const start = m ? Number(m[1]) : 0;
     const end = m && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
     if (start > end) throw new HttpError(416, 'nothing there');
-    const head = { 'content-type': type, 'content-length': end - start + 1, 'accept-ranges': 'bytes', 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' };
+    const from = await store.read(key(f, 'bin'), start, end);
+    if (!from) throw new HttpError(404, 'no such file');
+    const head = { ...PRIVATE, 'content-type': 'application/octet-stream', 'content-length': end - start + 1, 'accept-ranges': 'bytes' };
     if (m) head['content-range'] = `bytes ${start}-${end}/${size}`;
     res.writeHead(m ? 206 : 200, head);
-    await pipeline(createReadStream(p, { start, end }), res).catch(() => {}); // the phone went away
+    await pipeline(from, crypt.file(f.id, start), res).catch(() => {}); // the phone went away, or S3 did: it asks for the rest
   }
 
   const signedIn = (device) => { if (!device.account_id) throw new HttpError(403, 'Sign in to the cloud first'); return device.account_id; };
@@ -268,8 +291,9 @@ export function createCloud({ config, db, log = console.log }) {
       const a = await db.accountById(id);
       if (!a || !(await passwordOk(String(body.password ?? '').slice(0, 200), a.pass))) throw new HttpError(403, 'The password is not right');
       good();
-      await db.deleteAccount(id);
+      await store.removeAll(`${id}/`); // first: if this fails, the account is still there to try again
       await fs.rm(path.join(c.dir, id), { recursive: true, force: true });
+      await db.deleteAccount(id);
       log(`cloud: account ${id} deleted`);
       send(res, 200, await status(null));
     },
@@ -295,21 +319,55 @@ export function createCloud({ config, db, log = console.log }) {
     'PUT /thumb': async (req, res, url, f) => {
       const buf = await readBody(req, MAX_THUMB);
       if (buf.length < 4 || buf[0] !== 0xff || buf[1] !== 0xd8) throw new HttpError(400, 'the small picture must be a JPEG');
-      await fs.mkdir(path.dirname(file(f, 'jpg')), { recursive: true, mode: 0o700 });
-      await fs.writeFile(file(f, 'jpg'), buf, { mode: 0o600 });
+      await store.write(key(f, 'jpg'), crypt.seal(buf, `${f.id} picture`));
       await db.updateCloudFile(f.id, { thumb: 1 });
       send(res, 200, { ok: true });
     },
-    'GET ': async (req, res, url, f) => { if (f.state !== 'done') throw new HttpError(404, 'no such file'); await download(req, res, file(f, 'bin'), 'application/octet-stream'); },
-    'GET /thumb': async (req, res, url, f) => download(req, res, file(f, 'jpg'), 'image/jpeg'),
-    'DELETE ': async (req, res, url, f) => alone(f.id, async () => { await db.deleteCloudFile(f.id); await drop(f); send(res, 200, { ok: true }); }),
+    'GET ': async (req, res, url, f) => { if (f.state !== 'done') throw new HttpError(404, 'no such file'); await download(req, res, f); },
+    'GET /thumb': async (req, res, url, f) => {
+      const buf = f.thumb ? await store.get(key(f, 'jpg')) : null;
+      if (!buf) throw new HttpError(404, 'no such picture');
+      const jpg = crypt.open(buf, `${f.id} picture`);
+      res.writeHead(200, { ...PRIVATE, 'content-type': 'image/jpeg', 'content-length': jpg.length });
+      res.end(jpg);
+    },
+    'DELETE ': async (req, res, url, f) => alone(f.id, async () => { await drop(f); await db.deleteCloudFile(f.id); send(res, 200, { ok: true }); }),
   };
 
+  /** Forgets uploads that nobody went on with for a week. */
+  async function sweep(now = Date.now()) {
+    const old = await db.stalledUploads(now - STALLED_MS);
+    for (const f of old) await alone(f.id, async () => { await drop(f); await db.deleteCloudFile(f.id); });
+    return old.length;
+  }
+
+  let ready = false;
+  let problem = 'The storage has not been checked yet';
+
   return {
-    on: true,
-    info: { on: true, max_file_bytes: c.maxFileBytes, quota_bytes: c.quotaBytes },
+    get info() { return ready ? { on: true, storage: storage.name, max_file_bytes: c.maxFileBytes, quota_bytes: c.quotaBytes } : { on: false, problem }; },
+
+    /** Turns the cloud on once the storage works. If it does not, says why and looks again every minute. */
+    async start() {
+      try {
+        await fs.mkdir(c.dir, { recursive: true, mode: 0o700 });
+        await checkStorage(storage, crypt, { known: (await db.cloudUsage(null)).files });
+        ready = true;
+      } catch (e) {
+        const now = e instanceof Problem ? e.message : storage.explain(e);
+        if (now !== problem) log(`cloud: off. ${now}`);
+        problem = now;
+        setTimeout(() => this.start(), 60_000).unref();
+        return;
+      }
+      log(`cloud: on, files go to ${storage.name === 's3' ? `S3 bucket ${c.s3.bucket}` : c.dir}`);
+      const clear = () => sweep().catch((err) => log(`cloud: cleaning up failed: ${err.message}`));
+      setInterval(clear, 12 * 3600_000).unref();
+      await clear();
+    },
 
     async handle(req, res, url, device) {
+      if (!ready) throw new HttpError(503, 'The cloud is not available at the moment');
       const rest = url.pathname.slice('/v1/cloud'.length);
       const m = /^\/files\/([^/]+)(\/[a-z]+)?$/.exec(rest);
       const route = m ? fileRoutes[`${req.method} ${m[2] ?? ''}`] : routes[`${req.method} ${rest}`];
@@ -321,11 +379,6 @@ export function createCloud({ config, db, log = console.log }) {
       return route(req, res, url, f);
     },
 
-    /** Forgets uploads that nobody went on with for a week. */
-    async sweep(now = Date.now()) {
-      const old = await db.stalledUploads(now - STALLED_MS);
-      for (const f of old) await alone(f.id, async () => { await db.deleteCloudFile(f.id); await drop(f); });
-      return old.length;
-    },
+    sweep,
   };
 }

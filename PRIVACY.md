@@ -34,13 +34,13 @@ The app connects to the Sift server (`phoneclean.amitaash.com`) to sort photos a
 
 ### Move to cloud (optional)
 
-You can move files off your phone to your own space on the Sift server. This happens only for files you choose, after a question, and only once you have made a cloud account.
+You can move files off your phone to your own space in the cloud: through the Sift server into its storage at Amazon Web Services (Amazon S3). This happens only for files you choose, after a question, and only once you have made a cloud account.
 
 - **What is sent:** the whole file, its name, folder, size, date and kind, and a small picture of it for the list. A file's name can contain a person's name or number (call recordings often do). Photos and videos can contain the place where they were taken.
 - **Your account:** your email address and a password. The password and the recovery code are stored only in a scrambled form (scrypt and SHA-256) that cannot be turned back. The email address is used to sign in; no mail is sent to it.
-- **How it is protected:** files travel over an encrypted connection (HTTPS). Only a phone signed in to your account can list or fetch them. They are **not** encrypted on the server, so the operator of the server could technically open them.
-- **What happens on your phone:** each file is deleted from the phone after the server has checked that its copy is complete.
-- **How long they are kept:** until you delete them in the app. An upload that was not finished is removed after 7 days. These files are not sent to the AI and not shared with anyone.
+- **How it is protected:** files travel over an encrypted connection (HTTPS). The server encrypts every file, its small picture, its name and its folder (AES-256) before storing them, so Amazon cannot read them. Your email address and each file's size, date, kind and fingerprint are stored as they are. Only a phone signed in to your account can list or fetch your files. The key is kept on the server, so the operator of the server could technically open them.
+- **What happens on your phone:** each file is deleted from the phone after the server has checked its copy and Amazon S3 has confirmed that it is stored complete.
+- **How long they are kept:** until you delete them in the app. An upload that was not finished is removed after 7 days. These files are not sent to the AI and not shared with anyone else.
 - **Deleting everything:** Cloud, the menu at the top, **Delete account** removes the account and all its files at once. Without the app, write to the contact address above from the email address of the account.
 
 ### AI processing

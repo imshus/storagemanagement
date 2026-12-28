@@ -745,7 +745,7 @@ class WhatsAppActivity : Activity() {
             val row = convertView as? SwipeRow ?: makeRow(chatRow = false).let { r -> SwipeRow(this@WhatsAppActivity, r).apply { tag = r.tag } }
             val h = row.tag as Holder
             val w = shown[position]
-            row.bind(w.path, w.name, if (FileGroups.onCard(w.path)) null else ({ remove(w) }))
+            row.bind(w.path, w.name, Cloud.button(this@WhatsAppActivity, item(w)), if (FileGroups.onCard(w.path)) null else ({ remove(w) }))
             row.front.setOnClickListener { view(w) }
             row.front.setOnLongClickListener { details(w); true }
             h.check.isChecked = w.path in selected

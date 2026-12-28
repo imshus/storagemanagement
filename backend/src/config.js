@@ -1,6 +1,7 @@
 // Reads settings from environment variables (and backend/.env if present).
 // Secrets live only here, never in the repo or the APK.
 import { existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -23,6 +24,7 @@ function num(name, def) {
 
 export function loadConfig() {
   const apiKey = str('OPENAI_API_KEY', undefined);
+  const bucket = str('S3_BUCKET', undefined);
   return {
     root,
     host: str('HOST', '0.0.0.0'),
@@ -64,14 +66,17 @@ export function loadConfig() {
     // background and the phone picks their labels up with /v1/lookup.
     replyWithinMs: Math.max(5_000, num('CLASSIFY_REPLY_WITHIN_MS', 45_000)),
     maxThumbBytes: num('MAX_THUMB_BYTES', 1_500_000),
-    // "Move to cloud": off while CLOUD_DIR is empty. Needs a disk that stays (not a free
-    // Render service, whose files vanish on every restart) and a backup of that folder.
+    // "Move to cloud": off without CLOUD_KEY and S3_BUCKET. The files go to that Amazon S3
+    // bucket; CLOUD_DIR is then only where uploads are collected. Without S3_BUCKET they stay
+    // in CLOUD_DIR, which needs a disk that stays and a backup.
     cloud: {
-      dir: str('CLOUD_DIR', undefined) && path.resolve(root, str('CLOUD_DIR')),
+      key: str('CLOUD_KEY', undefined),
+      s3: bucket && { bucket, region: str('AWS_REGION', 'ap-south-1') },
+      dir: str('CLOUD_DIR', undefined) ? path.resolve(root, str('CLOUD_DIR')) : bucket && path.join(tmpdir(), 'swift-upload'),
       quotaBytes: num('CLOUD_GB_PER_USER', 5) * 1e9,
       totalBytes: num('CLOUD_GB_TOTAL', 50) * 1e9,
       minFreeBytes: num('CLOUD_KEEP_FREE_GB', 2) * 1e9,
-      maxFileBytes: num('CLOUD_MAX_FILE_GB', 2) * 1e9,
+      maxFileBytes: Math.min(num('CLOUD_MAX_FILE_GB', 2), bucket ? 5 : Infinity) * 1e9, // S3 takes up to 5 GB at once
       // Files come in parts of this size: nginx refuses bodies over 1 MB unless told otherwise.
       chunkBytes: num('CLOUD_CHUNK_BYTES', 900_000),
     },

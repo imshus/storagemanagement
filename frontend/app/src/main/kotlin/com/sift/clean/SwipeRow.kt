@@ -18,14 +18,17 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import kotlin.math.abs
 
-/** A row of a list with a trash can at its end; swiping the row to the left does the same. [front] is the row itself; it needs its own click listener. */
+/** A row of a list with "Move to cloud" and a trash can at its end; swiping the row to the left deletes too. [front] is the row itself; it needs its own click listener. */
 @SuppressLint("ViewConstructor")
 class SwipeRow(ctx: Context, val front: LinearLayout) : FrameLayout(ctx) {
     private val kit = Kit(ctx)
+    private val cloud = kit.mini(R.drawable.ic_cloud) { if (!leaving && !dragging) toCloud?.invoke() }
     private val bin = kit.bin("") { if (!leaving && !dragging) leave() }
     private var key: Any? = null
     /** Null: this row cannot be deleted, so it does not move. */
     private var delete: (() -> Unit)? = null
+    /** Null: the server has no cloud, or this file stays on the phone. */
+    private var toCloud: (() -> Unit)? = null
 
     private val red = Paint().apply { color = Ui.BAD_FILL }
     private val can = ctx.getDrawable(R.drawable.ic_trash)?.mutate()?.apply { setTint(Color.WHITE) }
@@ -43,11 +46,15 @@ class SwipeRow(ctx: Context, val front: LinearLayout) : FrameLayout(ctx) {
         setWillNotDraw(false)
         addView(front, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         kit.ripple(front)
+        front.addView(cloud)
         front.addView(bin)
     }
 
     /** Shows another file ([key], called [name]) in this row; the same file again leaves a swipe that is under way alone. */
-    fun bind(key: Any, name: String, delete: (() -> Unit)?) {
+    fun bind(key: Any, name: String, toCloud: (() -> Unit)?, delete: (() -> Unit)?) {
+        this.toCloud = toCloud
+        cloud.visibility = if (toCloud == null) View.GONE else View.VISIBLE
+        cloud.contentDescription = "Move $name to cloud"
         this.delete = delete
         bin.visibility = if (delete == null) View.GONE else View.VISIBLE
         bin.contentDescription = "Delete $name"

@@ -19,18 +19,52 @@ Render's free plan has no fixed IP address. In Atlas, **Network Access > Add IP 
 ## 4. Phone
 In the app, **AI backend**: Server URL `https://<name>.onrender.com`, **Connect**.
 
-## 5. Move to cloud (optional)
-Off until the server has a folder for the files. **Not on Render's free plan:** its disk is emptied on every restart, and the phone has already deleted its copy by then.
+## 5. Move to cloud with Amazon S3 (optional)
+Off until these steps are done. Files are encrypted on the server and then stored in your own S3 bucket (S3 Standard). The phone never gets the AWS keys.
 
-1. Deploy this version of `backend/` (`npm ci --omit=dev`, then restart).
-2. Make a folder on a disk that stays, readable only by the user the server runs as, for example:
-   `sudo install -d -m 700 -o <server user> /var/lib/sift-cloud`
-   On a paid Render service, add a disk and use a folder in it.
-3. Set `CLOUD_DIR=/var/lib/sift-cloud` in the server's environment, and `CLOUD_GB_PER_USER`, `CLOUD_GB_TOTAL` to what the disk can hold. Restart.
-4. `https://<server>/health` must show `"cloud":{"on":true`. The app shows its Cloud buttons the next time it is opened.
-5. Back up that folder and the database every day, and try once to bring a file back from the backup.
+**A. The bucket** (https://console.aws.amazon.com/s3)
+1. **Create bucket**, region **Asia Pacific (Mumbai) ap-south-1**, a name nobody else has, for example `swift-files-<your company>`.
+2. Leave the rest as it is: **Block all public access** stays on, encryption stays SSE-S3. Use this bucket for nothing else, and add no lifecycle rule that deletes files.
+
+**B. A user that may use only this bucket** (https://console.aws.amazon.com/iam)
+1. **Policies > Create policy > JSON**, paste this with your bucket name in both places, and name it `swift-files`:
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       { "Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], "Resource": "arn:aws:s3:::YOUR-BUCKET/swift/*" },
+       { "Effect": "Allow", "Action": "s3:ListBucket", "Resource": "arn:aws:s3:::YOUR-BUCKET" }
+     ]
+   }
+   ```
+2. **Users > Create user**, name `swift-server`, no console access, **Attach policies directly**, tick `swift-files`.
+3. Open the user, **Security credentials > Create access key > Application running outside AWS**. Copy both values now; AWS shows the secret only once. Never make keys for the root account.
+
+If the server itself runs on AWS (EC2), give it a role with the same policy instead and leave both keys empty.
+
+**C. The settings of the server** (`backend/.env`, or the dashboard of the host)
+```
+S3_BUCKET=swift-files-yourcompany
+AWS_REGION=ap-south-1
+AWS_ACCESS_KEY_ID=AKIA...
+AWS_SECRET_ACCESS_KEY=...
+CLOUD_KEY=...
+```
+`npm run cloud-key` makes a `CLOUD_KEY`. **Keep a copy of it somewhere safe that is not the server** (a password manager). Files stored with it cannot be opened without it, by anyone, and it must never change.
+
+**D. Try it and start**
+1. Put this version of `backend/` on the server and run `npm ci --omit=dev`.
+2. `npm run check-cloud` stores, reads and deletes a small test file. It must end with `READY`; otherwise it says which setting is wrong.
+3. Restart the server. `https://<server>/health` must show `"cloud":{"on":true,"storage":"s3"`. If it shows `"problem"`, that is what to put right.
+4. Open the app twice. The cloud buttons appear once it has asked the server. Move one unimportant file, bring it back and open it, before you move anything that matters.
+
+**What it costs:** AWS bills the stored gigabytes, a little for each request, and data sent out of AWS when files are brought back (https://aws.amazon.com/s3/pricing). `CLOUD_GB_TOTAL` (50) limits what all accounts together can store and `CLOUD_GB_PER_USER` (5) one account. Set a budget alert too: **Billing > Budgets**.
+
+**Back up the database every day.** S3 keeps the files, but only the database says whose they are and what they are called.
 
 nginx works as it is (parts are under 1 MB). With `client_max_body_size 10m;` and `CLOUD_CHUNK_BYTES=8000000` uploads are faster. For Google Play, the Data safety form must then also list email address, photos, videos, audio, files, and the link for deleting an account.
+
+Without S3: set `CLOUD_KEY` and `CLOUD_DIR` (a folder on a disk that stays, readable only by the server's user) and leave `S3_BUCKET` empty. Then back up that folder too. Do not change from one to the other while files are stored; the server notices and keeps the cloud off.
 
 ## Notes
 - There is no pair code: anyone who knows the URL can register and use the server, and so your OpenAI key. Keep the URL private and set a monthly spending limit in the OpenAI dashboard.

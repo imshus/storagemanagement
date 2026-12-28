@@ -152,7 +152,7 @@ class CloudActivity : Activity() {
             pass.hint = if (mode == 0) "Password" else "New password, at least 8 characters"
             pass.setAutofillHints(if (mode == 0) View.AUTOFILL_HINT_PASSWORD else "newPassword")
             go.text = listOf("Sign in", "Create account", "Set new password")[mode]
-            info.text = if (mode == 1) "Files are sent encrypted, but they are not encrypted on the server: whoever runs ${Cloud.host} could open them. Use a password you have nowhere else." else if (mode == 2) "The recovery code was shown when you made the account. Other phones are signed out." else ""
+            info.text = if (mode == 1) "Your files are encrypted on the way and where they are stored. Use a password you have nowhere else." else if (mode == 2) "The recovery code was shown when you made the account. Other phones are signed out." else ""
             info.visibility = if (info.text.isEmpty()) View.GONE else View.VISIBLE
             forgot.visibility = if (mode == 0) View.VISIBLE else View.GONE
         }

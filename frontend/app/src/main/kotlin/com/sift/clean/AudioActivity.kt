@@ -616,7 +616,7 @@ class AudioActivity : Activity() {
             val row = convertView as? SwipeRow ?: makeRow()
             val h = row.tag as Holder
             val c = shown[position]
-            row.bind(c.path, c.title, if (FileGroups.onCard(c.path)) null else ({ remove(c) }))
+            row.bind(c.path, c.title, Cloud.button(this@AudioActivity, Stock.ofClip(c)), if (FileGroups.onCard(c.path)) null else ({ remove(c) }))
             row.front.setOnClickListener { toggle(c) }
             row.front.setOnLongClickListener { details(c); true }
             h.path = c.path

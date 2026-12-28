@@ -105,7 +105,7 @@ class FilesTab(private val host: MainActivity) : Kit(host), Tab {
     }
 
     private fun bind(h: Row, f: Stock.Item) {
-        h.swipe.bind(f.path, f.name, if (f.camera || f.card) null else ({ host.askMove(listOf(f), Stock.fullName(key), all = false) }))
+        h.swipe.bind(f.path, f.name, Cloud.button(host, f), if (f.camera || f.card) null else ({ host.askMove(listOf(f), Stock.fullName(key), all = false) }))
         h.name.text = f.name
         h.sub.text = lead(Ui.size(f.size), day(f.modified), f.who)
         // A video gets a larger picture, with its play mark even when there is no picture of it.

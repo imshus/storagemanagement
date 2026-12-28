@@ -104,7 +104,13 @@ Labels are a confidence from 0 to 1 for every category, so a new rule never need
 
 ### Move to cloud
 
-People move files to this server and the app then deletes them from the phone, so **back up `CLOUD_DIR` and the database together**. Off until `CLOUD_DIR` is set; `GET /health` says `cloud: {on}` and the app hides its buttons until then. Anyone who can reach the server can make an account, so `CLOUD_GB_PER_USER`, `CLOUD_GB_TOTAL` and `CLOUD_KEEP_FREE_GB` limit what they can use. Files lie as they are in `CLOUD_DIR/<account>/<file id>.bin`, not encrypted.
+People move files to the cloud and the app then deletes them from the phone. The files go to Amazon S3, storage class S3 Standard, as `swift/<account>/<file id>.bin`. Set-up is in `DEPLOY.md`, section 5; `npm run check-cloud` tries the settings. Off until `S3_BUCKET` and `CLOUD_KEY` are set and the bucket works: `GET /health` says `cloud: {on}`, or `{on: false, problem}` with what is wrong, and the app hides its buttons until then. The server looks again every minute, so no restart is needed once AWS is put right. Without `S3_BUCKET`, files stay in `CLOUD_DIR` on the server instead.
+
+**Encryption.** Each part is encrypted as it arrives (AES-256-CTR, a key of its own for every file, made from `CLOUD_KEY` with HKDF), so neither S3 nor the server's disk ever holds a readable file. Small pictures, names and folders are encrypted with AES-256-GCM. Email addresses, sizes, dates, kinds and SHA-256 values are in the database as they are. S3 encrypts everything once more (SSE-S3). The server has the key, so it is not end-to-end encryption: who runs the server can open files. **Without `CLOUD_KEY` the files are lost**, so keep a copy of it, and back up the database: it says which file is whose.
+
+**The way to "done".** The phone sends parts, the server puts them together, decrypts the result and compares its SHA-256 with the one from the phone. Then the file goes to S3 with the SHA-256 of the encrypted bytes, S3 refuses it if it does not match, and the server asks S3 for that value again before it answers. If anything is in doubt the answer is an error and the phone keeps its file.
+
+Anyone who can reach the server can make an account, so `CLOUD_GB_PER_USER` and `CLOUD_GB_TOTAL` limit what they can use, and with it the AWS bill.
 
 All calls need the phone's token; the ones for files also a phone that is signed in.
 
@@ -116,7 +122,7 @@ All calls need the phone's token; the ones for files also a phone that is signed
 | `POST /v1/cloud/account/code`, `/account/delete` `{password}` | A new recovery code; deletes the account with all its files |
 | `POST /v1/cloud/files` `{sha256, size, name, path, kind, taken_at}` | Starts an upload or goes on with one: `{id, offset, done}` |
 | `PUT /v1/cloud/files/<id>?offset=<n>` | The next part, up to `chunk_bytes`. Returns the new `offset`; 409 with the right `offset` if it does not fit |
-| `POST /v1/cloud/files/<id>/finish` | Reads the stored file back. `{done:true, sha256, size}` only if every byte is right; 422 if not (send it again). **The phone deletes its file only after this** |
+| `POST /v1/cloud/files/<id>/finish` | Checks the file, stores it in S3 and has S3 confirm it. `{done:true, sha256, size}` only if every byte is right; 422 if not (send it again), 503 if S3 does not answer. **The phone deletes its file only after this** |
 | `GET /v1/cloud/files?limit=&before=` | The files, newest first, with `next` for the next page |
 | `GET /v1/cloud/files/<id>`, `/thumb` | The file (`Range` works), its small picture |
 | `PUT /v1/cloud/files/<id>/thumb`, `DELETE /v1/cloud/files/<id>` | Stores the small picture (JPEG under 200 KB); deletes the file |
@@ -130,7 +136,7 @@ All calls need the phone's token; the ones for files also a phone that is signed
 - `src/taxonomy.js`: categories, prompt and JSON schema. Bump `TAXONOMY_V` to re-classify everything.
 - `src/documents.js`: document kinds, prompt, JSON schema and the checks on what the phone sends.
 - `src/library.js`: the app screens' rules on the server: which kind a photo is, what is ready to clean, summary counts, settings and history checks. Keep it in step with `Rules.kt` / `Engine.kt` in the app.
-- `src/cloud.js`: Move to cloud: accounts, uploads in parts, the check before "done", limits, clearing uploads left alone for 7 days. `src/http.js`: helpers shared by the routes.
+- `src/cloud.js`: Move to cloud: accounts, uploads in parts, the check before "done", limits, clearing uploads left alone for 7 days. `src/crypt.js`: the encryption. `src/storage.js`: Amazon S3 or a folder. `scripts/fake-s3.js`: a stand-in for S3 in the tests. `src/http.js`: helpers shared by the routes.
 - `src/store/`: storage. `mongo.js` (MongoDB driver) when `MONGO_DB_URL` is set, else `sqlite.js` (Node's built-in `node:sqlite`). Both have the same methods. `mongo.js` retries the `mongodb+srv` DNS lookup on public DNS when Windows' Node resolver refuses it.
 
 ## Cost

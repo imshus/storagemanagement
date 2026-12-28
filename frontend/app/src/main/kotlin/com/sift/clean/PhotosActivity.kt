@@ -305,7 +305,7 @@ class PhotosActivity : Activity() {
             val row = convertView as? SwipeRow ?: makeRow()
             val h = row.tag as Holder
             val p = shown[position]
-            row.bind(p.path, "this photo", if (p.isCamera || FileGroups.onCard(p.path)) null else ({ remove(p) }))
+            row.bind(p.path, "this photo", Cloud.button(this@PhotosActivity, Stock.ofPhoto(p)), if (p.isCamera || FileGroups.onCard(p.path)) null else ({ remove(p) }))
             row.front.setOnClickListener { view(p) }
             row.front.setOnLongClickListener { details(p); true }
             h.check.isChecked = p.id in selected

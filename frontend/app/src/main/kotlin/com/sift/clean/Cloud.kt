@@ -94,6 +94,10 @@ object Cloud {
     /** Is there anything here that can go to the cloud? Then the pages show their button. */
     fun offers(ctx: Context, files: List<Stock.Item>) = on(ctx) && files.any { !it.camera && !it.card && mayGo(it.path) }
 
+    /** What the cloud button of one file does; null when it cannot go there. */
+    fun button(act: Activity, f: Stock.Item): (() -> Unit)? =
+        if (offers(act, listOf(f))) ({ ask(act, listOf(f), { Toast.makeText(act, it, Toast.LENGTH_LONG).show() }) }) else null
+
     /** Null without a network; true when it costs data. */
     private fun metered(ctx: Context): Boolean? {
         val cm = ctx.getSystemService(ConnectivityManager::class.java)
@@ -112,7 +116,7 @@ object Cloud {
         val size = can.sumOf { it.size }
         val room = maxOf(0, quota(act) - used(act))
         val costs = metered(act) == true
-        val msg = StringBuilder("${Ui.size(size)} go to your cloud (${email(act)}). Each file is deleted from this phone once the server has checked that its copy is complete. You can bring files back from the Cloud page.")
+        val msg = StringBuilder("${Ui.size(size)} go to your cloud (${email(act)}) and are kept there encrypted until you delete them. Each file is deleted from this phone once the server has checked that its copy is complete. You can bring files back from the Cloud page.")
         if (size > room) msg.append("\n\nThe cloud has ${Ui.size(room)} free. What does not fit stays on the phone.")
         if (costs) msg.append("\n\nThe phone is on mobile data now, and this uses it.")
         val camera = files.count { it.camera }

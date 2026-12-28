@@ -215,7 +215,7 @@ class CallsTab(private val host: MainActivity) : Kit(host), Tab {
         h.at.text = time(c.at)
         h.sub.text = lead(Ui.size(c.size), Audio.duration(c.durationMs), c.direction, c.number?.takeIf { it != open })
         h.check.checked = c.path in picked
-        h.swipe.bind(c.path, time(c.at), if (FileGroups.onCard(c.path)) null else ({ host.askMove(listOf(Stock.ofClip(c)), "Call recordings", all = false) }))
+        h.swipe.bind(c.path, time(c.at), Cloud.button(host, Stock.ofClip(c)), if (FileGroups.onCard(c.path)) null else ({ host.askMove(listOf(Stock.ofClip(c)), "Call recordings", all = false) }))
         h.root.setOnClickListener { play(c) }
         fun pick() {
             if (!picked.remove(c.path)) picked.add(c.path)

@@ -99,7 +99,7 @@ CREATE TABLE IF NOT EXISTS doc_labels (
   PRIMARY KEY (hash, doc_v)
 );
 
--- "Move to cloud": who may use it, and which files are kept (the files lie in CLOUD_DIR).
+-- "Move to cloud": who may use it, and which files are kept (the files are in S3 or CLOUD_DIR; name and path are encrypted).
 CREATE TABLE IF NOT EXISTS accounts (
   id          TEXT PRIMARY KEY,
   email       TEXT NOT NULL UNIQUE,
@@ -121,6 +121,7 @@ CREATE TABLE IF NOT EXISTS cloud_files (
   created_at  INTEGER NOT NULL,
   updated_at  INTEGER NOT NULL,
   done_at     INTEGER NOT NULL,
+  stored_sha256 TEXT NOT NULL DEFAULT '',
   UNIQUE (account_id, sha256)
 );
 CREATE INDEX IF NOT EXISTS cloud_files_list ON cloud_files (account_id, state, done_at, id);
@@ -175,6 +176,8 @@ export function openSqliteStore(file) {
   const devCols = db.prepare('PRAGMA table_info(devices)').all().map((c) => c.name);
   if (!devCols.includes('install_id')) db.exec('ALTER TABLE devices ADD COLUMN install_id TEXT');
   if (!devCols.includes('account_id')) db.exec('ALTER TABLE devices ADD COLUMN account_id TEXT');
+  const cloudCols = db.prepare('PRAGMA table_info(cloud_files)').all().map((c) => c.name);
+  if (!cloudCols.includes('stored_sha256')) db.exec("ALTER TABLE cloud_files ADD COLUMN stored_sha256 TEXT NOT NULL DEFAULT ''");
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS devices_install ON devices (install_id) WHERE install_id IS NOT NULL');
 
   const q = {

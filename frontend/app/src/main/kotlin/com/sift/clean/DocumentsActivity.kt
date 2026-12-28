@@ -398,7 +398,7 @@ class DocumentsActivity : Activity() {
             val h = row.tag as Holder
             val item = shown[position]
             val d = item.doc
-            row.bind(d.path, d.name, if (FileGroups.onCard(d.path)) null else ({ remove(item) }))
+            row.bind(d.path, d.name, Cloud.button(this@DocumentsActivity, Stock.ofDoc(item)), if (FileGroups.onCard(d.path)) null else ({ remove(item) }))
             row.front.setOnClickListener { view(item) }
             row.front.setOnLongClickListener { details(item); true }
             h.check.isChecked = d.path in selected

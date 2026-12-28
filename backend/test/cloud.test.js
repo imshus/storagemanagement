@@ -6,23 +6,27 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
+import { fakeS3 } from '../scripts/fake-s3.js';
 import { createCloud } from '../src/cloud.js';
+import { createCrypt } from '../src/crypt.js';
 import { startServer } from '../src/server.js';
 
 const sha = (b) => createHash('sha256').update(b).digest('hex');
-const CHUNK = 1000;
+const CHUNK = 1000; // not a multiple of 16, the block size of the encryption
+const KEY = 'ab'.repeat(32);
 
 function testConfig(dir, cloud = {}) {
   return {
     host: '127.0.0.1', port: 0, dbPath: ':memory:', mongo: { url: undefined, dbName: undefined, dnsServers: [] }, provider: 'mock',
     openai: {}, price: { inputPerM: 0, cachedInputPerM: 0, outputPerM: 0 }, concurrency: 1, maxBatch: 50, maxThumbBytes: 1_000_000,
-    cloud: { dir, quotaBytes: 20_000, totalBytes: 60_000, minFreeBytes: 0, maxFileBytes: 15_000, chunkBytes: CHUNK, ...cloud },
+    cloud: { dir, key: KEY, quotaBytes: 20_000, totalBytes: 60_000, minFreeBytes: 0, maxFileBytes: 15_000, chunkBytes: CHUNK, ...cloud },
   };
 }
 
 async function boot(config) {
   const lines = [];
-  const { server, db } = await startServer(config, { log: (l) => lines.push(l) });
+  const { server, db, cloudStarted } = await startServer(config, { log: (l) => lines.push(l) });
+  await cloudStarted;
   const base = `http://127.0.0.1:${server.address().port}`;
   const raw = (method, p, { token, json, body, headers = {} } = {}) => fetch(base + p, {
     method, headers: { ...headers, ...(token ? { authorization: `Bearer ${token}` } : {}), ...(json ? { 'content-type': 'application/json' } : {}) }, body: json ? JSON.stringify(json) : body,
@@ -39,26 +43,39 @@ async function boot(config) {
     for (let at = b.body.offset; at < buf.length; at += CHUNK) assert.equal((await put(token, b.body.id, at, buf.subarray(at, at + CHUNK))).status, 200);
     return { id: b.body.id, end: await finish(token, b.body.id) };
   };
-  return { server, db, api, raw, phone, join, begin, put, finish, upload, lines };
+  const close = () => new Promise((r) => { server.close(r); server.closeAllConnections(); });
+  return { server, db, api, raw, phone, join, begin, put, finish, upload, lines, close };
 }
 
-const stores = [{ name: 'sqlite', mongo: undefined }];
+const stores = [{ name: 'sqlite, folder' }, { name: 'sqlite, S3', s3: true }];
 if (process.env.MONGO_TEST === '1') {
   process.loadEnvFile(new URL('../.env', import.meta.url));
-  stores.push({ name: 'mongo', mongo: { url: process.env.MONGO_DB_URL, dbName: `sift_test_c${Date.now().toString(36)}`, dnsServers: [] } });
+  stores.push({ name: 'mongo, S3', s3: true, mongo: { url: process.env.MONGO_DB_URL, dbName: `sift_test_c${Date.now().toString(36)}`, dnsServers: [] } });
 }
 
-for (const store of stores) describe(`cloud, ${store.name}`, () => {
+// Side by side: most of the time goes into password hashes, which are slow on purpose.
+describe('cloud', { concurrency: true }, () => { for (const store of stores) describe(store.name, { concurrency: false }, () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'sift-cloud-'));
-  let x;
-  before(async () => { const c = testConfig(dir); if (store.mongo) c.mongo = store.mongo; x = await boot(c); });
+  let x, s3, config;
+  before(async () => {
+    config = testConfig(dir);
+    if (store.mongo) config.mongo = store.mongo;
+    if (store.s3) { s3 = await fakeS3(); config.cloud.s3 = s3.settings; }
+    x = await boot(config);
+  });
   after(async () => {
     if (x.db.kind === 'mongo') await x.db.dropDatabase();
-    await new Promise((r) => { x.server.close(r); x.server.closeAllConnections(); });
+    await x.close();
+    await s3?.close();
     rmSync(dir, { recursive: true, force: true });
   });
   const onDisk = () => (existsSync(dir) ? readdirSync(dir, { recursive: true }).map(String).filter((f) => /\.(bin|part|jpg)$/.test(f)) : []);
-  const stored = (id, ext = 'bin') => path.join(dir, onDisk().find((f) => f.endsWith(`${id}.${ext}`)) ?? 'none');
+  /** Everything kept anywhere: in the bucket and in the folder. */
+  const kept = () => [...onDisk(), ...(s3 ? s3.objects.keys() : [])];
+  const find = (list, id, ext) => list.find((f) => f.endsWith(`${id}.${ext}`)) ?? 'none';
+  const read = (id, ext = 'bin') => (s3 && ext !== 'part' ? s3.objects.get(find([...s3.objects.keys()], id, ext)).body : readFileSync(path.join(dir, find(onDisk(), id, ext))));
+  const change = (id, body) => (s3 ? s3.put(find([...s3.objects.keys()], id, 'bin'), body) : writeFileSync(path.join(dir, find(onDisk(), id, 'bin')), body));
+  const lose = (id) => (s3 ? s3.objects.delete(find([...s3.objects.keys()], id, 'bin')) : rmSync(path.join(dir, find(onDisk(), id, 'bin'))));
 
   test('needs a phone token and a sign-in', async () => {
     assert.equal((await x.api('GET', '/v1/cloud')).status, 401);
@@ -68,7 +85,8 @@ for (const store of stores) describe(`cloud, ${store.name}`, () => {
     assert.equal(s.body.chunk_bytes, CHUNK);
     assert.equal((await x.begin(token, Buffer.from('x'))).status, 403);
     assert.equal((await x.api('GET', '/v1/cloud/files', { token })).status, 403);
-    assert.equal((await x.api('GET', '/health')).body.cloud.on, true);
+    const h = (await x.api('GET', '/health')).body.cloud;
+    assert.deepEqual([h.on, h.storage], [true, s3 ? 's3' : 'disk']);
   });
 
   test('a file arrives in parts, is checked, listed and comes back the same', async () => {
@@ -137,17 +155,105 @@ for (const store of stores) describe(`cloud, ${store.name}`, () => {
     assert.deepEqual([b.body.done, b.body.offset], [true, 1200]);
     assert.equal((await x.finish(token, id)).body.done, true);
 
-    const hurt = Buffer.from(buf); hurt[3] ^= 1;
-    writeFileSync(stored(id), hurt);
-    assert.equal((await x.finish(token, id)).status, 422, 'damaged on the disk');
+    const hurt = Buffer.from(read(id)); hurt[3] ^= 1;
+    change(id, hurt);
+    assert.equal((await x.finish(token, id)).status, 422, 'damaged where it is stored');
     assert.equal((await x.upload(token, buf)).end.body.done, true);
 
-    rmSync(stored(id));
-    assert.equal((await x.finish(token, id)).status, 422, 'gone from the disk');
+    lose(id);
+    assert.equal((await x.finish(token, id)).status, 422, 'gone from where it was stored');
     const c = await x.begin(token, buf);
     assert.deepEqual([c.body.done, c.body.offset], [false, 0]);
     assert.equal((await x.upload(token, buf)).end.body.done, true);
-    assert.deepEqual(readFileSync(stored(id)), buf);
+    assert.deepEqual(Buffer.from(await (await x.raw('GET', `/v1/cloud/files/${id}`, { token })).arrayBuffer()), buf);
+  });
+
+  test('everything that is stored is encrypted: file, parts, small picture, name and folder', async () => {
+    const { token } = await x.join('hidden@example.com');
+    const buf = Buffer.from('my private words '.repeat(150));
+    const more = { name: 'salary-slip.pdf', path: 'Documents/Office/salary-slip.pdf' };
+    const { body: { id } } = await x.begin(token, buf, more);
+    await x.put(token, id, 0, buf.subarray(0, 1000));
+    const clear = (b) => /private|words|salary|Office/.test(Buffer.from(b).toString('latin1'));
+    assert.equal(read(id, 'part').length, 1000);
+    assert.ok(!clear(read(id, 'part')), 'also while it is still arriving');
+    await x.upload(token, buf, more);
+    assert.equal(read(id).length, buf.length);
+    assert.ok(!clear(read(id)));
+    const jpg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.from('private picture')]);
+    await x.raw('PUT', `/v1/cloud/files/${id}/thumb`, { token, body: jpg });
+    assert.ok(!clear(read(id, 'jpg')));
+    assert.ok(!clear(JSON.stringify(await x.db.cloudFile(id))), 'and in the database');
+    const [f] = (await x.api('GET', '/v1/cloud/files', { token })).body.files;
+    assert.deepEqual([f.name, f.path], [more.name, more.path], 'its owner sees the names');
+    for (const from of [1, 15, 16, 1003]) {
+      const r = await x.raw('GET', `/v1/cloud/files/${id}`, { token, headers: { range: `bytes=${from}-` } });
+      assert.deepEqual(Buffer.from(await r.arrayBuffer()), buf.subarray(from), `from byte ${from}`);
+    }
+    assert.ok(!onDisk().some((n) => n.endsWith('.part') && n.includes(id)), 'the collected parts are gone');
+  });
+
+  test('another key, or a place without the files, keeps the cloud off', async () => {
+    const { token } = await x.join('keys@example.com');
+    await x.upload(token, randomBytes(40));
+    const start = async (cloud) => {
+      const lines = [];
+      const c = createCloud({ config: { ...config, cloud: { ...config.cloud, ...cloud } }, db: x.db, log: (l) => lines.push(l) });
+      await c.start();
+      return { info: c.info, lines };
+    };
+    const other = await start({ key: 'cd'.repeat(32) });
+    assert.equal(other.info.on, false);
+    assert.match(other.info.problem, /CLOUD_KEY is not the key/);
+    assert.equal(other.lines.length, 1, 'and the log says so');
+    assert.match((await start({ key: undefined })).info.problem, /CLOUD_KEY is not set/);
+    assert.match((await start({ key: 'secret' })).info.problem, /64 characters/);
+    const empty = mkdtempSync(path.join(tmpdir(), 'sift-empty-'));
+    const s = s3 && await fakeS3();
+    const moved = await start({ dir: empty, ...(s ? { s3: s.settings } : {}) });
+    assert.match(moved.info.problem, /is a new one/);
+    await s?.close();
+    rmSync(empty, { recursive: true, force: true });
+    assert.equal((await start({})).info.on, true);
+  });
+
+  if (store.s3) test('S3 has trouble: never "done", nothing is lost, and it goes on afterwards', async () => {
+    const { token } = await x.join('trouble@example.com');
+    const buf = randomBytes(1800);
+    const during = async (fault, job) => { s3.fault = fault; try { return await job(); } finally { s3.fault = () => undefined; } };
+    const { body: { id } } = await x.begin(token, buf);
+    await x.put(token, id, 0, buf.subarray(0, 1000));
+    await x.put(token, id, 1000, buf.subarray(1000));
+    const listed = async () => (await x.api('GET', '/v1/cloud/files', { token })).body.files.length;
+
+    for (const [name, fault] of [
+      ['no right to store', (w) => (w === 'PUT' ? [403, 'AccessDenied'] : undefined)],
+      ['accepts the file and does not have it', (w) => (w === 'PUT' ? 'lose' : undefined)],
+      ['stores it but does not confirm', (w) => (w === 'HEAD' ? [403, 'AccessDenied'] : undefined)],
+      ['the connection breaks each time', (w) => (w === 'PUT' ? 'cut' : undefined)],
+    ]) {
+      const r = await during(fault, () => x.finish(token, id));
+      assert.deepEqual([r.status, r.body.done], [503, undefined], name);
+      assert.equal(await listed(), 0, name);
+    }
+    let n = 0;
+    const r = await during((w) => (w === 'PUT' && ++n === 1 ? 'cut' : undefined), () => x.finish(token, id));
+    assert.equal(r.body.done, true, 'one break is made good, without sending the file again from the phone');
+    const put = s3.seen.findLast((q) => q.what === 'PUT' && q.key.endsWith(`${id}.bin`)).headers;
+    assert.deepEqual([put['x-amz-storage-class'], put['x-amz-server-side-encryption']], ['STANDARD', 'AES256']);
+
+    const cut = await during((w) => (w === 'GET' ? 'cut' : undefined), () => x.raw('GET', `/v1/cloud/files/${id}`, { token }).then((q) => q.arrayBuffer()).catch(() => 'broken'));
+    assert.equal(cut, 'broken', 'half a file does not look like a whole one');
+    const rest = await x.raw('GET', `/v1/cloud/files/${id}`, { token, headers: { range: 'bytes=900-' } });
+    assert.deepEqual(Buffer.from(await rest.arrayBuffer()), buf.subarray(900));
+
+    const del = await during((w) => (w === 'DELETE' ? [403, 'AccessDenied'] : undefined), () => x.api('DELETE', `/v1/cloud/files/${id}`, { token }));
+    assert.equal(del.status, 503);
+    assert.equal(await listed(), 1, 'what S3 did not delete is still shown');
+    const all = await during((w) => (w === 'DELETE' ? [403, 'AccessDenied'] : undefined), () => x.api('POST', '/v1/cloud/account/delete', { token, json: { password: 'correct horse' } }));
+    assert.equal(all.status, 503);
+    assert.equal((await x.api('GET', '/v1/cloud', { token })).body.signed_in, true, 'the account stays until its files are gone');
+    assert.ok(!x.lines.join('\n').includes('secret'), 'no keys in the log');
   });
 
   test('nobody reaches the files of another account', async () => {
@@ -251,10 +357,10 @@ for (const store of stores) describe(`cloud, ${store.name}`, () => {
     assert.deepEqual([...seen].sort(), [...ids].sort(), 'every file once');
 
     assert.equal((await x.api('DELETE', `/v1/cloud/files/${ids[0]}`, { token })).status, 200);
-    assert.ok(!onDisk().some((f) => f.includes(ids[0])), 'file and small picture are gone from the disk');
+    assert.ok(!kept().some((f) => f.includes(ids[0])), 'file and small picture are gone');
     assert.equal((await x.api('POST', '/v1/cloud/account/delete', { token, json: { password: 'not it' } })).status, 403);
     assert.equal((await x.api('POST', '/v1/cloud/account/delete', { token, json: { password: 'correct horse' } })).body.signed_in, false);
-    assert.ok(!onDisk().some((f) => ids.some((id) => f.includes(id))));
+    assert.ok(!kept().some((f) => ids.some((id) => f.includes(id))));
     assert.equal(await x.db.accountByEmail('clear@example.com'), null);
   });
 
@@ -264,18 +370,58 @@ for (const store of stores) describe(`cloud, ${store.name}`, () => {
     const part = randomBytes(1500);
     const b = await x.begin(token, part);
     await x.put(token, b.body.id, 0, part.subarray(0, 1000));
-    const cloud = createCloud({ config: testConfig(dir), db: x.db, log: () => {} });
+    const cloud = createCloud({ config, db: x.db, log: () => {} });
     await cloud.sweep(Date.now() + 6 * 24 * 3600_000);
     assert.equal((await x.begin(token, part)).body.offset, 1000);
     assert.ok((await cloud.sweep(Date.now() + 8 * 24 * 3600_000)) >= 1);
-    assert.ok(!onDisk().some((f) => f.includes(b.body.id)));
+    assert.ok(!kept().some((f) => f.includes(b.body.id)));
     assert.equal((await x.finish(token, id)).body.done, true);
   });
+}); });
+
+test('what is wrong with S3 is said in words, and the cloud comes on once it is put right', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const s3 = await fakeS3();
+  const dir = mkdtempSync(path.join(tmpdir(), 'sift-cloud-'));
+  const db = { cloudUsage: async () => ({ files: 0 }), stalledUploads: async () => [] };
+  const make = (settings) => createCloud({ config: testConfig(dir, { s3: { ...s3.settings, ...settings } }), db, log: () => {} });
+  const says = async (settings) => { const c = make(settings); await c.start(); return c.info.problem; };
+  assert.match(await says({ bucket: 'nope' }), /no bucket with the name/);
+  assert.match(await says({ region: 'us-east-1' }), /AWS_REGION/);
+  for (const [status, code, text] of [[403, 'InvalidAccessKeyId', /AWS_ACCESS_KEY_ID/], [403, 'SignatureDoesNotMatch', /AWS_SECRET_ACCESS_KEY/], [403, 'AccessDenied', /DEPLOY\.md/]]) {
+    s3.fault = () => [status, code];
+    assert.match(await says(), text);
+  }
+  const c = make();
+  await c.start();
+  assert.equal(c.info.on, false);
+  await assert.rejects(c.handle({}, {}, new URL('http://x/v1/cloud'), {}), { status: 503 });
+  s3.fault = () => undefined;
+  t.mock.timers.tick(60_000);
+  for (let i = 0; i < 200 && !c.info.on; i++) await new Promise((r) => { setImmediate(r); });
+  assert.equal(c.info.on, true, 'without a restart');
+  await s3.close();
+  rmSync(dir, { recursive: true, force: true });
 });
 
-test('without CLOUD_DIR the cloud is off and the rest works', async () => {
+test('encryption: any part on its own gives the same bytes; a changed or swapped small thing is refused', () => {
+  const crypt = createCrypt(KEY);
+  const buf = randomBytes(5000);
+  const whole = crypt.file('one').update(buf);
+  for (const at of [0, 1, 15, 16, 17, 900, 4096]) assert.deepEqual(crypt.file('one', at).update(buf.subarray(at)), whole.subarray(at));
+  assert.deepEqual(crypt.file('one').update(whole), buf);
+  assert.notDeepEqual(crypt.file('two').update(buf), whole, 'every file has its own key');
+  assert.notDeepEqual(createCrypt('cd'.repeat(32)).file('one').update(buf), whole);
+  const box = crypt.seal(Buffer.from('name'), 'a');
+  assert.equal(crypt.open(box, 'a').toString(), 'name');
+  assert.throws(() => crypt.open(box, 'b'));
+  box[box.length - 1] ^= 1;
+  assert.throws(() => crypt.open(box, 'a'));
+});
+
+test('without S3_BUCKET and CLOUD_DIR the cloud is off and the rest works', async () => {
   const x = await boot(testConfig(undefined));
   assert.deepEqual((await x.api('GET', '/health')).body.cloud, { on: false });
   assert.equal((await x.api('GET', '/v1/cloud', { token: await x.phone() })).status, 503);
-  await new Promise((r) => { x.server.close(r); x.server.closeAllConnections(); });
+  await x.close();
 });

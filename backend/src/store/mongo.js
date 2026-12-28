@@ -2,7 +2,7 @@
 // Collections: devices, labels, rules, llm_calls, settings, device_media (which photo
 // hashes are on each phone), device_kept (restored photos), events (clean history),
 // doc_labels (document kind, title and summary; never the document text).
-// accounts and cloud_files ("Move to cloud", see cloud.js; the files themselves are on disk).
+// accounts and cloud_files ("Move to cloud", see cloud.js; the files themselves are in S3 or on disk).
 import dns from 'node:dns';
 import { MongoClient } from 'mongodb';
 import { DOC_V } from '../documents.js';

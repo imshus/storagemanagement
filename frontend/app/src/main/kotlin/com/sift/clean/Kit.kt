@@ -168,14 +168,17 @@ open class Kit(val ctx: Context) {
         rest.forEach { if (!it.isNullOrEmpty()) append(" · ").append(it) }
     }
 
-    /** The trash can at the end of a category: everything in it, after a question. */
-    fun bin(name: String, onClick: () -> Unit) = FrameLayout(ctx).apply {
-        contentDescription = "Delete $name"
+    /** A small button at the end of a row, such as the trash can; [says] is read aloud. */
+    fun mini(pic: Int, says: String = "", onClick: () -> Unit) = FrameLayout(ctx).apply {
+        contentDescription = says
         layoutParams = LinearLayout.LayoutParams(dp(36), dp(44))
-        addView(icon(R.drawable.ic_trash, Ui.MUTED))
+        addView(icon(pic, Ui.MUTED))
         setOnClickListener { onClick() }
         ripple(this)
     }
+
+    /** The trash can at the end of a category: everything in it, after a question. */
+    fun bin(name: String, onClick: () -> Unit) = mini(R.drawable.ic_trash, "Delete $name", onClick)
 
     fun arrow() = text("›", 20f, Ui.MUTED).apply { setPadding(0, 0, dp(2), dp(2)) }
 

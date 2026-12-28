@@ -1,9 +1,8 @@
 // Sift backend: classifies gallery thumbnails with an LLM and stores labels and
 // rules. The phone does all moving and deleting. Classifying never sees full images and
 // stores no thumbnails; only files that a signed-in user moves to the cloud are kept
-// (cloud.js, off unless CLOUD_DIR is set).
+// (cloud.js, encrypted; off unless CLOUD_KEY and S3_BUCKET or CLOUD_DIR are set).
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { mkdir } from 'node:fs/promises';
 import http from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { createClassifier } from './classifier.js';
@@ -376,12 +375,7 @@ export async function startServer(config, { log = console.log } = {}) {
   const db = await openStore(config, { log });
   const provider = createProvider(config);
   const cloud = createCloud({ config, db, log });
-  if (cloud.on) {
-    await mkdir(config.cloud.dir, { recursive: true, mode: 0o700 });
-    const sweep = () => cloud.sweep().catch((err) => log(`cloud: cleaning up failed: ${err.message}`));
-    await sweep();
-    setInterval(sweep, 12 * 3600_000).unref();
-  }
+  const cloudStarted = cloud.start(); // not waited for: sorting photos works without it
   const server = http.createServer(createApp({ config, db, provider, cloud, log }));
   // A classify call with 50 images can take a few minutes.
   server.requestTimeout = 10 * 60_000;
@@ -398,7 +392,7 @@ export async function startServer(config, { log = console.log } = {}) {
     }
     throw err;
   }
-  return { server, db, provider };
+  return { server, db, provider, cloudStarted };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
