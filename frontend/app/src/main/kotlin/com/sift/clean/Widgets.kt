@@ -308,6 +308,10 @@ class WheelView(ctx: Context, private val size: (Long) -> String = Ui::size) : V
         box.set(c - r, c - r, c + r, c + r)
         val round = 2 * Math.PI.toFloat() * 95
         var at = 0f
+        // What is free: without it a nearly empty storage would show no ring at all.
+        arc.color = Ui.FREE
+        arc.strokeWidth = 14 * u
+        canvas.drawCircle(c, c, r, arc)
         parts.forEachIndexed { i, p ->
             val len = share.getOrElse(i) { 0f } * round
             if (len > 0f) {
