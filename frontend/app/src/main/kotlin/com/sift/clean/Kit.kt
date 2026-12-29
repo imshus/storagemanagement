@@ -136,11 +136,13 @@ open class Kit(val ctx: Context) {
     /** The small heading above a card. */
     fun caps(t: String) = text(t.uppercase(Locale.US), 11f, Ui.MUTED, 700).apply { letterSpacing = 0.09f; contentDescription = t }
 
-    fun head(parent: LinearLayout, title: String, right: View? = null) {
+    /** [fold]: the arrow at its end; a tap anywhere on the heading folds too. */
+    fun head(parent: LinearLayout, title: String, right: View? = null, fold: Fold? = null) {
         val r = across()
         r.addView(caps(title), lp(0, WRAP, 1f))
         if (right != null) r.addView(right)
-        parent.addView(r, lp(l = 4, t = 20, r = 4, b = 10))
+        if (fold != null) { r.addView(fold.view); r.setOnClickListener { fold.turn() } }
+        parent.addView(r, if (fold != null) lp(l = 4, t = 12, r = 0, b = 2) else lp(l = 4, t = 20, r = 4, b = 10))
     }
 
     /** A small button in the accent colour ("+ Auto", "Allow", "Scan"). */
@@ -229,47 +231,38 @@ open class Kit(val ctx: Context) {
         ripple(b)
     }
 
-    /** The big number at the top of a page with a small one on the right. */
-    class Total(val root: LinearLayout, val big: TextView, val small: TextView)
+    /** One tile of a storage card: a part, and under its name how much of it there is. */
+    class Cell(val name: String, val color: Int, val sub: String, val tap: (() -> Unit)?)
 
-    fun total(): Total {
-        val r = LinearLayout(ctx).apply { gravity = Gravity.BOTTOM; setPadding(dp(4), 0, dp(4), dp(12)) }
-        val a = text("…", 21f).apply { typeface = Ui.serif() }
-        val b = text("", 11.5f, Ui.MUTED).apply { setPadding(0, 0, 0, dp(4)) }
-        r.addView(a, lp(0, WRAP, 1f))
-        r.addView(b, lp(WRAP, WRAP))
-        return Total(r, a, b)
-    }
-
-    /** One label under a wheel. [on]: its part of the wheel is chosen. */
-    class Cell(val name: String, val color: Int, val value: String, val on: Boolean, val tap: (() -> Unit)?)
-
-    /** The labels under a wheel, two in a row. */
+    /** The tiles, two in a row; when one is left over, the first is as wide as two. */
     fun legend(box: LinearLayout, cells: List<Cell>) {
         box.removeAllViews()
-        cells.chunked(2).forEachIndexed { i, part ->
+        val odd = cells.size % 2
+        val rows = (if (odd == 1) listOf(cells.take(1)) else emptyList()) + cells.drop(odd).chunked(2)
+        rows.forEachIndexed { i, part ->
             val r = LinearLayout(ctx)
-            for (c in 0 until 2) r.addView(part.getOrNull(c)?.let { cell(it) } ?: View(ctx), lp(0, WRAP, 1f, l = if (c > 0) 6 else 0))
-            box.addView(r, lp(t = if (i > 0) 6 else 0))
+            part.forEachIndexed { c, x -> r.addView(cell(x), lp(0, WRAP, 1f, l = if (c > 0) 8 else 0)) }
+            box.addView(r, lp(t = if (i > 0) 8 else 0))
         }
     }
 
     private fun cell(c: Cell): View {
-        val v = across().apply {
-            background = Ui.shape(ctx, if (c.on) Ui.SOFT else Ui.BG, 14, if (c.on) Ui.tint(Ui.ACCENT, 0x38) else null)
-            setPadding(dp(10), dp(7), dp(10), dp(7))
-            minimumHeight = dp(40)
+        val v = LinearLayout(ctx).apply {
+            background = Ui.shape(ctx, Ui.BG, 14)
+            setPadding(dp(12), dp(9), dp(10), dp(9))
+            minimumHeight = dp(52)
+            gravity = Gravity.CENTER_VERTICAL
+            contentDescription = "${c.name}, ${c.sub}"
             c.tap?.let { go -> setOnClickListener { go() }; Ui.press(this) }
         }
         ripple(v)
-        v.addView(View(ctx).apply { background = Ui.shape(ctx, c.color, 3) }, LinearLayout.LayoutParams(dp(9), dp(9)).apply { rightMargin = dp(8) })
-        v.addView(text(c.name, 12f).oneLine(), lp(0, WRAP, 1f))
-        v.addView(text(c.value, 12f, weight = 700).apply { fontFeatureSettings = "tnum"; setSingleLine(true) }, lp(WRAP, WRAP, l = 6))
+        v.addView(View(ctx).apply { background = Ui.shape(ctx, c.color, 5) }, LinearLayout.LayoutParams(dp(10), dp(10)).apply { rightMargin = dp(10) })
+        val t = column()
+        t.addView(text(c.name, 12.5f, weight = 700).oneLine())
+        t.addView(text(c.sub, 11f, Ui.MUTED).oneLine().apply { fontFeatureSettings = "tnum" }, lp(t = 1))
+        v.addView(t, lp(0, WRAP, 1f))
         return v
     }
-
-    /** "124 files · 3 in cloud", beside the title. */
-    fun filesText(here: Int, far: Int, what: String = "file") = Ui.count(here + far, what) + if (far > 0) " · ${fmt(far)} in cloud" else ""
 
     /** The tick at the start of a row or above a list, in an area the size of a finger. */
     fun hit(check: CheckDot) = FrameLayout(ctx).apply {
@@ -285,6 +278,12 @@ open class Kit(val ctx: Context) {
         isFocusable = true
         contentDescription = label
         setOnClickListener { check.pop = true; onClick() }
+    }
+
+    /** "Select all" with the order at the end of the same line. */
+    fun orderLine(all: LinearLayout, order: View) {
+        all.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
+        all.addView(order, LinearLayout.LayoutParams(WRAP, dp(36)))
     }
 
     /** A field that opens a small menu: "Newest ▾". */
@@ -348,15 +347,42 @@ open class Kit(val ctx: Context) {
         }
     }
 
-    /** Room below the last row, more while buttons float over the page. */
-    fun room(v: View, pills: Boolean) {
-        val b = when (v) { is ListView, is android.widget.GridView -> if (pills) 96 else 24; is ScrollView -> if (v.getChildAt(0) is TextView) -1 else if (pills) 72 else 0; else -> -1 }
-        if (b < 0) { if (v is ViewGroup) for (i in 0 until v.childCount) room(v.getChildAt(i), pills); return }
+    /** Room below the last row, more while buttons float over the page, and while the [panel] of the cloud does. */
+    fun room(v: View, pills: Boolean, panel: Boolean = false) {
+        val more = (if (pills) 72 else 0) + (if (panel) CloudPanel.HIGH else 0)
+        val b = when (v) { is ListView, is android.widget.GridView -> 24 + more; is ScrollView -> if (v.getChildAt(0) is TextView) -1 else more; else -> -1 }
+        if (b < 0) { if (v is ViewGroup) for (i in 0 until v.childCount) room(v.getChildAt(i), pills, panel); return }
         (v as ViewGroup).clipToPadding = false
         if (v.paddingBottom != dp(b)) v.setPadding(v.paddingLeft, v.paddingTop, v.paddingRight, dp(b))
     }
 
     fun none(t: String) = text(t, 12.5f, Ui.MUTED).apply { gravity = Gravity.CENTER; setPadding(dp(10), dp(34), dp(10), dp(34)) }
+}
+
+/** The small arrow that folds a part of a page away. [key]: it is remembered under this name. [changed] gets true when the part is open now. */
+class Fold(kit: Kit, private val key: String?, private val says: String, private val changed: (Boolean) -> Unit) {
+    private val prefs = kit.prefs()
+    var open = key == null || prefs.getBoolean("open_$key", true)
+        private set
+    private val arrow = kit.icon(R.drawable.ic_down, Ui.MUTED, 16)
+    val view = FrameLayout(kit.ctx).apply {
+        layoutParams = LinearLayout.LayoutParams(kit.dp(32), kit.dp(32))
+        addView(arrow)
+        isFocusable = true
+        setOnClickListener { turn() }
+    }
+
+    init { arrow.rotation = if (open) 0f else -90f; say() }
+
+    private fun say() { view.contentDescription = if (open) "Fold $says" else "Open $says" }
+
+    fun turn() {
+        open = !open
+        if (key != null) prefs.edit().putBoolean("open_$key", open).apply()
+        arrow.animate().rotation(if (open) 0f else -90f).setDuration(200).setInterpolator(EASE).start()
+        say()
+        changed(open)
+    }
 }
 
 /** The round buttons that float above the end of a page: at most two, side by side. */
@@ -470,9 +496,19 @@ class CardList<T, H : Any>(private val kit: Kit, private val make: (LinearLayout
         setPadding(0, kit.dp(8), 0, kit.dp(24))
     }
 
-    private class Cell<H>(val card: LinearLayout, val line: View, val holder: H, val head: TextView) { var shape = -1 }
+    private class Cell<H>(val card: LinearLayout, val line: View, val holder: H) { var shape = -1 }
+    /** The heading of a part, or an item and its place in the card: 1 = first, 2 = last. */
+    private class Line<T>(val head: String?, val item: T?, val shape: Int)
+    private var lines: List<Line<T>> = emptyList()
     /** Set for a list with parts, each a card of its own under a small heading: the part an item belongs to. */
     var section: ((T) -> String)? = null
+    /** Set when the parts can be folded away: the name under which the page remembers it. */
+    var folds: String? = null
+    /** While something is searched, folded parts are open too. */
+    var allOpen = false
+
+    private fun key(head: String) = "open_${folds}_${head.substringBefore(" · ")}"
+    private fun open(head: String) = folds == null || allOpen || kit.prefs().getBoolean(key(head), true)
 
     /** Things above the card that scroll with it. Call before [start]. */
     fun header(v: View) {
@@ -490,48 +526,85 @@ class CardList<T, H : Any>(private val kit: Kit, private val make: (LinearLayout
     fun show(l: List<T>, whenEmpty: String = "Nothing here") {
         items = l
         empty = whenEmpty
+        arrange()
         notifyDataSetChanged()
     }
 
-    override fun getCount() = maxOf(1, items.size)
-    override fun getItem(position: Int): Any? = items.getOrNull(position)
+    private fun arrange() {
+        val of = section
+        val out = ArrayList<Line<T>>(items.size + 8)
+        var i = 0
+        while (i < items.size) {
+            val name = of?.invoke(items[i])
+            var end = i + 1
+            while (end < items.size && of?.invoke(items[end]) == name) end++
+            if (name != null) out.add(Line(name, null, 0))
+            if (name == null || open(name)) for (k in i until end) out.add(Line(null, items[k], (if (k == i) 1 else 0) or (if (k == end - 1) 2 else 0)))
+            i = end
+        }
+        lines = out
+    }
+
+    override fun getCount() = maxOf(1, lines.size)
+    override fun getItem(position: Int): Any? = lines.getOrNull(position)?.item
     override fun getItemId(position: Int) = position.toLong()
-    override fun getViewTypeCount() = 2
-    override fun getItemViewType(position: Int) = if (items.isEmpty()) 1 else 0
+    override fun getViewTypeCount() = 3
+    override fun getItemViewType(position: Int) = if (lines.isEmpty()) 1 else if (lines[position].head != null) 2 else 0
     override fun isEnabled(position: Int) = false
 
+    /** The heading of a part, with the arrow that folds it. */
+    private fun heading(old: View?, name: String): View {
+        val row = old as? LinearLayout ?: kit.across().apply {
+            addView(kit.caps(""), kit.lp(0, kit.WRAP, 1f))
+            addView(FrameLayout(kit.ctx).apply { addView(kit.icon(R.drawable.ic_down, Ui.MUTED, 16)) }, LinearLayout.LayoutParams(kit.dp(32), kit.dp(32)))
+        }
+        val can = folds != null
+        row.setPadding(kit.dp(20), kit.dp(if (can) 8 else 16), kit.dp(20), kit.dp(if (can) 2 else 10))
+        val title = row.getChildAt(0) as TextView
+        title.text = name.uppercase(Locale.US)
+        title.contentDescription = name
+        val arrow = row.getChildAt(1) as FrameLayout
+        arrow.visibility = if (can) View.VISIBLE else View.GONE
+        val on = open(name)
+        arrow.getChildAt(0).run { animate().cancel(); rotation = if (on) 0f else -90f }
+        row.isClickable = can && !allOpen
+        if (can) row.contentDescription = if (on) "Fold $name" else "Open $name"
+        if (can) row.setOnClickListener {
+            if (allOpen) return@setOnClickListener
+            kit.prefs().edit().putBoolean(key(name), !on).apply()
+            arrow.getChildAt(0).animate().rotation(if (on) -90f else 0f).setDuration(160).withEndAction { arrange(); notifyDataSetChanged() }.start()
+        }
+        return row
+    }
+
     override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-        if (items.isEmpty()) {
+        if (lines.isEmpty()) {
             return FrameLayout(kit.ctx).apply {
                 setPadding(kit.dp(16), 0, kit.dp(16), 0)
                 addView(kit.none(empty).apply { background = kit.cardPart(3) }, FrameLayout.LayoutParams(kit.MATCH, kit.WRAP))
             }
         }
+        val at = lines[position]
+        if (at.head != null) return heading(convertView, at.head)
         val out = convertView as? FrameLayout ?: FrameLayout(kit.ctx).apply {
             setPadding(kit.dp(16), 0, kit.dp(16), 0)
             val card = kit.column().apply { setPadding(kit.dp(14), 0, kit.dp(14), 0) }
             val line = kit.line()
             card.addView(line, LinearLayout.LayoutParams(kit.MATCH, maxOf(1, kit.dp(1))))
-            val head = kit.caps("").apply { visibility = View.GONE; setPadding(kit.dp(4), kit.dp(16), kit.dp(4), kit.dp(10)) }
-            addView(kit.column().apply { addView(head); addView(card, LinearLayout.LayoutParams(kit.MATCH, kit.WRAP)) }, FrameLayout.LayoutParams(kit.MATCH, kit.WRAP))
-            tag = Cell(card, line, make(card), head)
+            addView(card, FrameLayout.LayoutParams(kit.MATCH, kit.WRAP))
+            tag = Cell(card, line, make(card))
         }
         @Suppress("UNCHECKED_CAST")
         val c = out.tag as Cell<H>
-        val of = section
-        val my = of?.invoke(items[position])
-        val first = position == 0 || of != null && of(items[position - 1]) != my
-        val last = position == items.size - 1 || of != null && of(items[position + 1]) != my
-        val shape = (if (first) 1 else 0) or (if (last) 2 else 0)
-        c.head.visibility = if (first && my != null) View.VISIBLE else View.GONE
-        if (first && my != null) { c.head.text = my.uppercase(Locale.US); c.head.contentDescription = my }
+        val shape = at.shape
         if (c.shape != shape) {
             c.shape = shape
             c.card.background = kit.cardPart(shape)
             c.card.setPadding(kit.dp(14), if (shape and 1 != 0) kit.dp(4) else 0, kit.dp(14), if (shape and 2 != 0) kit.dp(4) else 0)
             c.line.visibility = if (shape and 1 != 0) View.INVISIBLE else View.VISIBLE
         }
-        bind(c.holder, items[position])
+        @Suppress("UNCHECKED_CAST")
+        bind(c.holder, at.item as T)
         return out
     }
 }

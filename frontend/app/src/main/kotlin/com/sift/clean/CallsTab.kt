@@ -13,11 +13,9 @@ import java.util.Locale
  * first and a bar for each person's share. A person opens the list of their recordings.
  */
 class CallsTab(private val host: MainActivity) : Kit(host), Tab {
-    /** [far]: recordings that are only in the cloud. They are listed, nothing else. */
-    private class Person(val key: String, val clips: List<Audio.Clip>, val far: List<Audio.Clip>) {
+    private class Person(val key: String, val clips: List<Audio.Clip>) {
         val name: String = if (key == UNKNOWN) "Unknown caller" else key
         val bytes: Long = clips.sumOf { it.size }
-        val all: Long = bytes + far.sumOf { it.size }
     }
 
     private var people: List<Person> = emptyList()
@@ -33,7 +31,7 @@ class CallsTab(private val host: MainActivity) : Kit(host), Tab {
     // ---- list of people
     private class PersonRow(val root: LinearLayout, val badge: TextView, val name: TextView, val bar: View, val rest: View, val size: TextView, val count: TextView, val check: CheckDot)
     private var meta: Pair<String, String>? = null
-    override fun meta() = person()?.let { Ui.size(it.bytes) to filesText(it.clips.size, it.far.size, "recording") } ?: meta
+    override fun meta() = person()?.let { Ui.size(it.bytes) to Ui.count(it.clips.size, "recording") } ?: meta
     private val every = CheckDot(ctx)
     private val everyRow = selectAll(every) {
         val l = people.flatMap { it.clips }.map { it.path }
@@ -98,14 +96,10 @@ class CallsTab(private val host: MainActivity) : Kit(host), Tab {
         val rec = s?.clips.orEmpty().filter { it.kind == "call_recording" }
         // One person per contact; a number seen with a name anywhere joins that name.
         val nameOf = HashMap<String, String>()
-        val away = if (s == null) emptyList() else Cloud.away.clips.filter { it.kind == "call_recording" }
-        for (c in rec + away) if (c.number != null && c.contact != null) nameOf.putIfAbsent(c.number, c.contact)
-        people = (rec + away).groupBy { c -> c.contact ?: c.number?.let { nameOf[it] ?: it } ?: UNKNOWN }.map { (k, v) ->
-            val (far, here) = v.sortedByDescending { it.at }.partition { Cloud.far(it.path) != null }
-            Person(k, here, far)
-        }
-        picked.retainAll((rec + away).mapTo(HashSet()) { it.path })
-        meta = if (s == null) null else Ui.size(rec.sumOf { it.size }) to filesText(rec.size, away.size, "recording")
+        for (c in rec) if (c.number != null && c.contact != null) nameOf.putIfAbsent(c.number, c.contact)
+        people = rec.groupBy { c -> c.contact ?: c.number?.let { nameOf[it] ?: it } ?: UNKNOWN }.map { (k, v) -> Person(k, v.sortedByDescending { it.at }) }
+        picked.retainAll(rec.mapTo(HashSet()) { it.path })
+        meta = if (s == null) null else Ui.size(rec.sumOf { it.size }) to Ui.count(rec.size, "recording")
         if (open != null && person() == null) back()
         showList()
         if (open != null) showPerson()
@@ -125,12 +119,10 @@ class CallsTab(private val host: MainActivity) : Kit(host), Tab {
     fun reset() { open = null; clips.view.visibility = View.GONE; listPage.visibility = View.VISIBLE }
 
     private fun rank(p: Person): Long = if (bySize) p.bytes else p.clips.size.toLong()
-    /** The order counts the cloud too, so nobody changes places when recordings go there. */
-    private fun place(p: Person): Long = if (bySize) p.all else (p.clips.size + p.far.size).toLong()
 
     private fun showList() {
-        val rows = people.filter { query.isEmpty() || it.name.lowercase(Locale.ROOT).contains(query) || (it.clips + it.far).any { c -> c.number?.contains(query) == true } }
-            .sortedWith(compareByDescending<Person> { place(it) }.thenByDescending { it.all })
+        val rows = people.filter { query.isEmpty() || it.name.lowercase(Locale.ROOT).contains(query) || it.clips.any { c -> c.number?.contains(query) == true } }
+            .sortedWith(compareByDescending<Person> { rank(it) }.thenByDescending { it.bytes })
         max = maxOf(1L, people.maxOfOrNull { rank(it) } ?: 1L)
         val here = people.flatMap { it.clips }
         everyRow.visibility = if (here.size > 1 && query.isEmpty()) View.VISIBLE else View.GONE
@@ -172,8 +164,7 @@ class CallsTab(private val host: MainActivity) : Kit(host), Tab {
         h.bar.layoutParams = lp(0, MATCH, share)
         h.rest.layoutParams = lp(0, MATCH, 1f - share)
         h.size.text = Ui.size(p.bytes)
-        h.count.text = if (p.far.isEmpty()) Ui.count(p.clips.size, "recording") else if (p.clips.isEmpty()) "${fmt(p.far.size)} in the cloud" else "${fmt(p.clips.size)} · ${fmt(p.far.size)} in the cloud"
-        (h.check.parent as View).visibility = if (p.clips.isEmpty()) View.INVISIBLE else View.VISIBLE
+        h.count.text = Ui.count(p.clips.size, "recording")
         h.check.checked = p.clips.all { it.path in picked }
         h.root.setOnClickListener { open = p.key; listPage.visibility = View.GONE; clips.view.visibility = View.VISIBLE; showPerson(); clips.view.setSelection(0); host.hideKeyboard(); host.titleChanged() }
         (h.check.parent as View).apply {
@@ -191,7 +182,7 @@ class CallsTab(private val host: MainActivity) : Kit(host), Tab {
     private fun showPerson() {
         val p = person() ?: return
         all.checked = p.clips.isNotEmpty() && p.clips.all { it.path in picked }
-        clips.show(if (p.far.isEmpty()) p.clips else (p.clips + p.far).sortedByDescending { it.at })
+        clips.show(p.clips)
     }
 
     private fun makeClip(card: LinearLayout): ClipRow {
@@ -206,10 +197,9 @@ class CallsTab(private val host: MainActivity) : Kit(host), Tab {
 
     private fun bindClip(h: ClipRow, c: Audio.Clip) {
         h.at.text = time(c.at)
-        val far = Cloud.far(c.path) != null
-        h.sub.text = lead(Ui.size(c.size), if (far) "in the cloud" else Audio.duration(c.durationMs), c.direction, c.number?.takeIf { it != open })
+        h.sub.text = lead(Ui.size(c.size), Audio.duration(c.durationMs), c.direction, c.number?.takeIf { it != open })
         h.check.checked = c.path in picked
-        h.swipe.bind(c.path, time(c.at), Cloud.button(host, item(c)), if (far || FileGroups.onCard(c.path)) null else ({ host.askMove(listOf(Stock.ofClip(c)), "Call recordings", all = false) }))
+        h.swipe.bind(c.path, time(c.at), Cloud.button(host, item(c)), if (FileGroups.onCard(c.path)) null else ({ host.askMove(listOf(Stock.ofClip(c)), "Call recordings", all = false) }))
         h.root.setOnClickListener { play(c) }
         fun pick() {
             if (!picked.remove(c.path)) picked.add(c.path)
@@ -229,11 +219,11 @@ class CallsTab(private val host: MainActivity) : Kit(host), Tab {
         ViewerActivity.open(host, l.map(::item), l.indexOf(c), "Call recordings", listen = true)
     }
 
-    private fun item(c: Audio.Clip) = Stock.ofClip(c, cloud = Cloud.far(c.path))
+    private fun item(c: Audio.Clip) = Stock.ofClip(c)
 
     override fun dock(): List<Pill> {
         val on = if (open != null) listOfNotNull(person()) else people
-        val sel = on.flatMap { it.clips + it.far }.filter { it.path in picked }
+        val sel = on.flatMap { it.clips }.filter { it.path in picked }
         if (sel.isEmpty()) return emptyList()
         return host.tickedDock(sel.map(::item), "Call recordings") { picked.removeAll(sel.map { it.path }.toSet()); update(); host.dockChanged() }
     }

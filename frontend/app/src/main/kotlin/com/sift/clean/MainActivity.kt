@@ -30,14 +30,14 @@ import android.widget.ScrollView
 import android.widget.TextView
 
 /**
- * The app screen, built to the design in sift-clean/preview/index.html: a header, one page at a
+ * The app screen, built to the design in sift-clean/design/swift-3.6.html: a header, one page at a
  * time (see [Page]), one big button above the bottom bar, and the panels that slide up.
  * This class holds what the pages share: the numbers ([snap], [plan]), moving to the trash with
  * Undo, permissions and going from page to page.
  */
 class MainActivity : Activity() {
 
-    enum class Page { HOME, TRASH, SETTINGS, FILES, GROUPS, APPS, CALLS, ACTIVITY, LOGS, AUDIO_KINDS, DOC_KINDS, AUTO, GOOGLE, TWINS }
+    enum class Page { HOME, TRASH, SETTINGS, FILES, GROUPS, APPS, CALLS, ACTIVITY, LOGS, AUDIO_KINDS, DOC_KINDS, AUTO, GOOGLE, TWINS, CLOUD }
 
     /** What fills the phone; null until the first reading is done. */
     var snap: Stock.Snapshot? = null
@@ -65,6 +65,7 @@ class MainActivity : Activity() {
         private set
     private lateinit var google: GoogleTab
     private lateinit var twins: TwinsTab
+    private lateinit var cloud: CloudTab
     private var tabs: Map<Page, Tab> = emptyMap()
     /** Pages to go back to, the last one on top. */
     private val trail = ArrayDeque<Page>()
@@ -82,6 +83,7 @@ class MainActivity : Activity() {
     lateinit var bell: View
         private set
     private lateinit var pills: PillBar
+    private lateinit var panel: CloudPanel
     /** The page that has last come on screen, to let only a new one rise in. */
     private var seen: Page? = null
     private lateinit var loading: View
@@ -131,16 +133,18 @@ class MainActivity : Activity() {
         auto = AutoTab(this)
         google = GoogleTab(this)
         twins = TwinsTab(this)
+        cloud = CloudTab(this)
         val content = FrameLayout(this)
         column.addView(content, LinearLayout.LayoutParams(MATCH, 0, 1f))
         val all = linkedMapOf(
             Page.HOME to home, Page.TRASH to trash, Page.SETTINGS to SettingsTab(this), Page.FILES to files, Page.GROUPS to groups, Page.APPS to apps, Page.CALLS to calls,
-            Page.ACTIVITY to activity, Page.LOGS to LogsTab(this), Page.AUDIO_KINDS to KindsTab(this, docs = false), Page.DOC_KINDS to KindsTab(this, docs = true), Page.AUTO to auto, Page.GOOGLE to google, Page.TWINS to twins,
+            Page.ACTIVITY to activity, Page.LOGS to LogsTab(this), Page.AUDIO_KINDS to KindsTab(this, docs = false), Page.DOC_KINDS to KindsTab(this, docs = true), Page.AUTO to auto, Page.GOOGLE to google, Page.TWINS to twins, Page.CLOUD to cloud,
         )
         for (t in all.values) { t.view.visibility = View.GONE; content.addView(t.view, FrameLayout.LayoutParams(MATCH, MATCH)) }
 
         pills = PillBar(kit)
-        content.addView(pills.view, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM))
+        panel = CloudPanel(this) { dockChanged() }
+        content.addView(kit.column().apply { clipChildren = false; addView(pills.view); addView(panel.view) }, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM))
         column.addView(buildNav())
 
         buildToast()
@@ -156,9 +160,10 @@ class MainActivity : Activity() {
         setContentView(root)
 
         tabs = all
+        if (savedInstanceState == null) wanted(intent)?.let { page = it }
         savedInstanceState?.let { s ->
             fileKey = s.getString("key") ?: fileKey
-            home.openPage(s.getInt("wheel"), smooth = false)
+            home.openPage(s.getInt("home"), smooth = false)
             google.open(Google.Part.valueOf(s.getString("google") ?: Google.Part.FILES.name))
             s.getStringArrayList("trail")?.forEach { trail.add(Page.valueOf(it)) }
             page = Page.valueOf(s.getString("page") ?: "HOME")
@@ -171,12 +176,21 @@ class MainActivity : Activity() {
         connect(autoNow)
     }
 
+    /** The page another screen or a notification wants to see. */
+    private fun wanted(i: Intent?): Page? = i?.getStringExtra(EXTRA_PAGE)?.let { name -> Page.entries.firstOrNull { it.name == name } }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        wanted(intent)?.let { sheets.close(); go(it) }
+    }
+
     override fun onSaveInstanceState(out: Bundle) {
         super.onSaveInstanceState(out)
         out.putString("page", page.name)
         out.putString("key", fileKey)
         out.putString("group", fileGroup)
-        out.putInt("wheel", home.page)
+        out.putInt("home", home.page)
         out.putString("google", google.part.name)
         out.putStringArrayList("trail", ArrayList(trail.map { it.name }))
     }
@@ -221,7 +235,7 @@ class MainActivity : Activity() {
         val box = kit.column().apply { setBackgroundColor(Ui.CARD) }
         box.addView(kit.line(), LinearLayout.LayoutParams(MATCH, maxOf(1, dp(1))))
         val row = LinearLayout(this).apply { setPadding(dp(8), dp(6), dp(8), dp(10)) }
-        for ((p, name, icon) in listOf(Triple(Page.HOME, "Home", R.drawable.ic_home), Triple(Page.TRASH, "Trash", R.drawable.ic_trash), Triple(Page.SETTINGS, "Settings", R.drawable.ic_gear))) {
+        for ((p, name, icon) in listOf(Triple(Page.HOME, "Home", R.drawable.ic_home), Triple(Page.TRASH, "Trash", R.drawable.ic_trash), Triple(Page.CLOUD, "Cloud", R.drawable.ic_cloud_done), Triple(Page.SETTINGS, "Settings", R.drawable.ic_gear))) {
             val pic = kit.icon(icon, Ui.MUTED)
             val pill = FrameLayout(this).apply { addView(pic) }
             val label = kit.text(name, 11f, Ui.MUTED, 600)
@@ -258,12 +272,12 @@ class MainActivity : Activity() {
     // ============================================================ navigation
 
     private fun rootOf(p: Page): Page = when (p) {
-        Page.TRASH, Page.SETTINGS, Page.HOME -> p
+        Page.TRASH, Page.CLOUD, Page.SETTINGS, Page.HOME -> p
         Page.LOGS -> Page.SETTINGS
         else -> Page.HOME
     }
 
-    /** One of the three buttons of the bottom bar. */
+    /** One of the buttons of the bottom bar. */
     private fun root(p: Page) {
         trail.clear()
         open(p)
@@ -309,6 +323,7 @@ class MainActivity : Activity() {
     private fun show() {
         for ((p, t) in tabs) t.view.visibility = if (p == page) View.VISIBLE else View.GONE
         Feed.open = page == Page.ACTIVITY
+        if (page != Page.CLOUD) Cloud.takeLater() // files chosen before signing in are sent only when that is done at once
         for ((p, v) in nav) {
             val on = p == rootOf(page)
             v.first.background = if (on) Ui.shape(this, Ui.SOFT, 15) else null
@@ -345,13 +360,13 @@ class MainActivity : Activity() {
     /** The switches of auto delete, for Home and for their own page: worked out again after a change. */
     fun readAuto() { if (::auto.isInitialized) auto.read() }
     /** What auto delete can be switched on for on the Phone page (0) or the WhatsApp page (1); null while it is not known yet. */
-    fun autoList(wheel: Int): List<AutoTab.Entry>? = if (::auto.isInitialized) auto.of(wheel) else null
+    fun autoList(page: Int): List<AutoTab.Entry>? = if (::auto.isInitialized) auto.of(page) else null
 
     fun dockChanged() {
         val t = tabs[page] ?: return // still building
         val l = t.dock()
         pills.show(l)
-        kit.room(t.view, l.isNotEmpty())
+        kit.room(t.view, l.isNotEmpty(), panel.up)
     }
 
     private fun showBell() {
@@ -361,7 +376,7 @@ class MainActivity : Activity() {
         (badge.parent as View).contentDescription = if (n > 0) "Activity, $n new" else "Activity"
     }
 
-    /** One part of a wheel or one rule: its categories, or the calls, apps or trash page. */
+    /** One part of the storage or one rule: its categories, or the calls, apps or trash page. */
     fun openKind(key: String) {
         when (key) {
             Stock.CALLS -> go(Page.CALLS)
@@ -451,13 +466,12 @@ class MainActivity : Activity() {
 
     /** Files left for the cloud or came back from it, or the account changed. */
     private val cloudTold = { changed: Set<String> ->
-        home.showCloud()
-        if (!Cloud.running) Cloud.news()?.let { toast(it) }
+        if (!Cloud.running) Cloud.news(panel = true)?.let { toast(it) }
         val gone = changed.filterTo(HashSet()) { Cloud.far(it) != null }
         val s = snap
-        // Their clouds change at once and every file keeps its place; the phone's files are read again when all is done.
+        // What went to the cloud leaves the lists at once, what came back is in them; the phone's files are read again when all is done.
         if (changed.isNotEmpty() && s != null) numbers(s.without(gone, 0).with(Cloud.returned), plan?.filter { it.item.path !in gone })
-        else if (page in setOf(Page.FILES, Page.CALLS, Page.GROUPS, Page.AUDIO_KINDS, Page.DOC_KINDS)) tabs[page]?.update()
+        else if (page in setOf(Page.FILES, Page.CALLS, Page.GROUPS, Page.AUDIO_KINDS, Page.DOC_KINDS, Page.CLOUD)) tabs[page]?.update()
         dockChanged()
         if (changed.isNotEmpty() && !Cloud.running) refresh()
     }
@@ -467,8 +481,16 @@ class MainActivity : Activity() {
         if (page == Page.GOOGLE) { google.update(); titleChanged() }
     }
 
+    /** The phone's files change while the app is open: the lists and the numbers follow by themselves. */
+    private val live by lazy { Live(this, space = { home.freeChanged(it) }, busy = { reading || Cloud.running || leaving.isNotEmpty() }, fresh = true) { refresh() } }
+    /** An app was installed, updated or removed. */
+    private val appsChanged = object : android.content.BroadcastReceiver() { override fun onReceive(c: Context, i: Intent) { apps.changed(); refresh() } }
+
     override fun onStart() {
         super.onStart()
+        live.start()
+        val of = android.content.IntentFilter().apply { addAction(Intent.ACTION_PACKAGE_ADDED); addAction(Intent.ACTION_PACKAGE_REMOVED); addAction(Intent.ACTION_PACKAGE_REPLACED); addDataScheme("package") }
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(appsChanged, of, RECEIVER_NOT_EXPORTED) else registerReceiver(appsChanged, of)
         Feed.onChange = { showBell(); if (page == Page.ACTIVITY) activity.show() }
         Scans.onChange = { ended -> home.showScans(); if (ended) refresh() else dockChanged() }
         Cleaner.onDone = { home.showSchedule(); refresh() }
@@ -479,7 +501,7 @@ class MainActivity : Activity() {
         // Puts the alarm back if the phone dropped it. A run that was missed or cut off is made up for now.
         if (allFiles()) {
             if (Scheduler.ensure(this) && !Cleaner.running) {
-                prefs().edit().putBoolean("phone_stops", true).apply() // Home says what to switch on in the phone's settings
+                prefs().edit().putBoolean("phone_stops", true).putBoolean("strong_alarm", true).apply() // Home says what to switch on in the phone's settings
                 Cleaner.start(this, late = true)
             }
             CleanJob.tidy(this)
@@ -489,6 +511,8 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
+        live.stop()
+        unregisterReceiver(appsChanged)
         Feed.onChange = null
         Scans.onChange = null
         Cleaner.onDone = null
@@ -506,14 +530,13 @@ class MainActivity : Activity() {
         if (gone.isNotEmpty()) { // files deleted in the viewer leave the lists at once
             sheets.close()
             if (reading) readAgain = true
-            // Some of them went to the cloud and back in there: those keep their place.
+            // Some of them went to the cloud and back in there.
             val here = gone.keys.filterTo(HashSet()) { java.io.File(it).isFile }
             snap?.let { numbers(it.without(gone.keys - here, gone.values.sum()).with(Cloud.returned.only(here)), plan?.filter { p -> p.item.path !in gone }) }
         }
         tabs[page]?.shown()
         apps.resumed()
         Cloud.wake(this)
-        home.showCloud()
         showBell()
         refresh()
         // Back from the All files access page: ask once for what is left (notifications).
@@ -655,10 +678,8 @@ class MainActivity : Activity() {
     fun tickedDock(ticked: List<Stock.Item>, what: String, sent: () -> Unit): List<Pill> {
         val del = ticked.filter { !it.stays }
         val up = toCloud(ticked, sent)
-        val far = ticked.mapNotNull { it.cloud }
         val out = ArrayList<Pill>()
         if (up != null) out.add(Pill(Cloud.label(ticked), R.drawable.ic_cloud, tap = up))
-        else if (far.isNotEmpty()) out.add(Pill(Cloud.backLabel(ticked), R.drawable.ic_phone) { Cloud.restore(this, far, { toast(it) }, done = sent) })
         if (del.isNotEmpty()) out.add(Pill("Delete · ${kit.fmt(del.size)}", R.drawable.ic_trash, red = true, hold = { askMove(del, what, all = false, forever = true, done = sent) }) { askMove(del, what, all = false, done = sent) })
         return out
     }
@@ -728,7 +749,7 @@ class MainActivity : Activity() {
     }
 
     /** Runs [job] off the main thread behind the loading circle, then [done] with its result. */
-    fun <T> work(job: () -> T, done: (T) -> Unit) {
+    fun <T> work(job: () -> T, /** Says itself what went wrong. */ failed: ((Throwable) -> Unit)? = null, done: (T) -> Unit) {
         working++
         loading.visibility = View.VISIBLE
         Thread {
@@ -738,7 +759,7 @@ class MainActivity : Activity() {
                 if (--working == 0) loading.visibility = View.GONE
                 r.onSuccess(done).onFailure {
                     CleanLog.add("ERROR ${it.javaClass.simpleName}: ${it.message}")
-                    toast("That did not work: ${it.message ?: it.javaClass.simpleName}")
+                    if (failed != null) failed(it) else toast("That did not work: ${it.message ?: it.javaClass.simpleName}")
                 }
             }
         }.start()
@@ -767,7 +788,7 @@ class MainActivity : Activity() {
         toastLink.visibility = if (link == null) View.GONE else View.VISIBLE
         toastLink.text = link
         toastLink.setOnClickListener { toastGone(); onLink() }
-        (toastBox.layoutParams as FrameLayout.LayoutParams).bottomMargin = dp(if (pills.view.visibility == View.VISIBLE) 148 else 88)
+        (toastBox.layoutParams as FrameLayout.LayoutParams).bottomMargin = dp((if (pills.view.visibility == View.VISIBLE) 148 else 88) + if (panel.up) CloudPanel.HIGH else 0)
         main.removeCallbacks(hideToast)
         toastBox.visibility = View.VISIBLE
         toastBox.alpha = 0f
@@ -923,7 +944,7 @@ class MainActivity : Activity() {
         when (requestCode) {
             UNINSTALL -> apps.uninstalled()
             CLEAR_CACHE -> apps.cacheAnswered(resultCode == RESULT_OK)
-            GOOGLE -> Google.answered(this, data) { toast(it) }
+            GOOGLE -> Google.answered(this, data) { home.googleSays(it) }
         }
     }
 
@@ -941,6 +962,10 @@ class MainActivity : Activity() {
         const val UNINSTALL = 11
         const val CLEAR_CACHE = 12
         const val GOOGLE = 13
+        private const val EXTRA_PAGE = "page"
+
+        /** The main screen with [p] open, from anywhere. */
+        fun at(ctx: Context, p: Page): Intent = Intent(ctx, MainActivity::class.java).putExtra(EXTRA_PAGE, p.name).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         /** So many unread photos are taken for new ones and read without asking. */
         private const val NEW_PHOTOS = 300
         private var lastRead = 0L

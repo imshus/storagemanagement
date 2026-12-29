@@ -14,6 +14,9 @@ object Scheduler {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
+    /** What the phone opens when its next alarm is tapped. */
+    private fun open(ctx: Context): PendingIntent = PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+
     fun canExact(ctx: Context): Boolean {
         val am = ctx.getSystemService(AlarmManager::class.java)
         return Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
@@ -25,14 +28,16 @@ object Scheduler {
     /**
      * Sets the next clean. Exact when "Alarms & reminders" is allowed for Swift; otherwise an
      * inexact alarm, which Android may run a little later (it still runs while the phone sleeps).
-     * A background job shortly after it takes over when the alarm never comes.
+     * A background job shortly after it takes over when the alarm never comes. On a phone that has
+     * swallowed one before, it is set like the alarm of the clock app, which no battery saver holds back.
      */
     fun arm(ctx: Context, planned: Long) {
         val am = ctx.getSystemService(AlarmManager::class.java)
         val at = maxOf(planned, System.currentTimeMillis() + 5_000)
         prefs(ctx).edit().putLong("next_at", planned).apply()
         try {
-            if (canExact(ctx)) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi(ctx))
+            if (canExact(ctx) && prefs(ctx).getBoolean("strong_alarm", false)) am.setAlarmClock(AlarmManager.AlarmClockInfo(at, open(ctx)), pi(ctx))
+            else if (canExact(ctx)) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi(ctx))
             else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi(ctx))
         } catch (e: SecurityException) { // the permission was taken away a moment ago
             am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi(ctx))

@@ -1,9 +1,9 @@
 package com.sift.clean
 
-/** Splits the files behind one part of a wheel into categories: by kind, chat, folder or file type. */
+/** Splits the files behind one part of the storage into categories: by kind, chat, folder or file type. */
 object Groups {
     /** [items]: on the phone. [away]: only in the cloud; they are shown, and take no space here. */
-    class Group(val id: String, val name: String, val icon: Int, val color: Int, val items: List<Stock.Item>, val away: List<Stock.Item> = emptyList()) {
+    class Group(val id: String, val name: String, val icon: Int, val color: Int, val items: List<Stock.Item>) {
         val bytes: Long = items.sumOf { it.size }
         val card: Boolean get() = id == CARD
     }
@@ -54,24 +54,19 @@ object Groups {
     fun of(s: Stock.Snapshot, key: String, mode: String): List<Group> {
         val (card, own) = s.files[key].orEmpty().partition { it.card }
         var n = 0
-        val here = own.groupBy { value(mode, it) }
-        val far = Cloud.away.files[key].orEmpty().groupBy { value(mode, it) }
-        fun size(l: List<Stock.Item>?) = l.orEmpty().sumOf { it.size }
-        val out = (here.keys + far.keys).sortedByDescending { size(here[it]) + size(far[it]) }.map { v -> // with the cloud, so a group keeps its place when its files go there
-            val l = here[v].orEmpty()
-            val f = far[v].orEmpty()
+        val out = own.groupBy { value(mode, it) }.entries.sortedByDescending { (_, l) -> l.sumOf { it.size } }.map { (v, l) ->
             val rest = v == UNREAD || v == "?" || v == "me"
             fun next() = if (rest) Ui.OTHER else shade(n++)
             val id = "$mode:$v"
             when (mode) {
                 KIND -> if (key == Stock.DOCS || key == AutoRules.WA_DOCS)
-                    Group(id, if (rest) "Not sorted yet" else Engine.kindName(v), docIcon(v), if (v in FileGroups.UNTAGGED) Kinds.color(v) else next(), l, f)
-                else Group(id, if (rest) "Not read by the AI yet" else Engine.kindName(v), Kinds.icon(v), Kinds.color(v), l, f)
-                TYPE -> FileGroups.UNTAGGED.entries.firstOrNull { it.value == v }?.key.let { x -> Group(id, v, docIcon(x ?: v), if (x != null) Kinds.color(x) else typeColor(v), l, f) }
-                FOLDER -> Group(id, v, when (v) { "Camera" -> R.drawable.ic_camera; "Screen recordings", "Screenshots" -> R.drawable.ic_shot; else -> Stock.icon(key) }, next(), l, f)
+                    Group(id, if (rest) "Not sorted yet" else Engine.kindName(v), docIcon(v), if (v in FileGroups.UNTAGGED) Kinds.color(v) else next(), l)
+                else Group(id, if (rest) "Not read by the AI yet" else Engine.kindName(v), Kinds.icon(v), Kinds.color(v), l)
+                TYPE -> FileGroups.UNTAGGED.entries.firstOrNull { it.value == v }?.key.let { x -> Group(id, v, docIcon(x ?: v), if (x != null) Kinds.color(x) else typeColor(v), l) }
+                FOLDER -> Group(id, v, when (v) { "Camera" -> R.drawable.ic_camera; "Screen recordings", "Screenshots" -> R.drawable.ic_shot; else -> Stock.icon(key) }, next(), l)
                 else -> Group(
                     id, when (v) { "?" -> "No name yet"; "me" -> "Sent by you"; else -> v.substring(2) },
-                    if (v.startsWith("g:")) R.drawable.ic_people else if (v == "?") R.drawable.ic_dots else R.drawable.ic_person, next(), l, f,
+                    if (v.startsWith("g:")) R.drawable.ic_people else if (v == "?") R.drawable.ic_dots else R.drawable.ic_person, next(), l,
                 )
             }
         }
@@ -104,9 +99,6 @@ object Groups {
             else -> { val mode = id.substringBefore(':'); val v = id.substringAfter(':'); all.filter { !it.card && value(mode, it) == v } }
         }
     }
-
-    /** The files of one category that are only in the cloud. They are for the lists and nothing else. */
-    fun away(key: String, id: String?): List<Stock.Item> = Cloud.away.files[key].orEmpty().filter { id == null || id != CARD && value(id.substringBefore(':'), it) == id.substringAfter(':') }
 
     fun typeColor(t: String): Int = when (t) { "PDF" -> Ui.RED; "Word" -> Ui.PHOTOS; "Excel" -> Ui.GREEN; "PowerPoint" -> Ui.COPPER; else -> Ui.OTHER }
 }

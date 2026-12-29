@@ -27,7 +27,7 @@ You can delete all of this by clearing the app's storage or uninstalling it. Fil
 
 ## Google account (optional)
 
-You can connect your Google account to clean Google Drive and Gmail from the app. Nothing is connected until you tap **Connect Google account** and agree on Google's own page.
+You can connect your Google account to clean Google Drive and Gmail from the app. Nothing is connected until you tap **Connect Google account** and agree on Google's own page. This first step only shows your email address and how full your storage is. Reading and cleaning Drive and Gmail, as described below, needs a second yes (**Allow cleaning**). The rows under **Clean without connecting** only open Google's own pages.
 
 - **What the app reads:** your email address; how much storage your account uses; of your own files in Drive the name, size, type, date, link and whether they are shared, also of those in the Trash of Drive; of mails with large attachments and of promotions older than 6 months the sender, subject, date, size and the first words. The app does not open files or read whole mails.
 - **What the app changes:** only what you delete. Files and mails you choose are moved to Google's own Trash, where they stay for 30 days and can be restored. On the page **Trash of Drive** you can restore files, or delete them for good after a question. Mails are never deleted for good.
@@ -55,9 +55,9 @@ You can move files off your phone to your own space in the cloud, and back: thro
 - **Your account:** your email address and a password. The password and the recovery code are stored only in a scrambled form (scrypt and SHA-256) that cannot be turned back. The email address is used to sign in; no mail is sent to it.
 - **How it is protected:** files travel over an encrypted connection (HTTPS). The server encrypts every file, its small picture, its name and its folder (AES-256) before storing them, so Amazon cannot read them. Your email address and each file's size, date, kind and fingerprint are stored as they are. Only a phone signed in to your account can list or fetch your files. The key is kept on the server, so the operator of the server could technically open them.
 - **What happens on your phone:** each file is deleted from the phone after the server has checked its copy and Amazon S3 has confirmed that it is stored complete. This goes for camera photos and videos and files on the memory card too. Bringing a file back puts it into its old folder; once the phone has checked it, the copy in the cloud is deleted.
-- **Opening files in the cloud:** photos and documents you open there are kept for a while in the app's own folder on the phone, at most about 200 MB, where other apps cannot read them. Signing out deletes them. If you tap **Open**, the app you choose can read that one file. The phone also notes which of its files are in your cloud, to mark them in the lists.
+- **Opening files in the cloud:** photos and documents you open there are kept for a while in the app's own folder on the phone, at most about 200 MB, where other apps cannot read them. Signing out deletes them. If you tap **Open**, the app you choose can read that one file. The phone also keeps a list of what is in your cloud, to show it on the Cloud page without a network too.
 - **How long they are kept:** until you delete them in the app or bring them back to the phone. An upload that was not finished is removed after 7 days. These files are not sent to the AI and not shared with anyone else.
-- **Deleting everything:** Cloud, the menu at the top, **Delete account** removes the account and all its files at once. Without the app, write to the contact address above from the email address of the account.
+- **Deleting everything:** Cloud, the menu next to the storage, **Delete account** removes the account and all its files at once. Without the app, write to the contact address above from the email address of the account.
 
 ### AI processing
 

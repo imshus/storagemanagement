@@ -33,7 +33,7 @@ object Ui {
     var BAD = 0; private set
     /** Behind white text ("Delete forever"): the same red in light and dark. */
     val BAD_FILL = Color.parseColor("#A44B4B")
-    /** The part of the wheel that is free space. */
+    /** The part of the bar that is free space. */
     var FREE = 0; private set
     var THUMB = 0; private set
     var LOG_BG = 0; private set
@@ -54,7 +54,7 @@ object Ui {
     private var GRAD_TO = 0
     var dark = false; private set
 
-    // The wheel: same colours in light and dark.
+    // The parts of a storage: same colours in light and dark.
     val PHOTOS = Color.parseColor("#3E5C8A")
     val VIDEOS = Color.parseColor("#8E4B5F")
     val AUDIO = Color.parseColor("#B48E4B")

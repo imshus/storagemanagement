@@ -39,6 +39,7 @@ class AutoTab(private val host: MainActivity) : Kit(host), Tab {
 
     init {
         list.section = { PARTS[it.part] }
+        list.folds = "auto"
         list.header(column().apply {
             addView(Seg(ctx, PARTS) { part = it; filter() }.apply { choose(0) }, lp(b = 10))
             addView(count, lp(l = 4, r = 4))
@@ -59,7 +60,7 @@ class AutoTab(private val host: MainActivity) : Kit(host), Tab {
     }
 
     /** For Home: what is switched on first, then what takes the most space. */
-    fun of(wheel: Int): List<Entry>? = if (!ready) null else all.filter { it.wa == (wheel == 1) }.sortedWith(compareByDescending<Entry> { it.on }.thenByDescending { it.bytes })
+    fun of(page: Int): List<Entry>? = if (!ready) null else all.filter { it.wa == (page == 1) }.sortedWith(compareByDescending<Entry> { it.on }.thenByDescending { it.bytes })
 
     override fun shown() = read()
     override fun update() = filter()
@@ -88,6 +89,7 @@ class AutoTab(private val host: MainActivity) : Kit(host), Tab {
     private fun filter() {
         val q = find.text
         val l = all.filter { (part == 0 || it.part == part) && AutoFind.match(it.name, q) }
+        list.allOpen = q.isNotBlank()
         val on = all.count { it.on }
         count.text = if (!ready) "Reading your files…" else "${fmt(on)} of ${fmt(all.size)} switched on. " + Scheduler.nextAt(ctx).let { if (Scheduler.freq(ctx) == Scheduler.Freq.OFF || it <= 0) "The schedule is off." else "Next run ${time(it)}." }
         list.show(l, if (!ready) "Reading…" else if (q.isNotBlank()) "Nothing matches \"${q.trim()}\"" else if (part >= 2) "No names yet. New WhatsApp files get a name from notifications; for older ones open WhatsApp and tap Add names from a chat." else "Nothing here")

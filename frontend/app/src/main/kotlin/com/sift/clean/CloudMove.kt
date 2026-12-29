@@ -281,8 +281,7 @@ class CloudStored(val id: String, val sha256: String, val size: Long, val name: 
 }
 
 /**
- * What is in the cloud, as this phone knows it, so files that left the phone can still be shown in the
- * lists, without a network too. The cloud keeps the same content only once, but on the phone it may have
+ * What is in the cloud, as this phone knows it, so the page Cloud shows it at once, without a network too. The cloud keeps the same content only once, but on the phone it may have
  * been in several places, and each of them is remembered here. Kept in a file like the queue ("+" and
  * all about a place, "-" an id, or an id and one place).
  */

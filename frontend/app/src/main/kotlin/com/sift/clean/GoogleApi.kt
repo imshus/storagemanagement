@@ -197,6 +197,10 @@ class GoogleApi(private val net: Net, private val pause: (Long) -> Unit = { Thre
     companion object {
         /** What the user allows at Google: see and trash files of Drive; read, sort and trash mails, never delete them for good. */
         const val DRIVE_ACCESS = "https://www.googleapis.com/auth/drive"
+        /** Only files Swift itself makes there, which it never does; but it also tells how full the account is. */
+        const val FILE_ACCESS = "https://www.googleapis.com/auth/drive.file"
+        /** Either of them shows how full the account is. */
+        val SPACE_ACCESS = setOf(DRIVE_ACCESS, FILE_ACCESS)
         const val MAIL_ACCESS = "https://www.googleapis.com/auth/gmail.modify"
 
         const val LARGE_MAILS = "has:attachment larger:5M"

@@ -15,54 +15,43 @@ import java.util.Calendar
 import java.util.Locale
 
 /**
- * Home from the design: the Phone, WhatsApp and Google wheels and the first switches of auto delete. Below them
+ * Home from the design: what fills the Phone, WhatsApp and Google, and the first switches of auto delete. Below them
  * the schedule and "More" keep what the design has no place for: the AI scans, the lists by kind and the WhatsApp names.
  */
 class HomeTab(private val host: MainActivity) : Kit(host), Tab {
     override val title = "Swift"
 
-    private inner class Wheel(val name: String, val keys: List<String>, val note: (Stock.Snapshot) -> String) {
-        val card = column().apply { background = Ui.shape(ctx, Ui.CARD, 18, Ui.LINE); setPadding(dp(16), dp(18), dp(16), dp(14)); shadow(this) }
-        val ring = WheelView(ctx)
-        val legend = column()
-        private var s: Stock.Snapshot? = null
-
-        init {
-            card.contentDescription = name
-            card.addView(ring, LinearLayout.LayoutParams(dp(WheelView.SIZE), dp(WheelView.SIZE)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(12); bottomMargin = dp(18) })
-            card.addView(legend)
-            ring.onPicked = { labels() }
-        }
+    /** One storage: its card, and which part of the phone belongs to it. */
+    private inner class Storage(name: String, private val keys: List<String>) {
+        private val phone = keys == Stock.PHONE_KEYS
+        val card = StorageCard(this@HomeTab, name, if (phone) "phone" else "whatsapp")
 
         fun show(s: Stock.Snapshot) {
-            this.s = s
-            val phone = keys == Stock.PHONE_KEYS
-            ring.set(
-                keys.map { WheelView.Part(it, Stock.NAMES[it] ?: it, Stock.color(it), s.size(it)) },
-                if (phone) s.total else s.waTotal, if (phone) s.used else s.waTotal, note(s),
-            )
-            labels()
-        }
-
-        private fun labels() {
-            val s = s ?: return
             // Only parts that have something in them; Free is always worth knowing.
-            val used = keys.filter { s.size(it) > 0 || s.onCard(it) > 0 || it == Stock.FREE }
-            legend(legend, used.map { k ->
+            val parts = keys.filter { s.size(it) > 0 || s.onCard(it) > 0 || it == Stock.FREE }.map { k ->
+                val n = if (k == Stock.OTHER) AppSizes.count else s.files[k]?.size ?: 0
                 // Photos that are all on the memory card take no space of the phone, but they are there.
                 val card = if (s.size(k) == 0L) s.onCard(k) else 0L
-                Cell(Stock.NAMES[k] ?: k, if (k == Stock.FREE) Ui.MUTED else Stock.color(k), if (card > 0) "${Ui.size(card)} (SD)" else Ui.size(s.size(k)), ring.picked == k) { if (k == Stock.FREE) ring.pick(k) else host.openKind(k) }
-            })
-            if (used.isEmpty()) legend.addView(text("No WhatsApp files found on this phone", 13f, Ui.MUTED).apply { gravity = Gravity.CENTER }, lp(b = 8))
+                val size = if (card > 0) "${Ui.size(card)} (SD)" else Ui.size(s.size(k))
+                StorageCard.Part(
+                    Stock.NAMES[k] ?: k, if (k == Stock.OTHER) Ui.VIOLET else if (k == Stock.FREE) Ui.MUTED else Stock.color(k),
+                    if (n > 0) "${Ui.count(n, if (k == Stock.OTHER) "app" else "file")} · $size" else if (k == Stock.TRASH) "7 days · $size" else size,
+                    s.size(k), free = k == Stock.FREE, tap = if (k == Stock.FREE) null else ({ host.openKind(k) }),
+                )
+            }
+            val files = keys.sumOf { s.files[it]?.size ?: 0 }
+            val n = if (files > 0) Ui.count(files, "file") else ""
+            if (phone) card.show(Ui.size(s.used), listOf("of ${Ui.size(s.total).replace(".0 ", " ")}", n).filter { it.isNotEmpty() }.joinToString(" · "), parts)
+            else card.show(Ui.size(s.waTotal), n, parts, "No WhatsApp files found on this phone")
         }
     }
 
     private val body = column()
     override val view = page(body)
-    private val phone = Wheel("Phone storage", Stock.PHONE_KEYS) { "used of ${Ui.size(it.total).replace(".0 ", " ")}" }
-    private val wa = Wheel("WhatsApp storage", Stock.WA_KEYS) { "used by WhatsApp" }
+    private val phone = Storage("Phone storage", Stock.PHONE_KEYS)
+    private val wa = Storage("WhatsApp storage", Stock.WA_KEYS)
     private val google = GoogleHome(host)
-    /** What stands under the first two wheels; under the Google wheel stands its own list. */
+    /** What stands under the first two cards; under the Google card stands its own list. */
     private val local = column()
     private val access = column()
     private val pager = PagerView(ctx)
@@ -82,20 +71,26 @@ class HomeTab(private val host: MainActivity) : Kit(host), Tab {
     private val more: LinearLayout
     private val changeTime = link("Change time") { pickRunTime() }
     private val lastRun = text("", 12f, Ui.MUTED)
+    /** The same cleanup as at its time, now: to see that it works. */
+    private val runNow = link("Run now") {
+        if (!host.allFiles()) return@link host.requestAllFiles()
+        CleanLog.add("clean: started by hand")
+        Cleaner.start(ctx)
+        showSchedule()
+    }
     private val needs = column()
     private val plan: Row
     /** How often and when; shown once the row of the schedule is tapped. */
     private val planBox = column()
     private var photoScan: Row? = null
-    private var cloudRow: Row? = null
     private var docScan: Row? = null
 
     init {
         body.addView(access)
         body.addView(across().apply { addView(which, lp(0, WRAP, 1f)); addView(host.bell, LinearLayout.LayoutParams(dp(46), dp(46)).apply { leftMargin = dp(8) }) }, lp(t = 6, b = 12))
         // Room for the cards' soft shadow while pages move sideways.
-        pager.addView(FrameLayout(ctx).apply { setPadding(dp(2), 0, dp(2), dp(6)); clipToPadding = false; addView(phone.card) })
-        pager.addView(FrameLayout(ctx).apply { setPadding(dp(2), 0, dp(2), dp(6)); clipToPadding = false; addView(wa.card) })
+        pager.addView(FrameLayout(ctx).apply { setPadding(dp(2), 0, dp(2), dp(6)); clipToPadding = false; addView(phone.card.view) })
+        pager.addView(FrameLayout(ctx).apply { setPadding(dp(2), 0, dp(2), dp(6)); clipToPadding = false; addView(wa.card.view) })
         pager.addView(FrameLayout(ctx).apply { setPadding(dp(2), 0, dp(2), dp(6)); clipToPadding = false; addView(google.card) })
         pager.onPage = { pageChanged() }
         body.addView(pager, lp())
@@ -104,7 +99,11 @@ class HomeTab(private val host: MainActivity) : Kit(host), Tab {
 
         row(list(chats), badge(R.drawable.ic_people, Ui.SKY), "Groups and people", null, listOf(arrow())) { host.openWhatsApp(WhatsAppActivity.GROUPS) }
         local.addView(chats, lp(t = 6))
-        head(local, "Auto delete")
+        val switches = column()
+        val fold = Fold(this, "home_auto", "Auto delete") { open -> switches.visibility = if (open) View.VISIBLE else View.GONE }
+        head(local, "Auto delete", fold = fold)
+        switches.visibility = if (fold.open) View.VISIBLE else View.GONE
+        local.addView(switches, lp(t = 4))
         val find = across().apply {
             background = Ui.shape(ctx, Ui.CARD, 16, Ui.LINE)
             setPadding(dp(14), 0, dp(14), 0)
@@ -116,8 +115,8 @@ class HomeTab(private val host: MainActivity) : Kit(host), Tab {
             Ui.press(this)
         }
         ripple(find)
-        local.addView(find, lp(MATCH, dp(46), b = 12))
-        cats = list(local)
+        switches.addView(find, lp(MATCH, dp(46), b = 12))
+        cats = list(switches)
 
         head(local, "Schedule")
         onOff.contentDescription = "Scheduled cleanup"
@@ -155,7 +154,10 @@ class HomeTab(private val host: MainActivity) : Kit(host), Tab {
         run.addView(next, lp(0, WRAP, 1f))
         run.addView(changeTime)
         planBox.addView(run, lp(l = 4, t = 4, r = 4))
-        planBox.addView(lastRun, lp(l = 32, r = 4))
+        val done = across()
+        done.addView(lastRun, lp(0, WRAP, 1f, r = 8))
+        done.addView(runNow)
+        planBox.addView(done, lp(l = 32, r = 4, b = 4))
         local.addView(needs)
 
         head(local, "More")
@@ -171,6 +173,9 @@ class HomeTab(private val host: MainActivity) : Kit(host), Tab {
 
     override fun shown() { showAccess(); showSchedule(); showGoogle() }
 
+    /** What came of connecting: with the way to the explanation when it did not work. */
+    fun googleSays(m: String) = google.says(m)
+
     /** Something changed in the Google account. */
     fun googleChanged() = google.show()
 
@@ -179,6 +184,9 @@ class HomeTab(private val host: MainActivity) : Kit(host), Tab {
         google.show()
         if (pager.page == GOOGLE) Google.load(ctx)
     }
+
+    /** The free space is another one now, while the files are still the same. */
+    fun freeChanged(free: Long) { host.snap?.let { phone.show(it.free(free)) } }
 
     override fun update() {
         host.snap?.let { phone.show(it); wa.show(it) }
@@ -194,13 +202,13 @@ class HomeTab(private val host: MainActivity) : Kit(host), Tab {
         google.below.visibility = if (pager.page == GOOGLE) View.VISIBLE else View.GONE
         chats.visibility = if (pager.page == 1) View.VISIBLE else View.GONE
         if (pager.page == GOOGLE) { showGoogle(); google.draw(); return host.dockChanged() }
-        (if (pager.page == 1) wa else phone).ring.draw()
+        (if (pager.page == 1) wa else phone).card.draw()
         showAuto()
         showMore()
         host.dockChanged()
     }
 
-    /** Only while a permission is missing: without it the wheels would be empty. */
+    /** Only while a permission is missing: without it the cards would be empty. */
     private fun showAccess() {
         access.removeAllViews()
         if (host.allFiles() && host.galleryOk()) {
@@ -223,7 +231,7 @@ class HomeTab(private val host: MainActivity) : Kit(host), Tab {
     /** The switches may have changed: works them out again and then shows them. */
     fun showCats() = host.readAuto()
 
-    /** The first switches for this wheel: those that are on, then what takes the most space. */
+    /** The first switches for this storage: those that are on, then what takes the most space. */
     fun showAuto() {
         if (pager.page == GOOGLE) return
         cats.removeAllViews()
@@ -256,8 +264,8 @@ class HomeTab(private val host: MainActivity) : Kit(host), Tab {
         changeTime.visibility = if (live && f != Scheduler.Freq.CUSTOM) View.VISIBLE else View.INVISIBLE
         val last = prefs().getLong("last_run_at", 0L)
         plan.sub.text = if (Cleaner.running) "Running now" else if (!live) "Off. Tap to choose how often" else "${FREQS.firstOrNull { it.first == f }?.second ?: "On"} · next run ${this.next.text}"
-        lastRun.visibility = if (last > 0) View.VISIBLE else View.GONE
-        lastRun.text = "Last run ${time(last)} · ${prefs().getString("last_run", "")}"
+        lastRun.text = if (last > 0) "Last run ${time(last)} · ${prefs().getString("last_run", "")}" else "It has not run yet"
+        runNow.visibility = if (Cleaner.running) View.INVISIBLE else View.VISIBLE
         // Without these two, many phones run the clean late or not at all.
         needs.removeAllViews()
         // Set when a run was missed or cut off: then the phone has stopped Swift, whatever it says about the battery.
@@ -366,8 +374,6 @@ class HomeTab(private val host: MainActivity) : Kit(host), Tab {
             deleteRow(s)
             twinsRow()
             row(more, badge(R.drawable.ic_apps, Ui.VIOLET), "Apps", "Clear every cache with one tap, uninstall", listOf(arrow())) { host.go(MainActivity.Page.APPS) }
-            cloudRow = if (!Cloud.on(ctx)) null else row(more, badge(R.drawable.ic_cloud, Ui.ACCENT, Ui.SOFT), "Cloud", "", listOf(arrow())) { ctx.startActivity(Intent(ctx, CloudActivity::class.java)) }
-            showCloud()
             val cam = s?.catalog?.count { it.isCamera } ?: 0
             if (s == null || cam > 0) row(more, badge(R.drawable.ic_camera, Ui.GOOD), "Camera", if (s == null) "Only deleted by you" else "${Ui.count(cam, "photo")} · only deleted by you", listOf(arrow())) { host.openPhotos(Rules.CAMERA) }
             row(more, badge(R.drawable.ic_photo, Ui.PHOTOS), "All photos", if (s == null) "By kind, with search in the text" else "${Ui.count(s.catalog.size, "photo")} · by kind, with search", listOf(arrow())) { host.openPhotos(null) }
@@ -384,24 +390,6 @@ class HomeTab(private val host: MainActivity) : Kit(host), Tab {
             }
         }
     }
-
-    /** The Cloud row: how a move is going, or what is there. */
-    fun showCloud() {
-        if (pager.page == 0 && Cloud.on(ctx) != (cloudRow != null) && host.snap != null) return showMore()
-        val r = cloudRow ?: return
-        val left = Cloud.left(ctx)
-        val p = Cloud.now
-        r.sub.text = when {
-            p != null -> "${p.doing.text} ${fmt(p.at)} of ${fmt(p.of)} · ${p.percent}%"
-            Cloud.email(ctx) == null -> "Your own storage. Sign in once"
-            left > 0 -> "${Ui.count(left, "file")} waiting"
-            else -> "${Ui.count(Cloud.count(ctx), "file")} · ${Ui.size(Cloud.used(ctx))} of ${Ui.size(Cloud.quota(ctx))}"
-        }
-        // Counts on while something is moving and this page is there.
-        more.removeCallbacks(cloudTick)
-        if (Cloud.running) more.postDelayed(cloudTick, 1000)
-    }
-    private val cloudTick = Runnable { if (more.isShown) showCloud() }
 
     private fun deleteRow(s: Stock.Snapshot?) {
         if (s == null) return

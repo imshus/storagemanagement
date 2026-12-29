@@ -177,10 +177,10 @@ object FileSign {
     }
 }
 
-/** Documents as a list with their full names, or as a grid with a look at their first page. One choice for all pages. */
+/** Documents as a grid with a look at their first page, or as a list with their full names. One choice for all pages. */
 object DocView {
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("clean", Context.MODE_PRIVATE)
-    fun grid(ctx: Context) = prefs(ctx).getString("docs_view", "list") == "grid"
+    fun grid(ctx: Context) = prefs(ctx).getString("docs_view", "grid") == "grid"
 
     /** Adds the switch to the end of a "Select all" row. */
     fun switch(kit: Kit, line: View, changed: () -> Unit): View {

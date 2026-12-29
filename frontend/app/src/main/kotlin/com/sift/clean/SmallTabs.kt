@@ -65,18 +65,15 @@ class KindsTab(private val host: MainActivity, private val docs: Boolean) : Kit(
         val all: Map<String, Pair<Int, Long>> = if (s == null) emptyMap()
         else if (docs) s.docs.groupBy { it.kind }.mapValues { (_, l) -> l.size to l.sumOf { it.doc.size } }
         else s.clips.groupBy { it.kind }.mapValues { (_, l) -> l.size to l.sumOf { it.size } }
-        meta = if (s == null) null else Ui.size(all.values.sumOf { it.second }) to filesText(all.values.sumOf { it.first }, if (docs) Cloud.away.docs.size else Cloud.away.clips.size)
+        meta = if (s == null) null else Ui.size(all.values.sumOf { it.second }) to Ui.count(all.values.sumOf { it.first }, "file")
         body.addView(text("Switch on = every cleanup moves that kind to the trash once it is a day old.", 12f, Ui.MUTED), lp(l = 4, t = 4, r = 4, b = 10))
         val names = if (docs) Docs.KINDS else Audio.KINDS
-        val far = if (docs) Cloud.away.docs.map { it.kind to it.doc.size } else Cloud.away.clips.map { it.kind to it.size }
-        val away = far.groupingBy { it.first }.eachCount()
-        val both = far.groupBy({ it.first }, { it.second })
         if (s == null) return body.addView(none("Reading…"))
         val l = list(body)
-        val (used, empty) = names.keys.partition { (all[it]?.first ?: 0) + (away[it] ?: 0) > 0 }
-        for (k in used.sortedByDescending { (all[it]?.second ?: 0L) + both[it].orEmpty().sum() } + if (showEmpty) empty else emptyList()) {
+        val (used, empty) = names.keys.partition { (all[it]?.first ?: 0) > 0 }
+        for (k in used.sortedByDescending { all[it]?.second ?: 0L } + if (showEmpty) empty else emptyList()) {
             val (n, bytes) = all[k] ?: (0 to 0L)
-            row(l, badge(if (docs) R.drawable.ic_doc else R.drawable.ic_audio, if (docs) Ui.DOCS else Ui.AUDIO), names[k] ?: k, Cloud.count(n, away[k] ?: 0) + if (n > 0) " · ${Ui.size(bytes)}" else "", listOfNotNull(cloud(k), clear(k, n), toggle(k))) { open(k) }.title.apply { isSingleLine = false; maxLines = 2 }
+            row(l, badge(if (docs) R.drawable.ic_doc else R.drawable.ic_audio, if (docs) Ui.DOCS else Ui.AUDIO), names[k] ?: k, Ui.count(n, "file") + if (n > 0) " · ${Ui.size(bytes)}" else "", listOfNotNull(cloud(k), clear(k, n), toggle(k))) { open(k) }.title.apply { isSingleLine = false; maxLines = 2 }
         }
         val left = all[Docs.UNSORTED]?.first ?: 0
         if (docs && left > 0) row(l, badge(R.drawable.ic_dots, Ui.OTHER, Ui.SOFT), "Not sorted yet", "${Ui.count(left, "file")} the AI has not read", listOfNotNull(cloud(Docs.UNSORTED), clear(Docs.UNSORTED, left), arrow())) { open(Docs.UNSORTED) }
@@ -90,13 +87,8 @@ class KindsTab(private val host: MainActivity, private val docs: Boolean) : Kit(
         if (docs) s.docs.filter { it.kind == kind }.map { Stock.ofDoc(it) } else s.clips.filter { it.kind == kind }.map { Stock.ofClip(it) }
     }.orEmpty()
 
-    /** And those that are only in the cloud. */
-    private fun away(kind: String): List<Stock.Item> =
-        if (docs) Cloud.away.docs.filter { it.kind == kind }.map { Stock.ofDoc(it, cloud = Cloud.far(it.doc.path)) }
-        else Cloud.away.clips.filter { it.kind == kind }.map { Stock.ofClip(it, cloud = Cloud.far(it.path)) }
-
     /** The cloud button of one kind. */
-    private fun cloud(kind: String): View? = Cloud.button(host, files(kind), away(kind)) { host.toast(it) }?.let { act ->
+    private fun cloud(kind: String): View? = Cloud.button(host, files(kind)) { host.toast(it) }?.let { act ->
         CloudMark(ctx).apply {
             layoutParams = lp(dp(36), dp(44))
             show(act, "everything in ${Engine.kindName(kind)}")
@@ -174,7 +166,7 @@ class SettingsTab(private val host: MainActivity) : Kit(host), Tab {
         row(list(body), null, "Delete without the Trash", "Frees the space at once. Swift asks first, because it cannot be undone. The automatic clean still uses the Trash.", listOf(direct)).sub.apply { isSingleLine = false }
 
         head(body, "Cloud")
-        cloud = row(list(body), badge(R.drawable.ic_cloud, Ui.ACCENT, Ui.SOFT), "Your cloud storage", "", listOf(arrow())) { start(Intent(ctx, CloudActivity::class.java)) }
+        cloud = row(list(body), badge(R.drawable.ic_cloud, Ui.ACCENT, Ui.SOFT), "Your cloud storage", "", listOf(arrow())) { host.go(MainActivity.Page.CLOUD) }
 
         head(body, "Privacy")
         body.addView(button("Privacy policy") {

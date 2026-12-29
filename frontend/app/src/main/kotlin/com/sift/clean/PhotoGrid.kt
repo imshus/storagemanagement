@@ -18,7 +18,8 @@ import java.util.Locale
 
 /**
  * Files as square pictures, like the phone's own gallery: a check box on every one and on every day,
- * the cloud, and a trash can. Documents and recordings among them are rows with their full name.
+ * the cloud, and a trash can. A document shows its first page, what it is, and its name below; recordings
+ * are rows. A day folds away with the arrow next to its name.
  * For a ListView; rows are made as they scroll in, so thousands are fine.
  */
 class PhotoGrid(private val act: Activity, private val page: Page) : BaseAdapter() {
@@ -37,6 +38,9 @@ class PhotoGrid(private val act: Activity, private val page: Page) : BaseAdapter
     /** The head of a day, the pictures next to each other in one row, or one file with its place in the card ([shape]). */
     private class Line(val day: String?, val files: List<Stock.Item>, val shape: Int = -1)
     private var byDay = false
+    /** The days and parts that are folded away. */
+    private val folded = HashSet<String>()
+    private var last: () -> Unit = {}
 
     private val kit = Kit(act)
     private fun dp(v: Int) = kit.dp(v)
@@ -49,20 +53,27 @@ class PhotoGrid(private val act: Activity, private val page: Page) : BaseAdapter
     /**
      * [l] in the order it is shown. [days]: with a head for every day, for a list that is sorted by date.
      * Pictures come first, in every day or, without days, as a part of their own; the part that takes the most
-     * storage on top. Gives back the files in the order they stand on the screen.
+     * storage on top. With [audioLast] recordings are not among the days, but a part of their own at the end.
+     * Gives back the files in the order they stand on the screen, those that are folded away too.
      */
-    fun show(l: List<Stock.Item>, days: Boolean, whenEmpty: String = "Nothing here"): List<Stock.Item> {
+    fun show(all: List<Stock.Item>, days: Boolean, whenEmpty: String = "Nothing here", audioLast: Boolean = false): List<Stock.Item> {
+        last = { show(all, days, whenEmpty, audioLast) }
         empty = whenEmpty
         byDay = days
+        val (l, sounds) = if (audioLast) all.partition { !sound(it) } else all to emptyList()
         val out = ArrayList<Line>(l.size / columns + 8)
-        fun rows(part: List<Stock.Item>) {
+        val order = ArrayList<Stock.Item>(all.size)
+        fun rows(head: String?, part: List<Stock.Item>) {
             val (pics, others) = part.partition(::picture)
+            order.addAll(pics)
+            order.addAll(others)
+            if (head != null && head in folded) return
             for (i in pics.indices step columns) out.add(Line(null, pics.subList(i, minOf(i + columns, pics.size))))
             others.forEachIndexed { i, f -> out.add(Line(null, listOf(f), (if (i == 0) 1 else 0) or (if (i == others.size - 1) 2 else 0))) }
         }
         if (!days) {
             val parts = l.groupBy { if (picture(it)) "Photos and videos" else if (sound(it)) "Audio" else "Documents" }.entries.sortedByDescending { (_, x) -> x.sumOf { it.size } }
-            for ((name, x) in parts) { if (parts.size > 1) out.add(Line(name, x)); rows(x) }
+            for ((name, x) in parts) { val head = name.takeIf { parts.size > 1 || sounds.isNotEmpty() }; if (head != null) out.add(Line(head, x)); rows(head, x) }
         } else {
             var from = 0
             while (from < l.size) {
@@ -70,14 +81,16 @@ class PhotoGrid(private val act: Activity, private val page: Page) : BaseAdapter
                 var to = from + 1
                 while (to < l.size && l[to].modified in start until end) to++
                 val part = l.subList(from, to)
-                out.add(Line(name(l[from].modified, start), part))
-                rows(part)
+                val head = name(l[from].modified, start)
+                out.add(Line(head, part))
+                rows(head, part)
                 from = to
             }
         }
+        if (sounds.isNotEmpty()) { out.add(Line(AUDIO, sounds)); rows(AUDIO, sounds) }
         lines = out
         notifyDataSetChanged()
-        return out.filter { it.day == null }.flatMap { it.files }
+        return order
     }
 
     private fun sound(f: Stock.Item) = f.kind in Sign.SOUND || f.kind in Audio.KINDS
@@ -125,18 +138,29 @@ class PhotoGrid(private val act: Activity, private val page: Page) : BaseAdapter
     /** "Today" with a check box for all of that day. */
     private inner class Head {
         private val title = kit.text("", 12.5f, weight = 700)
+        private val arrow = kit.icon(R.drawable.ic_down, Ui.MUTED, 16)
+        private val name = kit.across().apply { addView(title); addView(FrameLayout(act).apply { addView(arrow) }, LinearLayout.LayoutParams(dp(32), dp(32))); minimumHeight = dp(44); isFocusable = true }
         private val check = CheckDot(act)
         private val hit = FrameLayout(act).apply { addView(check, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER)) }
         val root: LinearLayout = kit.across().apply {
             setPadding(dp(SIDE + 4), dp(6), dp(SIDE - 8), 0)
-            addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(name, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(hit, LinearLayout.LayoutParams(dp(44), dp(44)))
         }
 
         init { root.tag = this }
 
         fun show(l: Line) {
-            title.text = l.day
+            val day = l.day ?: return
+            title.text = if (day == AUDIO) "$day · ${kit.fmt(l.files.size)}" else day
+            arrow.animate().cancel()
+            arrow.rotation = if (day in folded) -90f else 0f
+            name.contentDescription = (if (day in folded) "Open " else "Fold ") + day
+            name.setOnClickListener {
+                val close = folded.add(day)
+                if (!close) folded.remove(day)
+                arrow.animate().rotation(if (close) -90f else 0f).setDuration(160).withEndAction { last() }.start()
+            }
             val can = l.files.filter { Cloud.canTick(act, it) }
             hit.visibility = if (can.isEmpty()) View.INVISIBLE else View.VISIBLE
             check.checked = can.isNotEmpty() && can.all(page::ticked)
@@ -194,19 +218,23 @@ class PhotoGrid(private val act: Activity, private val page: Page) : BaseAdapter
         init { root.tag = this }
     }
 
-    /** One picture. A file that has none shows what it is and its name. */
+    /** One picture. A document has a small label with its kind, and its name and size below. */
     private inner class Tile {
-        val root = SquareFrame(act).apply { clipToOutline = true; background = Ui.shape(act, Ui.THUMB, 12) }
+        private val face = SquareFrame(act).apply { clipToOutline = true; background = Ui.shape(act, Ui.THUMB, 12) }
+        /** What is seen while there is no picture. */
         private val sign = ImageView(act)
-        private val type = kit.text("", 11f, Color.WHITE, 700).apply { setPadding(dp(7), dp(3), dp(7), dp(3)) }
-        private val name = kit.text("", 11f, Ui.INK).apply { gravity = Gravity.CENTER; maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
+        private val type = kit.text("", 10f, Color.WHITE, 700).apply { setPadding(dp(5), dp(2), dp(5), dp(2)); includeFontPadding = false; setSingleLine(true) }
+        private val name = kit.text("", 11f, Ui.INK).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
+        private val size = kit.text("", 10.5f, Ui.MUTED).apply { setSingleLine(true) }
+        val root: LinearLayout = kit.column().apply {
+            addView(face, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(name, kit.lp(l = 2, t = 4, r = 2))
+            addView(size, kit.lp(l = 2, r = 2, b = 4))
+        }
         private val pic = ImageView(act).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         private val note = kit.text("", 11f, Color.WHITE, 700).apply { background = Ui.shape(act, 0x8C080A19.toInt(), 7); setPadding(dp(6), dp(2), dp(6), dp(2)); setSingleLine(true); ellipsize = TextUtils.TruncateAt.END }
         /** Dark behind the white buttons, on a white picture too. */
         private val shade = View(act).apply { background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0x73080A19, 0x00080A19)) }
-        /** The name of a document over the look at its first page. */
-        private val title = kit.text("", 10.5f, Color.WHITE, 700).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END; setPadding(dp(8), 0, dp(8), 0); visibility = View.GONE }
-        private val inside = kit.column()
         private val check = CheckDot(act, onPicture = true)
         private val hit = FrameLayout(act)
         private val cloud = CloudMark(act, onPicture = true)
@@ -217,21 +245,15 @@ class PhotoGrid(private val act: Activity, private val page: Page) : BaseAdapter
         init {
             val match = ViewGroup.LayoutParams.MATCH_PARENT
             val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
-            root.addView(inside.apply {
-                gravity = Gravity.CENTER
-                setPadding(dp(8), dp(22), dp(8), dp(34))
-                addView(sign, LinearLayout.LayoutParams(dp(26), dp(26)))
-                addView(type, LinearLayout.LayoutParams(wrap, wrap))
-                addView(name, LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(5) })
-            }, FrameLayout.LayoutParams(match, match))
-            root.addView(pic, FrameLayout.LayoutParams(match, match))
-            root.addView(shade, FrameLayout.LayoutParams(match, dp(50), Gravity.BOTTOM))
-            root.addView(title, FrameLayout.LayoutParams(match, wrap, Gravity.BOTTOM).apply { bottomMargin = dp(36) })
-            root.addView(note, FrameLayout.LayoutParams(wrap, wrap, Gravity.TOP or Gravity.END).apply { setMargins(dp(36), dp(7), dp(6), 0) })
+            face.addView(sign, FrameLayout.LayoutParams(dp(30), dp(30), Gravity.CENTER).apply { bottomMargin = dp(8) })
+            face.addView(pic, FrameLayout.LayoutParams(match, match))
+            face.addView(shade, FrameLayout.LayoutParams(match, dp(50), Gravity.BOTTOM))
+            face.addView(note, FrameLayout.LayoutParams(wrap, wrap, Gravity.TOP or Gravity.END).apply { setMargins(dp(36), dp(7), dp(6), 0) })
+            face.addView(type, FrameLayout.LayoutParams(wrap, wrap, Gravity.TOP or Gravity.END).apply { setMargins(dp(36), dp(8), dp(7), 0) })
             hit.addView(check, FrameLayout.LayoutParams(wrap, wrap, Gravity.TOP or Gravity.START).apply { setMargins(dp(7), dp(7), 0, 0) })
-            root.addView(hit, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP or Gravity.START))
-            root.addView(cloud, FrameLayout.LayoutParams(dp(40), dp(38), Gravity.BOTTOM or Gravity.START))
-            root.addView(bin, FrameLayout.LayoutParams(dp(40), dp(38), Gravity.BOTTOM or Gravity.END))
+            face.addView(hit, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP or Gravity.START))
+            face.addView(cloud, FrameLayout.LayoutParams(dp(40), dp(38), Gravity.BOTTOM or Gravity.START))
+            face.addView(bin, FrameLayout.LayoutParams(dp(40), dp(38), Gravity.BOTTOM or Gravity.END))
         }
 
         fun show(f: Stock.Item?) {
@@ -239,8 +261,8 @@ class PhotoGrid(private val act: Activity, private val page: Page) : BaseAdapter
             if (f == null) { key = null; pic.tag = null; pic.setImageDrawable(null); return }
             val k = f.cloud?.id ?: f.path
             val same = k == key
-            if (!same) { key = k; face(f) } // the same picture again: only its buttons changed
-            note.text = page.note(f)
+            if (!same) { key = k; look(f) } // the same picture again: only its buttons changed
+            note.text = if (type.visibility == View.VISIBLE) "" else page.note(f) // the size of a document stands below it
             note.visibility = if (note.text.isEmpty()) View.GONE else View.VISIBLE
             val on = page.ticked(f)
             shrink(on, same)
@@ -264,37 +286,32 @@ class PhotoGrid(private val act: Activity, private val page: Page) : BaseAdapter
 
         /** A ticked picture lies a little smaller on a soft ground. */
         private fun shrink(on: Boolean, move: Boolean) {
-            shade.visibility = if (on && title.visibility != View.VISIBLE) View.GONE else View.VISIBLE
+            shade.visibility = if (on) View.GONE else View.VISIBLE
             if (on == small && move) return
             small = on
-            root.background = Ui.shape(act, if (on) Ui.SOFT else Ui.THUMB, 12)
+            face.background = Ui.shape(act, if (on) Ui.SOFT else Ui.THUMB, 12)
             val to = if (on) .84f else 1f
-            for (v in listOf(pic, inside)) {
+            for (v in listOf(pic, sign)) {
                 v.animate().cancel()
                 if (move) v.animate().scaleX(to).scaleY(to).setDuration(220).setInterpolator(EASE).start() else { v.scaleX = to; v.scaleY = to }
             }
         }
 
-        private fun face(f: Stock.Item) {
+        private fun look(f: Stock.Item) {
             val video = Thumbs.isVideo(f.path)
             val image = Thumbs.isImage(f.path)
-            sign.visibility = if (image) View.VISIBLE else View.GONE
-            sign.setImageResource(R.drawable.ic_photo)
-            sign.setColorFilter(Ui.MUTED)
-            type.visibility = if (image || video) View.GONE else View.VISIBLE
-            val doc = document(f)
-            val e = if (!doc) f.file.extension else if (f.cloud != null) FileType.ending(f.name) else FileSign.ending(f.file) { key = null; notifyDataSetChanged() }
+            val doc = !image && !video
+            val e = if (!doc) "" else if (!document(f)) f.file.extension else if (f.cloud != null) FileType.ending(f.name) else FileSign.ending(f.file) { key = null; notifyDataSetChanged() }
+            val color = Groups.typeColor(FileGroups.docType(e))
+            sign.setImageResource(if (doc) R.drawable.ic_doc else R.drawable.ic_photo)
+            sign.setColorFilter(if (doc) color else Ui.MUTED)
+            sign.visibility = if (video) View.GONE else View.VISIBLE
+            for (v in listOf(type, name, size)) v.visibility = if (doc) View.VISIBLE else View.GONE
             type.text = e.uppercase(Locale.ROOT).ifEmpty { "FILE" }.take(5)
-            type.background = Ui.shape(act, Groups.typeColor(FileGroups.docType(e)), 7)
-            name.visibility = if (image || video) View.GONE else View.VISIBLE
+            type.background = Ui.shape(act, color, 6)
             name.text = f.name
-            title.text = "${e.uppercase(Locale.ROOT).take(5)}  ${f.name}".trim()
-            title.visibility = View.GONE
-            shade.layoutParams = shade.layoutParams.apply { height = dp(if (doc) 92 else 50) }
-            val ready = { there: Boolean ->
-                pic.visibility = if (there || video) View.VISIBLE else View.INVISIBLE // a video has its play mark, with or without a picture
-                title.visibility = if (there && doc) View.VISIBLE else View.GONE
-            }
+            size.text = Ui.size(f.size)
+            val ready = { there: Boolean -> pic.visibility = if (there || video) View.VISIBLE else View.INVISIBLE } // a video has its play mark, with or without a picture
             if (f.cloud != null) Cloud.into(act, pic, f.cloud, ready) else Thumbs.into(act, pic, f.path, f.id, px, ready)
         }
     }
@@ -302,5 +319,7 @@ class PhotoGrid(private val act: Activity, private val page: Page) : BaseAdapter
     companion object {
         private const val SIDE = 16
         private const val GAP = 2
+        /** The part with the recordings, at the end. */
+        private const val AUDIO = "Audio"
     }
 }

@@ -14,7 +14,7 @@ import java.io.File
 import java.util.concurrent.Executors
 
 /** The dark bar near the bottom with a short message and Undo, for the pages outside the main screen. */
-class Snack(from: Activity, root: FrameLayout, bottom: Int) {
+class Snack(from: Activity, private val root: FrameLayout, private val bottom: Int) {
     private val kit = Kit(from)
     private val main = Handler(Looper.getMainLooper())
     private val hide = Runnable { box.visibility = View.GONE }
@@ -35,6 +35,9 @@ class Snack(from: Activity, root: FrameLayout, bottom: Int) {
     }
 
     fun show(msg: String, undo: (() -> Unit)? = null) {
+        // Above the panel of the cloud, when that is there.
+        val more = if (root.findViewWithTag<View>(CloudPanel.TAG)?.visibility == View.VISIBLE) CloudPanel.HIGH else 0
+        box.layoutParams = (box.layoutParams as FrameLayout.LayoutParams).apply { bottomMargin = kit.dp(bottom + more) }
         text.text = msg
         link.visibility = if (undo == null) View.GONE else View.VISIBLE
         link.setOnClickListener { main.removeCallbacks(hide); box.visibility = View.GONE; undo?.invoke() }
@@ -86,10 +89,13 @@ class Bin(private val from: Activity, val snack: Snack) {
     private fun trash(can: List<Stock.Item>, what: String, gone: (Engine.Batch) -> Unit, back: (Set<String>) -> Unit) {
         val app = from.applicationContext
         val batch = java.util.concurrent.atomic.AtomicReference<Engine.Batch?>()
+        val paths = can.mapTo(HashSet()) { it.path }
+        leaving.addAll(paths)
         gone(Engine.Batch(can.size, 0, can.sumOf { it.size }, can.map { Engine.TrashItem(it.path, it.file, it.kind, Engine.dayStamp()) }))
         val camera = if (can.size > 1) can.count { it.camera } else 0
         snack.show((if (can.size == 1) "Moved to Trash" else "${Ui.count(can.size, "file")} moved to Trash") + if (camera > 0) ", with ${Ui.count(camera, "camera file")}" else "") {
-            back(can.mapTo(HashSet()) { it.path })
+            leaving.removeAll(paths)
+            back(paths)
             work({
                 val b = batch.get()
                 if (b != null) Engine.restoreItems(app, b.items, keep = false)
@@ -99,7 +105,7 @@ class Bin(private val from: Activity, val snack: Snack) {
                 snack.show(if (on.isEmpty()) "It could not be put back. It is in the Trash." else if (on.size == can.size) "Restored" else "${Ui.count(on.size, "file")} restored, the others are in the Trash")
             }
         }
-        work({ Engine.moveChosen(app, can.map { it.file to it.kind }, what).also(batch::set) }) { b ->
+        work({ try { Engine.moveChosen(app, can.map { it.file to it.kind }, what).also(batch::set) } finally { leaving.removeAll(paths) } }) { b ->
             if (b.moved == can.size) return@work
             back(can.filter { it.path !in b.paths && it.file.isFile }.mapTo(HashSet()) { it.path })
             snack.show(if (b.moved > 0) "${Ui.count(b.moved, "file")} moved to Trash, ${can.size - b.moved} could not be" else if (can.size == 1) "This file could not be moved" else "These files could not be moved")
@@ -148,6 +154,11 @@ class Bin(private val from: Activity, val snack: Snack) {
             return before.mapNotNull { here[path(it)] ?: it.takeIf { x -> path(x) in back } } + now.filter { path(it) !in old }
         }
 
+        /** Files on their way to the Trash: a list that is read meanwhile still has them. */
+        private val leaving: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+        /** Belongs into a list of the phone's files: it did not go to the cloud, and is not on its way to the Trash. */
+        fun here(path: String) = path !in leaving && Cloud.far(path) == null
+
         /** Everything that moves files goes one after the other. */
         val queue: java.util.concurrent.ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "bin").apply { isDaemon = true } }
         /** The bar and the bin for a page with buttons at its bottom. */
@@ -177,6 +188,8 @@ class PickBar(private val from: Activity, /** Asked for at the first tap: made e
     private val bin: Bin get() = bins()
     private val kit = Kit(from)
     private val pills = PillBar(kit)
+    private val panel: CloudPanel = CloudPanel(from) { room() }
+    private val live = Live(from, busy = { Cloud.running || bin.busy }) { page.reload() }
     private val say = { m: String -> android.widget.Toast.makeText(from, m, android.widget.Toast.LENGTH_LONG).show() }
 
     init { Cloud.follow(this, from, page::paint, page::reload) }
@@ -188,9 +201,17 @@ class PickBar(private val from: Activity, /** Asked for at the first tap: made e
         fitsSystemWindows = true
         val match = ViewGroup.LayoutParams.MATCH_PARENT
         addView(content, LayoutParams(match, match))
-        addView(pills.view, LayoutParams(match, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+        addView(kit.column().apply { clipChildren = false; addView(pills.view); addView(panel.view) }, LayoutParams(match, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         return this
     }
+
+    /** While the page is on screen, what changes on the phone changes its list. */
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility == View.VISIBLE) live.start() else live.stop()
+    }
+
+    private fun room() { kit.room(this, pills.view.visibility == View.VISIBLE, panel.up) }
 
     private fun ready(go: () -> Unit) {
         val wait = page.wait()
@@ -202,11 +223,10 @@ class PickBar(private val from: Activity, /** Asked for at the first tap: made e
         val can = l.filter { !it.stays }
         val out = ArrayList<Pill>()
         if (Cloud.offers(from, l)) out.add(Pill(Cloud.label(l), R.drawable.ic_cloud) { picked().let { Cloud.send(from, it, say) } })
-        else if (l.any { it.cloud != null }) out.add(Pill(Cloud.backLabel(l), R.drawable.ic_phone) { Cloud.restore(from, picked().mapNotNull { it.cloud }, say) })
         if (can.isNotEmpty()) out.add(Pill("Delete · ${kit.fmt(can.size)}", R.drawable.ic_trash, red = true, hold = { ready { bin.forever(picked(), what(), { page.gone(it.paths) }) } }) {
             ready { bin.delete(picked(), what(), { page.gone(it.paths) }, page::back) }
         })
         pills.show(out)
-        kit.room(this, out.isNotEmpty())
+        room()
     }
 }

@@ -23,8 +23,7 @@ import java.util.Locale
  * Audio files found by the audio scan (no AI): call recordings with number, name, call time
  * and length, voice notes, music and the rest. Play them here, see details, tick and remove.
  * Call recordings open as one folder per contact (most recordings on top); a folder shows that
- * person's recordings with their details, and can be saved as a CSV file. Files that are only in the
- * cloud are listed too, with a green cloud.
+ * person's recordings with their details, and can be saved as a CSV file.
  */
 class AudioActivity : Activity(), PickBar.Page {
 
@@ -34,9 +33,6 @@ class AudioActivity : Activity(), PickBar.Page {
 
     private var all: List<Audio.Clip> = emptyList()
     private var shown: List<Audio.Clip> = emptyList()
-    /** The paths in [shown] that are only in the cloud. [all] never has them, so nothing here can delete them. */
-    private var far: Set<String> = emptySet()
-    private fun here() = shown.filter { it.path !in far }
     private val selected = HashSet<String>()
     private var kinds: List<String?> = listOf(null)
     private var wantKind: String? = null
@@ -73,18 +69,15 @@ class AudioActivity : Activity(), PickBar.Page {
     private class Person(val row: Kit.Row, val letter: TextView, val size: TextView, val check: CheckDot, val tick: View)
 
     /** All call recordings of one contact (or one number when the name is not known). */
-    class Folder(val key: String, val clips: List<Audio.Clip>, val far: List<Audio.Clip>) {
-        private val both = clips + far
-        val name: String = both.firstNotNullOfOrNull { it.contact } ?: both.firstNotNullOfOrNull { it.number } ?: key
-        val numbers: List<String> = both.mapNotNull { it.number }.distinct()
+    class Folder(val key: String, val clips: List<Audio.Clip>) {
+        val name: String = clips.firstNotNullOfOrNull { it.contact } ?: clips.firstNotNullOfOrNull { it.number } ?: key
+        val numbers: List<String> = clips.mapNotNull { it.number }.distinct()
         val totalMs: Long = clips.sumOf { it.durationMs }
         val bytes: Long = clips.sumOf { it.size }
-        /** With the cloud: a folder keeps its place when its files go there. */
-        val all: Long = both.sumOf { it.size }
-        val last: Long = both.maxOf { it.at }
-        val first: Long = both.minOf { it.at }
-        val incoming: Int = both.count { it.direction == "Incoming" }
-        val outgoing: Int = both.count { it.direction == "Outgoing" }
+        val last: Long = clips.maxOf { it.at }
+        val first: Long = clips.minOf { it.at }
+        val incoming: Int = clips.count { it.direction == "Incoming" }
+        val outgoing: Int = clips.count { it.direction == "Outgoing" }
     }
 
     private val clipSorts = listOf(
@@ -152,7 +145,7 @@ class AudioActivity : Activity(), PickBar.Page {
         folderInfo = kit.text("", 12.5f).also { folderBar.addView(it) }
         folderBar.addView(kit.link("Save details (CSV)") { saveCsv() })
         allClips = CheckDot(this)
-        allClipsRow = kit.selectAll(allClips) { tickAll(here().map { it.path }) }
+        allClipsRow = kit.selectAll(allClips) { tickAll(shown.map { it.path }) }
         clipsTop.addView(allClipsRow)
         list = CardList(kit, { FileRow(kit, it) }, ::bind)
         list.header(clipsTop)
@@ -221,11 +214,11 @@ class AudioActivity : Activity(), PickBar.Page {
 
     /** One folder per contact; a number seen with a name anywhere goes into that name's folder. */
     private fun buildFolders() {
-        val calls = Cloud.with(all, Cloud.away.clips) { it.path }.filter { it.kind == "call_recording" }
+        val calls = all.filter { it.kind == "call_recording" }
         val nameOf = HashMap<String, String>()
         for (c in calls) if (c.number != null && c.contact != null) nameOf.putIfAbsent(c.number, c.contact)
         folders = calls.groupBy { c -> c.contact ?: c.number?.let { nameOf[it] ?: it } ?: "Unknown caller" }
-            .map { (k, v) -> v.sortedByDescending { it.at }.partition { it.path !in far }.let { (here, away) -> Folder(k, here, away) } }
+            .map { (k, v) -> Folder(k, v.sortedByDescending { it.at }) }
     }
 
     private fun sortClips(l: List<Audio.Clip>): List<Audio.Clip> = when (sortMode) {
@@ -241,18 +234,18 @@ class AudioActivity : Activity(), PickBar.Page {
 
     /** By storage: the contact whose recordings take the most space on top. */
     private fun sortFolders(l: List<Folder>): List<Folder> = when (folderSort) {
-        1 -> l.sortedWith(compareBy<Folder> { it.all }.thenBy { it.name.lowercase(Locale.ROOT) })
+        1 -> l.sortedWith(compareBy<Folder> { it.bytes }.thenBy { it.name.lowercase(Locale.ROOT) })
         2 -> l.sortedByDescending { it.totalMs }
         3 -> l.sortedByDescending { it.last }
         4 -> l.sortedBy { it.name.lowercase(Locale.ROOT) }
-        else -> l.sortedWith(compareByDescending<Folder> { it.all }.thenBy { it.name.lowercase(Locale.ROOT) })
+        else -> l.sortedWith(compareByDescending<Folder> { it.bytes }.thenBy { it.name.lowercase(Locale.ROOT) })
     }
 
     private fun folderText(f: Folder): String {
         val sb = StringBuilder()
         if (f.numbers.isNotEmpty() && f.numbers != listOf(f.name)) sb.append("Number: ").append(f.numbers.joinToString(", ")).append('\n')
-        sb.append(Cloud.count(f.clips.size, f.far.size, "recording"))
-        if (f.clips.isNotEmpty()) sb.append("  •  ").append(Audio.duration(f.totalMs)).append(" total  •  ").append(mb(f.bytes))
+        sb.append(Ui.count(f.clips.size, "recording"))
+        sb.append("  •  ").append(Audio.duration(f.totalMs)).append(" total  •  ").append(mb(f.bytes))
         sb.append('\n')
         if (f.incoming + f.outgoing > 0) sb.append("${f.incoming} incoming, ${f.outgoing} outgoing\n")
         sb.append("First call: ").append(whenText(f.first)).append('\n')
@@ -294,17 +287,16 @@ class AudioActivity : Activity(), PickBar.Page {
     // ------------------------------------------------------------- data
 
     private fun load() {
-        say("Scanning audio…")
+        if (all.isEmpty()) say("Scanning audio…")
         Thread {
             val r = try { Audio.scan(this) } catch (e: Exception) { Audio.Result(emptyList()) }
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
                 say(null)
                 all = r.clips
-                selected.retainAll((all + Cloud.away.clips).mapTo(HashSet()) { it.path })
-                val away = Cloud.away.clips.mapTo(HashSet()) { it.kind }
+                selected.retainAll(all.mapTo(HashSet()) { it.path })
                 // Only kinds with files, the most storage first; the one that was opened stays even when it is empty now.
-                val ordered = Audio.KINDS.keys.filter { !r.byKind[it].isNullOrEmpty() || it in away || it == wantKind }.sortedByDescending { k -> r.byKind[k]?.sumOf { it.size } ?: 0L }
+                val ordered = Audio.KINDS.keys.filter { !r.byKind[it].isNullOrEmpty() || it == wantKind }.sortedByDescending { k -> r.byKind[k]?.sumOf { it.size } ?: 0L }
                 kinds = listOf<String?>(null) + ordered
                 kindOf.set(listOf("All audio") + ordered.map { k -> "${Audio.KINDS[k]} · ${Ui.size(r.byKind[k]?.sumOf { it.size } ?: 0L)}" }, kinds.indexOf(wantKind).coerceAtLeast(0))
                 applyFilter()
@@ -319,9 +311,7 @@ class AudioActivity : Activity(), PickBar.Page {
 
     private fun applyFilter() {
         val q = find.text.trim().lowercase(Locale.ROOT)
-        val away = Cloud.away.clips
-        far = away.mapTo(HashSet()) { it.path }
-        all = all.filter { it.path !in far }
+        all = all.filter { Bin.here(it.path) }
         buildFolders()
         if (folders.none { it.key == folder }) folder = null
         if (inFolderList) order.set(folderSorts, folderSort) else order.set(clipSorts, sortMode)
@@ -329,9 +319,9 @@ class AudioActivity : Activity(), PickBar.Page {
         shownFolders = if (inFolderList) sortFolders(folders.filter { f ->
             q.isEmpty() || f.name.lowercase(Locale.ROOT).contains(q) || f.numbers.any { it.contains(q) }
         }) else emptyList()
-        shown = sortClips(Cloud.with(all, away) { it.path }.filter { c ->
+        shown = sortClips(all.filter { c ->
             (wantKind == null || c.kind == wantKind) &&
-                (open == null || c in open.clips || c in open.far) &&
+                (open == null || c in open.clips) &&
                 (q.isEmpty() || c.name.lowercase(Locale.ROOT).contains(q) ||
                     (c.contact?.lowercase(Locale.ROOT)?.contains(q) ?: false) || (c.number?.contains(q) ?: false))
         })
@@ -358,8 +348,7 @@ class AudioActivity : Activity(), PickBar.Page {
         selectionChanged()
     }
 
-    /** Also those in the cloud: they can be moved back. */
-    private fun selectedClips() = Cloud.with(all, Cloud.away.clips) { it.path }.filter { it.path in selected }
+    private fun selectedClips() = all.filter { it.path in selected }
 
     private fun inNameFolder(c: Audio.Clip, f: Folder) = java.io.File(c.path).parentFile?.name == Audio.folderName(f.key)
 
@@ -413,10 +402,7 @@ class AudioActivity : Activity(), PickBar.Page {
         bin.delete(listOf(Stock.ofClip(c)), Audio.KINDS[c.kind] ?: "Audio", { gone(it.paths) }, ::back)
     }
 
-    private fun item(c: Audio.Clip) = Stock.ofClip(c, cloud = Cloud.far(c.path))
-
-    /** Plays a file from the cloud on the whole screen. */
-    private fun view(c: Audio.Clip) = ViewerActivity.open(this, listOf(item(c)), 0, Audio.KINDS[c.kind] ?: "Audio", listen = true)
+    private fun item(c: Audio.Clip) = Stock.ofClip(c)
 
     private fun toggle(c: Audio.Clip) {
         if (!selected.remove(c.path)) selected.add(c.path)
@@ -440,10 +426,9 @@ class AudioActivity : Activity(), PickBar.Page {
     override fun reload() = load()
 
     private fun selectionChanged() {
-        val here = here()
-        meta.show(Ui.size(here.sumOf { it.size }) to kit.filesText(here.size, shown.size - here.size))
-        allClips.checked = here.isNotEmpty() && here.all { it.path in selected }
-        allClipsRow.visibility = if (here.size > 1) View.VISIBLE else View.GONE
+        meta.show(Ui.size(shown.sumOf { it.size }) to Ui.count(shown.size, "file"))
+        allClips.checked = shown.isNotEmpty() && shown.all { it.path in selected }
+        allClipsRow.visibility = if (shown.size > 1) View.VISIBLE else View.GONE
         val calls = shownFolders.flatMap { it.clips }
         allPeople.checked = calls.isNotEmpty() && calls.all { it.path in selected }
         allPeopleRow.visibility = if (calls.size > 1) View.VISIBLE else View.GONE
@@ -455,7 +440,6 @@ class AudioActivity : Activity(), PickBar.Page {
     // ------------------------------------------------------------ playback
 
     private fun play(c: Audio.Clip) {
-        if (c.path in far) return view(c)
         if (playing == c.path) { stop(); return }
         stop()
         try {
@@ -496,7 +480,7 @@ class AudioActivity : Activity(), PickBar.Page {
             if (c.direction != null) sb.append("Call: ").append(c.direction).append('\n')
             sb.append("Call time: ").append(if (c.callAt > 0) whenText(c.callAt) else "(not in the file name)").append('\n')
         }
-        if (c.path in far) sb.append("In the cloud\n") else sb.append("Length: ").append(Audio.duration(c.durationMs)).append('\n')
+        sb.append("Length: ").append(Audio.duration(c.durationMs)).append('\n')
         sb.append("Size: ").append(mb(c.size)).append('\n')
         sb.append("Format: ").append(c.ext.uppercase(Locale.ROOT)).append(if (c.mime.isNotBlank()) " (${c.mime})" else "").append('\n')
         sb.append("Kind: ").append(Audio.KINDS[c.kind]).append('\n')
@@ -507,7 +491,7 @@ class AudioActivity : Activity(), PickBar.Page {
             .setMessage(sb.toString())
             .setPositiveButton(if (playing == c.path) "Stop" else "Play") { _, _ -> play(c) }
             .setNegativeButton("Close", null)
-            .apply { if (c.path !in far) setNeutralButton("Open in player") { _, _ -> openExternal(c) } }
+            .setNeutralButton("Open in player") { _, _ -> openExternal(c) }
             .show()
     }
 
@@ -527,8 +511,7 @@ class AudioActivity : Activity(), PickBar.Page {
     // ------------------------------------------------------------- list
 
     private fun bind(h: FileRow, c: Audio.Clip) {
-        val away = c.path in far
-        h.swipe.bind(c.path, c.title, Cloud.button(this, item(c)), if (away || FileGroups.onCard(c.path)) null else ({ remove(c) }))
+        h.swipe.bind(c.path, c.title, Cloud.button(this, item(c)), if (FileGroups.onCard(c.path)) null else ({ remove(c) }))
         h.root.setOnClickListener { play(c) }
         h.root.setOnLongClickListener { details(c); true }
         h.check.checked = c.path in selected
@@ -538,7 +521,7 @@ class AudioActivity : Activity(), PickBar.Page {
         h.sign.icon(if (on) R.drawable.ic_audio else R.drawable.ic_play, if (on) Ui.ON_ACCENT else Ui.AUDIO, if (on) Ui.ACCENT else Ui.tint(Ui.AUDIO))
         h.sign.contentDescription = if (on) "Stop" else "Play"
         h.name.text = c.title
-        h.sub.text = kit.lead(mb(c.size), if (away) "in the cloud" else Audio.duration(c.durationMs), whenText(c.at), c.ext.uppercase(Locale.ROOT))
+        h.sub.text = kit.lead(mb(c.size), Audio.duration(c.durationMs), whenText(c.at), c.ext.uppercase(Locale.ROOT))
         h.more(
             if (c.kind == "call_recording") listOfNotNull(c.direction, c.number?.takeIf { c.contact != null }).joinToString(" · ")
             else "${Audio.KINDS[c.kind]} · ${File(c.path).parentFile?.name ?: ""}",
@@ -563,7 +546,7 @@ class AudioActivity : Activity(), PickBar.Page {
     private fun bindPerson(h: Person, f: Folder) {
         h.letter.text = f.name.firstOrNull { it.isLetter() }?.uppercase() ?: "#"
         h.row.title.text = f.name
-        h.row.sub.text = listOfNotNull(Cloud.count(f.clips.size, f.far.size, "recording"), if (f.clips.isEmpty()) null else Audio.duration(f.totalMs), "last ${kit.day(f.last)}").joinToString(" · ")
+        h.row.sub.text = listOfNotNull(Ui.count(f.clips.size, "recording"), Audio.duration(f.totalMs), "last ${kit.day(f.last)}").joinToString(" · ")
         h.size.text = mb(f.bytes)
         h.check.checked = f.clips.isNotEmpty() && f.clips.all { it.path in selected }
         h.tick.visibility = if (f.clips.isEmpty()) View.INVISIBLE else View.VISIBLE

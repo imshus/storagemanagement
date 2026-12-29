@@ -13,6 +13,8 @@ class AlarmReceiver : BroadcastReceiver() {
         val pm = ctx.getSystemService(PowerManager::class.java)
         val km = ctx.getSystemService(KeyguardManager::class.java)
         CleanLog.add("ALARM fired. screenOn=${pm.isInteractive} locked=${km.isKeyguardLocked}")
-        Cleaner.start(ctx, late = RunTimes.missed(Scheduler.nextAt(ctx), System.currentTimeMillis()))
+        val late = RunTimes.missed(Scheduler.nextAt(ctx), System.currentTimeMillis())
+        if (late) ctx.getSharedPreferences("clean", Context.MODE_PRIVATE).edit().putBoolean("strong_alarm", true).apply()
+        Cleaner.start(ctx, late)
     }
 }

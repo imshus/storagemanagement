@@ -55,7 +55,7 @@ class GroupRow(private val kit: Kit, card: LinearLayout) {
     }
 }
 
-/** One part of a wheel as categories, the biggest first. A category opens its files. */
+/** One part of the storage as categories, the biggest first. A category opens its files. */
 class GroupsTab(private val host: MainActivity) : Kit(host), Tab {
     private var key = Stock.PHOTOS
     private var mode = Groups.KIND
@@ -99,8 +99,8 @@ class GroupsTab(private val host: MainActivity) : Kit(host), Tab {
         val s = host.snap?.takeIf { it.files.isNotEmpty() }
         val l = if (s == null) emptyList() else Groups.of(s, key, mode)
         val own = l.filter { !it.card }
-        val n = own.sumOf { it.items.size + it.away.size }
-        meta = if (s == null) null else Ui.size(own.sumOf { it.bytes }) to filesText(own.sumOf { it.items.size }, own.sumOf { it.away.size })
+        val n = own.sumOf { it.items.size }
+        meta = if (s == null) null else Ui.size(own.sumOf { it.bytes }) to Ui.count(n, "file")
         everything.text = "Show all ${Ui.count(n, "file")}"
         everything.visibility = if (n == 0) View.GONE else View.VISIBLE
         max = maxOf(1L, own.maxOfOrNull { it.bytes } ?: 1L)
@@ -111,9 +111,9 @@ class GroupsTab(private val host: MainActivity) : Kit(host), Tab {
 
     private fun bind(h: GroupRow, g: Groups.Group) = h.show(
         g.icon, g.color, g.name,
-        Cloud.count(g.items.size, g.away.size) + if (g.id == "${Groups.KIND}:${Rules.CAMERA}") " · only deleted by you" else if (g.card) " · not part of the phone's storage" else "",
+        Ui.count(g.items.size, "file") + if (g.id == "${Groups.KIND}:${Rules.CAMERA}") " · only deleted by you" else if (g.card) " · not part of the phone's storage" else "",
         g.bytes, if (g.card) null else g.bytes.toDouble() / max,
-        Cloud.button(host, g.items, g.away) { host.toast(it) },
+        Cloud.button(host, g.items) { host.toast(it) },
         if (g.items.all { it.camera || it.card }) null else ({ host.askMove(g.items, Stock.fullName(key), all = true, name = g.name) }),
     ) { host.openGroup(key, g.id) }
 }

@@ -2,6 +2,45 @@
 
 Every version of the app and every change of the design is written down here, the newest first. When something changes, add it at the top in the same commit.
 
+## App 4.0 (code 50), 2026-12-30
+
+The new design in the app, and the points from the list of 29 December.
+
+**Cloud**
+- **Cloud** is a button of its own in the bottom bar. Files that went to the cloud are shown only there, no longer at their old place in the lists. "To phone" there puts them back into their old folder.
+- A panel shows how far an upload or download is, in percent, files and size. Every file on its way has a gold ring that fills.
+- All, Photos, Videos, Docs and Audio, by day; Newest or Largest; Select all.
+
+**Home**
+- One straight bar instead of the wheel, with a tile for every part: number of files and size. **Apps** has its own tile. **Free** stays.
+- Small arrows fold away the tiles, auto delete, every day in a grid, Groups, People and the parts of the auto delete list.
+- **Run now** under Schedule starts the same cleanup as at its time.
+
+**Pages**
+- Apps: all caches with one round button, Installed or Highest cache, a broom and a trash can on every app.
+- WhatsApp: Groups and People in one list, each with its number. Search only where names help: chats, voice notes, documents.
+- Documents open as a grid with the first page, the kind in a coloured label, and the name and size below. The list is one tap away.
+
+**In real time**
+- New, changed and deleted files show by themselves while a page is open, in every list and in the sizes. Free space is checked every 3 seconds, the sizes and caches of apps every 12 seconds, and an app that is installed or removed at once.
+- Space of files that went to the cloud or were deleted for good counts as Free at once. Before, it was counted under Apps for a while.
+
+**Schedule**
+- When a phone has held back a cleanup once, the next ones are set like an alarm of the clock app, which a battery saver does not hold back.
+
+**Google**
+- Connect first asks only to see how full the storage is. This access is not a sensitive one, so it needs no check by Google once the project there is published; while it is in Testing, only addresses on the test list can connect. Cleaning Drive and Gmail is a second, separate step.
+- **Clean without connecting**: Google's own pages for storage, Drive, Gmail and Photos, one tap away, for every account.
+- "Google does not let you in?" explains Google's messages and what helps.
+
+## Design `47583be`, 2026-12-29
+
+What the new version of `sift-clean/design/swift-3.6.html` brought, and how the app follows it.
+
+- **Taken over in 4.0:** Cloud in the bottom bar, upload panel and rings, straight storage bar with tiles, Apps tile and Apps page, fold arrows, Groups and People as parts of one list, document grid with label and name, search only in some places, Select all and the order in one line.
+- **Different in the app, as decided earlier:** Delete stands next to To cloud also when everything is ticked. Camera files can be deleted by hand. Free space stays on the Phone card. Nothing asks before a move to the cloud. The Cloud page can also delete. Documents can still be shown as a list. Gmail and Photos are one tile, because Google tells their size only together.
+- **Not taken over:** the green "on cloud" count in the title bar, because files in the cloud are now only on the Cloud page.
+
 ## App 3.9.1 (code 49), 2026-12-29
 
 **Files and lists**

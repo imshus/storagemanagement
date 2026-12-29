@@ -10,7 +10,7 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * What fills the phone: the numbers and file lists behind the two wheels, the auto rules and
+ * What fills the phone: the numbers and file lists behind the storage cards, the auto rules and
  * "Review next cleanup". Read on the phone only; nothing here goes to the server.
  */
 object Stock {
@@ -39,7 +39,7 @@ object Stock {
         "audio" to WA_AUDIO, "document" to AutoRules.WA_DOCS, "sticker" to WA_STICKERS,
     )
 
-    /** The wheel part a WhatsApp file belongs to ("image" to WhatsApp photos). */
+    /** The part of the storage a WhatsApp file belongs to ("image" to WhatsApp photos). */
     fun waKey(kind: String): String = WA_KIND[kind] ?: WA_STICKERS
 
     fun color(key: String): Int = when (key) {
@@ -90,10 +90,10 @@ object Stock {
     class Planned(val item: Item, val label: String, val color: Int)
 
     class Snapshot(
-        /** Bytes per wheel part. */
+        /** Bytes per part. */
         val sizes: Map<String, Long>,
         val total: Long,
-        /** Files per wheel part, newest first. */
+        /** Files per part, newest first. */
         val files: Map<String, List<Item>>,
         val galleryTotal: Int = 0,
         val catalog: List<Engine.Pick> = emptyList(),
@@ -112,16 +112,23 @@ object Stock {
         /** Bytes of a part on the memory card; they are not in [size]. */
         fun onCard(key: String): Long = files[key].orEmpty().filter { it.card }.sumOf { it.size }
 
-        /** The same picture without files that were just moved, so lists are right before the next reading. */
+        /** The same picture without files that were just moved, so lists and sizes are right before the next reading. What did not go to the Trash ([trashed]) is free now. */
         fun without(gone: Set<String>, trashed: Long): Snapshot {
             val left = files.mapValues { (_, l) -> l.filter { it.path !in gone } }
             val s = HashMap(sizes)
-            for ((k, l) in files) s[k] = maxOf(0L, size(k) - l.filter { it.path in gone && !it.card }.sumOf { it.size })
+            var out = 0L
+            for ((k, l) in files) { val x = l.filter { it.path in gone && !it.card }.sumOf { it.size }; s[k] = maxOf(0L, size(k) - x); out += x }
             s[TRASH] = maxOf(0L, size(TRASH) + trashed)
-            val part = s.filterKeys { it in PHONE_KEYS && it != OTHER && it != FREE }.values.sum()
-            s[OTHER] = maxOf(0L, total - part - size(FREE))
+            s[FREE] = (size(FREE) + maxOf(0L, out - maxOf(0L, trashed))).coerceAtMost(total)
+            others(s)
             return Snapshot(s, total, left, galleryTotal, catalog.filter { it.path !in gone }, clips.filter { it.path !in gone }, docs.filter { it.doc.path !in gone }, wa.filter { it.path !in gone }, failed)
         }
+
+        /** The same picture with another free space: something outside these files has changed. */
+        fun free(now: Long): Snapshot = Snapshot(HashMap(sizes).also { it[FREE] = now.coerceIn(0L, total); others(it) }, total, files, galleryTotal, catalog, clips, docs, wa, failed)
+
+        /** Whatever is in none of the parts belongs to the apps. */
+        private fun others(s: HashMap<String, Long>) { s[OTHER] = maxOf(0L, total - s.filterKeys { it in PHONE_KEYS && it != OTHER }.values.sum()) }
 
         /** The same picture with files that have just come back from the cloud. */
         fun with(back: CloudAway): Snapshot {
@@ -133,10 +140,11 @@ object Stock {
                 val new = Cloud.plus(have, l) { it.path }
                 if (new.size == have.size) continue
                 all[k] = new.sortedByDescending { it.modified }
-                s[k] = size(k) + new.drop(have.size).filter { !it.card }.sumOf { it.size }
+                val x = new.drop(have.size).filter { !it.card }.sumOf { it.size }
+                s[k] = size(k) + x
+                s[FREE] = maxOf(0L, (s[FREE] ?: 0L) - x)
             }
-            val part = s.filterKeys { it in PHONE_KEYS && it != OTHER && it != FREE }.values.sum()
-            s[OTHER] = maxOf(0L, total - part - size(FREE))
+            others(s)
             return Snapshot(
                 s, total, all, galleryTotal, Cloud.plus(catalog, back.photos) { it.path }, Cloud.plus(clips, back.clips) { it.path }.sortedByDescending { it.at },
                 Cloud.plus(docs, back.docs) { it.doc.path }, Cloud.plus(wa, back.wa) { it.path }, failed,
@@ -151,6 +159,9 @@ object Stock {
 
     private val WA_FOLDER = Regex("/WhatsApp( Business)?/Media/", RegexOption.IGNORE_CASE)
     fun inWhatsApp(path: String) = WA_FOLDER.containsMatchIn(path)
+
+    /** What is free now. */
+    fun free(ctx: Context): Long = space(ctx).second
 
     /** Total and free space as the phone's Settings show them. */
     private fun space(ctx: Context): Pair<Long, Long> = try {
@@ -216,7 +227,7 @@ object Stock {
         val jobs = listOf(
             Thread { cat = safe("photos", 0 to emptyList()) { Engine.catalog(ctx) }; imgs = safe("photos", emptyList()) { Gallery.list(ctx) } },
             Thread { clips = safe("audio", emptyList()) { Audio.scan(ctx).clips }; videos = safe("videos", emptyList()) { videos(ctx, kept) } },
-            Thread { rest = safe("other files", emptyMap()) { others(ctx, kept) } },
+            Thread { AppSizes.count(ctx); rest = safe("other files", emptyMap()) { others(ctx, kept) } },
             Thread { docs = safe("documents", emptyList()) { Docs.items(ctx, Docs.scan(ctx)) }; wa = safe("WhatsApp", emptyList()) { WhatsApp.files(ctx) } },
         )
         jobs.forEach { it.start() }
@@ -251,7 +262,7 @@ object Stock {
             .also { if (failed.isEmpty()) save(ctx, it) } // a part that could not be read must not be remembered as 0
     }
 
-    /** WhatsApp's files have their own wheel; an old copy of its folder on the memory card has not. */
+    /** WhatsApp's files have their own card; an old copy of its folder on the memory card has not. */
     private fun counts(path: String) = !inWhatsApp(path) || FileGroups.onCard(path)
 
     /** Files on the phone that are no photo, video, audio or document: installers, picture cache and the rest. */
@@ -303,7 +314,7 @@ object Stock {
         return out
     }
 
-    // The last sizes, so the wheels are filled the moment the app opens.
+    // The last sizes, so the cards are filled the moment the app opens.
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("clean", Context.MODE_PRIVATE)
 
     private fun save(ctx: Context, s: Snapshot) {

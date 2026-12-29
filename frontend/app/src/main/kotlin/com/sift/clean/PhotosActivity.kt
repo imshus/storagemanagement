@@ -64,16 +64,17 @@ class PhotosActivity : Activity(), PhotoGrid.Page, PickBar.Page {
         val prefs = kit.prefs()
         newest = prefs.getString("grid_order", "new") == "new"
         val top = kit.column().apply { setPadding(kit.dp(16), kit.dp(6), kit.dp(16), 0) }
-        top.addView(Seg(this, listOf("Newest", "Largest")) { i ->
-            newest = i == 0
-            prefs.edit().putString("grid_order", if (newest) "new" else "size").apply()
-            applyFilter()
-        }.apply { choose(if (newest) 0 else 1) }, kit.lp(b = 6))
         status = kit.text("Loading…", 12f, Ui.MUTED).also { top.addView(it, kit.lp(l = 4, t = 2, r = 4)) }
         status.setOnClickListener { if (problem != null) load() }
         allCheck = CheckDot(this)
-        allRow = kit.selectAll(allCheck) { tick(Cloud.tickAll(this, shown), !allTicked()) }
-        top.addView(allRow)
+        val order = kit.drop("Order", listOf("Newest", "Largest"), if (newest) 0 else 1) { i ->
+            newest = i == 0
+            prefs.edit().putString("grid_order", if (newest) "new" else "size").apply()
+            applyFilter()
+            list.setSelection(0)
+        }
+        allRow = kit.selectAll(allCheck) { tick(Cloud.tickAll(this, shown), !allTicked()) }.also { kit.orderLine(it, order.view) }
+        top.addView(allRow, kit.lp(b = 4))
         grid = PhotoGrid(this, this)
         list = ListView(this).apply {
             divider = null
@@ -113,7 +114,6 @@ class PhotosActivity : Activity(), PhotoGrid.Page, PickBar.Page {
                 all = items
                 // Only kinds with photos, the most space first; the one that was opened stays even when it is empty now.
                 val sizes = HashMap(items.groupBy { it.group }.mapValues { (_, l) -> l.sumOf { it.size } })
-                Cloud.away.photos.forEach { sizes.putIfAbsent(it.group, 0L) }
                 wantGroup?.let { sizes.putIfAbsent(it, 0L) }
                 val kinds = sizes.keys.sortedByDescending { sizes[it] }
                 groups = listOf<String?>(null) + kinds
@@ -126,13 +126,13 @@ class PhotosActivity : Activity(), PhotoGrid.Page, PickBar.Page {
     private fun applyFilter() {
         val q = find.text.trim().lowercase(Locale.ROOT)
         val kind = wantGroup
-        all = all.filter { Cloud.far(it.path) == null }
-        // Those of the same moment always in the same order: a photo that goes to the cloud stays exactly where it is.
-        shown = Cloud.with(all, Cloud.away.photos) { it.path }.filter { p ->
+        all = all.filter { Bin.here(it.path) }
+        // Those of the same moment always in the same order.
+        shown = all.filter { p ->
             (kind == null || p.group == kind) &&
                 (q.isEmpty() || p.name.lowercase(Locale.ROOT).contains(q) ||
                     p.caption.lowercase(Locale.ROOT).contains(q) || p.ocr.lowercase(Locale.ROOT).contains(q))
-        }.map { Stock.ofPhoto(it, Cloud.far(it.path)) }
+        }.map { Stock.ofPhoto(it) }
             .sortedWith(compareByDescending<Stock.Item> { if (newest) it.modified else it.size }.thenByDescending { it.path })
         // What the buttons act on is always on screen.
         selected.retainAll(shown.mapTo(HashSet()) { it.path })
@@ -144,8 +144,7 @@ class PhotosActivity : Activity(), PhotoGrid.Page, PickBar.Page {
     private fun allTicked() = Cloud.tickAll(this, shown).let { l -> l.isNotEmpty() && l.all { it.path in selected } }
 
     private fun selectionChanged() {
-        val (here, far) = shown.partition { it.cloud == null }
-        meta.show(if (!read) null else Ui.size(here.sumOf { it.size }) to kit.filesText(here.size, far.size, "photo"))
+        meta.show(if (!read) null else Ui.size(shown.sumOf { it.size }) to Ui.count(shown.size, "photo"))
         val seen = all.count { it.labeled }
         status.text = problem ?: if (!read) "Loading…" else if (seen < all.size) "The AI has read ${kit.fmt(seen)} of ${kit.fmt(all.size)}" else ""
         status.visibility = if (status.text.isEmpty()) View.GONE else View.VISIBLE

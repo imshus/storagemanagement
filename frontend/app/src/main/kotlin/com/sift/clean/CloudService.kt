@@ -75,13 +75,13 @@ class CloudService : Service() {
 
     private fun notification(): Notification {
         val p = Cloud.now
-        val open = PendingIntent.getActivity(this, 0, Intent(this, CloudActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val open = PendingIntent.getActivity(this, 0, MainActivity.at(this, MainActivity.Page.CLOUD), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val stop = PendingIntent.getService(this, 1, Intent(this, CloudService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_cloud)
             .setContentTitle(when (p?.doing) { Cloud.Doing.BACK -> "Moving files back to the phone"; Cloud.Doing.COPY -> "Copying files to the cloud"; else -> "Moving files to the cloud" })
-            .setContentText(if (p == null) "Starting…" else "${p.at} of ${p.of} · ${p.percent}%")
-            .setProgress(100, p?.percent ?: 0, p == null)
+            .setContentText(if (p == null) "Starting…" else "${p.at} of ${p.of} · ${p.whole}%")
+            .setProgress(100, p?.whole ?: 0, p == null)
             .setOnlyAlertOnce(true)
             .setOngoing(true)
             .setContentIntent(open)

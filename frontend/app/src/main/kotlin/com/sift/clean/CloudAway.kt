@@ -5,12 +5,13 @@ import android.os.Environment
 import java.io.File
 
 /**
- * The files that are only in the cloud, sorted like the phone's own, so the lists can show them with a
- * green cloud. They are kept apart from the phone's files on purpose: they take no space here, and
- * nothing that deletes, cleans or adds up sizes ever gets to see them.
+ * The files that are only in the cloud, sorted like the phone's own. The lists do not show them (the page
+ * Cloud does), but one that comes back is in its old list at once, with all that was known about it. They
+ * are kept apart from the phone's files on purpose: nothing that deletes, cleans or adds up sizes ever
+ * gets to see them.
  */
 class CloudAway(
-    /** By part of the wheels, like Stock.Snapshot.files. */
+    /** By part of the storage, like Stock.Snapshot.files. */
     val files: Map<String, List<Stock.Item>> = emptyMap(),
     val photos: List<Engine.Pick> = emptyList(),
     val clips: List<Audio.Clip> = emptyList(),

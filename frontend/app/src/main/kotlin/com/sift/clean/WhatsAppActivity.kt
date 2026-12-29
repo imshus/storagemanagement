@@ -22,14 +22,14 @@ import java.util.Locale
  * WhatsApp files by chat: one row per group or person (the most storage on top). Inside a chat all its
  * files are a grid, to be narrowed to one type of file and, in a group, to one sender. Names come from
  * WhatsApp notifications (see WhatsApp.kt), so only files received after Notification access was turned
- * on have one. Files that are only in the cloud are listed too, with a green cloud, and take no space here.
+ * on have one.
  */
 class WhatsAppActivity : Activity(), PhotoGrid.Page, PickBar.Page {
 
     companion object {
         private const val CONTACTS = 9
         const val EXTRA_CHAT = "chat"
-        /** What is listed first: GROUPS or PEOPLE. */
+        /** Which part stands on top: GROUPS or PEOPLE. */
         const val EXTRA_SHOW = "show"
         const val GROUPS = 1
         const val PEOPLE = 2
@@ -39,18 +39,15 @@ class WhatsAppActivity : Activity(), PhotoGrid.Page, PickBar.Page {
         private val SHORT = mapOf("image" to "Photos", "video" to "Videos", "voice" to "Voice", "audio" to "Audio", "document" to "Docs", "sticker" to "Stickers")
     }
 
-    /** [files]: on the phone. [far]: only in the cloud. */
-    class Chat(val key: String, val files: List<WhatsApp.WaFile>, val far: List<WhatsApp.WaFile>) {
-        val isGroup: Boolean = files.any { it.isGroup } || far.any { it.isGroup }
+    class Chat(val key: String, val files: List<WhatsApp.WaFile>) {
+        val isGroup: Boolean = files.any { it.isGroup }
         val name: String get() = key
         val auto: String get() = WaAuto.key(key, isGroup)
         val bytes: Long = files.sumOf { it.size }
-        /** With the cloud: a chat keeps its place when its files go there. */
-        val all: Long = bytes + far.sumOf { it.size }
-        val last: Long = (files + far).maxOfOrNull { it.modified } ?: 0L
+        val last: Long = files.maxOfOrNull { it.modified } ?: 0L
     }
 
-    /** The files on the phone. Those of the cloud are never in here, so nothing on this page can delete them. */
+    /** The files on the phone. */
     private var all: List<WhatsApp.WaFile> = emptyList()
     /** [all] before the last delete, for Undo. */
     private var before: List<WhatsApp.WaFile> = emptyList()
@@ -60,8 +57,6 @@ class WhatsAppActivity : Activity(), PhotoGrid.Page, PickBar.Page {
     private var shown: List<Stock.Item> = emptyList()
     /** What each of them is, by path. */
     private var shownWa: Map<String, WhatsApp.WaFile> = emptyMap()
-    /** The paths that are only in the cloud. */
-    private var far: Set<String> = emptySet()
     private var chat: String? = null
     /** Only one type of file ("image"), or one sender; null = all. */
     private var type: String? = null
@@ -84,14 +79,11 @@ class WhatsAppActivity : Activity(), PhotoGrid.Page, PickBar.Page {
 
     /** The page with all chats. */
     private lateinit var list: CardList<Chat, ChatRow>
-    private lateinit var which: Seg
     private lateinit var accessBox: View
     private lateinit var contactsBox: TextView
     private lateinit var unnamed: TextView
-    /** GROUPS or PEOPLE. */
+    /** GROUPS or PEOPLE: which of the two stands on top. */
     private var show = GROUPS
-    /** One of the two was tapped. */
-    private var chosen = false
 
     /** The page of one chat. */
     private lateinit var files: ListView
@@ -148,8 +140,6 @@ class WhatsAppActivity : Activity(), PhotoGrid.Page, PickBar.Page {
 
     private fun buildChats(): View {
         val top = kit.column()
-        which = Seg(this, listOf("Groups", "People")) { i -> show = i + 1; chosen = true; applyFilter(); list.view.setSelection(0) }.apply { choose(show - 1) }
-        top.addView(which, kit.lp(t = 4, b = 12))
         fun notice(t: String, tap: () -> Unit) = kit.text(t, 12.5f, Ui.ACCENT, 600).apply {
             background = Ui.shape(context, Ui.SOFT, 14)
             setPadding(dp(14), dp(11), dp(14), dp(11))
@@ -163,6 +153,8 @@ class WhatsAppActivity : Activity(), PhotoGrid.Page, PickBar.Page {
         // Numbers become the names saved in the phone's contacts.
         contactsBox = notice("", ::askContacts)
         list = CardList(kit, ::makeChat, ::bindChat)
+        list.section = { c -> if (c.isGroup) "Groups · ${kit.fmt(shownChats.count { it.isGroup })}" else "People · ${kit.fmt(shownChats.count { !it.isGroup })}" }
+        list.folds = "whatsapp"
         list.header(top)
         val more = kit.column()
         unnamed = kit.text("", 12f, Ui.MUTED).also { more.addView(it, kit.lp(l = 4, r = 4, b = 10)) }
@@ -240,7 +232,7 @@ class WhatsAppActivity : Activity(), PhotoGrid.Page, PickBar.Page {
 
     private fun item(w: WhatsApp.WaFile) = Stock.Item(
         w.path, w.size, w.modified, "whatsapp_${w.kind}", who = fromText(w),
-        read = if (w.kind == "image" || w.kind == "document") known[w.path] ?: WaAuto.Read.NOT_YET else WaAuto.Read.NOT_NEEDED, cloud = Cloud.far(w.path),
+        read = if (w.kind == "image" || w.kind == "document") known[w.path] ?: WaAuto.Read.NOT_YET else WaAuto.Read.NOT_NEEDED,
     )
 
     private val bin by lazy { Bin.on(this) }
@@ -283,7 +275,12 @@ class WhatsAppActivity : Activity(), PhotoGrid.Page, PickBar.Page {
 
     // --------------------------------------------------------------- data
 
+    private var loading = false
+    private var again = false
+
     private fun load() {
+        if (loading) { again = true; return } // once more when this reading is through
+        loading = true
         Thread {
             val files = try { WhatsApp.files(this) } catch (e: Exception) { CleanLog.add("WHATSAPP: ${e.message}"); emptyList() }
             val on = WhatsApp.autoOn(this)
@@ -295,22 +292,23 @@ class WhatsAppActivity : Activity(), PhotoGrid.Page, PickBar.Page {
                 Engine.catalog(this).second.forEach { if (it.path in mine) t[it.path] = Stock.photoRead(it) }
                 Docs.items(this, Docs.scan(this)).forEach { if (it.doc.path in mine) t[it.doc.path] = Stock.docRead(it.label) }
             } catch (e: Exception) { CleanLog.add("WHATSAPP: kinds: ${e.javaClass.simpleName}") }
-            runOnUiThread { if (!isDestroyed && t != known) { known = t; if (chat != null) applyFilter() } }
+            runOnUiThread {
+                loading = false
+                if (isDestroyed) return@runOnUiThread
+                if (t != known) { known = t; if (chat != null) applyFilter() }
+                if (again) { again = false; load() }
+            }
         }.start()
     }
 
     private fun show(files: List<WhatsApp.WaFile>) {
-        val away = Cloud.away.wa
-        far = away.mapTo(HashSet()) { it.path }
-        all = files.filter { it.path !in far }
+        all = files.filter { Bin.here(it.path) }
         // Only people and groups are listed; files with no name yet are just counted.
         val numbers = all.filter { it.known }.flatMap { listOfNotNull(if (it.isGroup) null else it.chat, it.sender) }.filter { WaNames.isNumber(it) }.toSet().size
         contactsBox.visibility = if (numbers > 0 && !WaContacts.allowed(this)) View.VISIBLE else View.GONE
         contactsBox.text = "${Ui.count(numbers, "person", "people")} shown as a number. Tap to show the names from your contacts"
-        chats = (all + away).filter { it.known }.groupBy { it.chat!! }.map { (k, v) -> v.partition { it.path !in far }.let { (here, there) -> Chat(k, here, there) } }
+        chats = all.filter { it.known }.groupBy { it.chat!! }.map { (k, v) -> Chat(k, v) }
         if (chat != null && chats.none { it.key == chat }) chat = if (intent.hasExtra(EXTRA_CHAT)) chat else null
-        // Where nobody has a group with files, the people are shown first.
-        if (!chosen && show == GROUPS && chats.none { it.isGroup } && chats.isNotEmpty()) { show = PEOPLE; which.choose(1) }
         unnamed.text = all.count { !it.known }.let { n -> if (n == 0) "" else "${Ui.count(n, "more file")} ${if (n == 1) "has" else "have"} no name yet." }
         unnamed.visibility = if (unnamed.text.isEmpty()) View.GONE else View.VISIBLE
         applyFilter()
@@ -370,15 +368,17 @@ class WhatsAppActivity : Activity(), PhotoGrid.Page, PickBar.Page {
         autoBadge = kit.badge(R.drawable.ic_clock, Ui.ACCENT, Ui.SOFT)
         autoRow = kit.row(card, autoBadge, "Auto delete", "", listOf(chatToggle))
         typeBox = FrameLayout(this).also { top.addView(it) }
-        top.addView(Seg(this, listOf("Newest", "Largest")) { i ->
-            newest = i == 0
-            kit.prefs().edit().putString("grid_order", if (newest) "new" else "size").apply()
-            applyFilter()
-        }.apply { choose(if (newest) 0 else 1) }, kit.lp(b = 4))
         allCheck = CheckDot(this)
         allRow = kit.selectAll(allCheck) { tick(Cloud.tickAll(this, shown), !allTicked()) }
         top.addView(allRow)
         docLook = DocView.switch(kit, allRow) { applyFilter() }
+        val by = kit.drop("Order", listOf("Newest", "Largest"), if (newest) 0 else 1) { i ->
+            newest = i == 0
+            kit.prefs().edit().putString("grid_order", if (newest) "new" else "size").apply()
+            applyFilter()
+            files.setSelection(0)
+        }
+        (allRow as LinearLayout).addView(by.view, LinearLayout.LayoutParams(kit.WRAP, dp(36)).apply { leftMargin = dp(8) })
         grid = PhotoGrid(this, this)
         files = ListView(this).apply {
             divider = null
@@ -402,7 +402,7 @@ class WhatsAppActivity : Activity(), PhotoGrid.Page, PickBar.Page {
 
     /** "All | Photos | Videos | …" with the types this chat has, and in a group who sent the files; the most storage first. */
     private fun offer(c: Chat) {
-        val every = c.files + c.far
+        val every = c.files
         fun <T> large(l: Map<T, List<WhatsApp.WaFile>>) = l.entries.sortedByDescending { (_, x) -> x.sumOf { it.size } }.map { it.key }
         val types = large(every.groupBy { it.kind })
         senders = if (c.isGroup) large(every.groupBy(::sender)) else emptyList()
@@ -421,10 +421,10 @@ class WhatsAppActivity : Activity(), PhotoGrid.Page, PickBar.Page {
     /** By storage, not by number of files: the chat that takes the most space on top. */
     private fun sortChats(l: List<Chat>): List<Chat> {
         return when (chatSort) {
-            1 -> l.sortedWith(compareBy<Chat> { it.all }.thenBy { it.name.lowercase(Locale.ROOT) })
+            1 -> l.sortedWith(compareBy<Chat> { it.bytes }.thenBy { it.name.lowercase(Locale.ROOT) })
             2 -> l.sortedByDescending { it.last }
             3 -> l.sortedBy { it.name.lowercase(Locale.ROOT) }
-            else -> l.sortedWith(compareByDescending<Chat> { it.all }.thenBy { it.name.lowercase(Locale.ROOT) })
+            else -> l.sortedWith(compareByDescending<Chat> { it.bytes }.thenBy { it.name.lowercase(Locale.ROOT) })
         }
     }
 
@@ -432,20 +432,19 @@ class WhatsAppActivity : Activity(), PhotoGrid.Page, PickBar.Page {
         val q = find.text.trim().lowercase(Locale.ROOT)
         val open = chats.firstOrNull { it.key == chat }
         if (chat == null) {
-            shownChats = sortChats(chats.filter { c ->
-                // A search goes through groups and people.
-                if (q.isEmpty()) c.isGroup == (show == GROUPS) else c.name.lowercase(Locale.ROOT).contains(q) || (c.files + c.far).any { (it.sender ?: "").lowercase(Locale.ROOT).contains(q) }
-            })
+            shownChats = sortChats(chats.filter { c -> q.isEmpty() || c.name.lowercase(Locale.ROOT).contains(q) || c.files.any { (it.sender ?: "").lowercase(Locale.ROOT).contains(q) } })
+                .partition { it.isGroup == (show == GROUPS) }.let { (first, then) -> first + then }
+            list.allOpen = q.isNotEmpty()
             shown = emptyList()
             shownWa = emptyMap()
         } else {
             open?.let(::offer)
-            val l = open?.let { it.files + it.far }.orEmpty().filter { w ->
+            val l = open?.files.orEmpty().filter { w ->
                 (type == null || w.kind == type) && (from == null || sender(w) == from) &&
                     (q.isEmpty() || w.name.lowercase(Locale.ROOT).contains(q) || (w.sender ?: "").lowercase(Locale.ROOT).contains(q))
             }
             shownWa = l.associateBy { it.path }
-            // Files of the same moment always in the same order: one that goes to the cloud stays exactly where it is.
+            // Files of the same moment always in the same order.
             shown = l.map(::item).sortedWith(compareByDescending<Stock.Item> { if (newest) it.modified else it.size }.thenByDescending { it.path })
             shown = grid.show(shown, newest, if (q.isNotEmpty()) "Nothing matches \"$q\"." else "No files here")
         }
@@ -454,24 +453,26 @@ class WhatsAppActivity : Activity(), PhotoGrid.Page, PickBar.Page {
         list.view.visibility = if (chat != null) View.GONE else View.VISIBLE
         files.visibility = if (chat != null) View.VISIBLE else View.GONE
         find.hint(if (chat != null) "Sender or file name" else FIND_CHAT)
+        // Pictures are found by looking; recordings and documents by who sent them and their name.
+        find.view.visibility = if (chat == null || q.isNotEmpty() || type == "voice" || type == "audio" || type == "document" || type == null && open?.files.orEmpty().none { it.kind == "image" || it.kind == "video" }) View.VISIBLE else View.GONE
         heading.text = open?.name ?: chat ?: "WhatsApp"
         order.view.visibility = if (chat == null) View.VISIBLE else View.GONE
         sender.view.visibility = if (chat != null && senders.size > 1) View.VISIBLE else View.GONE
         (order.view.parent as View).visibility = if (chat == null || senders.size > 1) View.VISIBLE else View.GONE
+        (find.view.parent as View).visibility = if (find.view.visibility == View.VISIBLE || chat == null || senders.size > 1) View.VISIBLE else View.GONE
         autoCard.visibility = View.GONE
         if (open != null) showAuto(open)
         if (chat == null) list.show(shownChats, when {
             q.isNotEmpty() -> "Nothing matches \"$q\"."
             all.isEmpty() && chats.isEmpty() -> "No WhatsApp files found. Allow 'All files access' in Settings."
-            show == GROUPS -> "No groups yet. New group files get a name from notifications; for older ones tap Add names from a chat."
-            else -> "No people yet. New files get a name from notifications; for older ones tap Add names from a chat."
+            else -> "No names yet. New files get a name from notifications; for older ones tap Add names from a chat."
         })
         selectionChanged()
     }
 
     private fun selectionChanged() {
-        if (chat == null) shownChats.let { l -> meta.show(Ui.size(l.sumOf { it.bytes }) to kit.filesText(l.sumOf { it.files.size }, l.sumOf { it.far.size })) }
-        else shown.partition { it.cloud == null }.let { (here, away) -> meta.show(Ui.size(here.sumOf { it.size }) to kit.filesText(here.size, away.size)) }
+        if (chat == null) shownChats.let { l -> meta.show(Ui.size(l.sumOf { it.bytes }) to Ui.count(l.sumOf { it.files.size }, "file")) }
+        else meta.show(Ui.size(shown.sumOf { it.size }) to Ui.count(shown.size, "file"))
         allRow.visibility = if (shown.size > 1) View.VISIBLE else View.GONE
         allCheck.checked = allTicked()
         docLook.visibility = if (shown.any { it.kind == "whatsapp_document" }) View.VISIBLE else View.GONE
@@ -510,7 +511,7 @@ class WhatsAppActivity : Activity(), PhotoGrid.Page, PickBar.Page {
         h.badge.getChildAt(0).visibility = if (c.isGroup) View.VISIBLE else View.INVISIBLE
         h.letter.text = if (c.isGroup) "" else c.name.firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "#"
         h.row.title.text = c.name
-        h.row.sub.text = Cloud.count(c.files.size, c.far.size) + if (c.auto in autoOn) " · auto delete on" else ""
+        h.row.sub.text = Ui.count(c.files.size, "file") + if (c.auto in autoOn) " · auto delete on" else ""
         h.size.text = Ui.size(c.bytes)
         h.toggle.visibility = if (WaAuto.canSwitch(c.name)) View.VISIBLE else View.INVISIBLE
         bindAuto(h.toggle, c)

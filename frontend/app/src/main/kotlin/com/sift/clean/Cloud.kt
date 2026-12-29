@@ -17,7 +17,6 @@ import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
-import android.widget.ProgressBar
 import android.widget.Toast
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -34,14 +33,21 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * "Move to cloud": files go to the user's account on the server and then leave the phone, those of the
  * camera too; and back, and then they leave the cloud. CloudMove decides when a copy may be deleted,
- * CloudAway keeps the files that are only in the cloud in the lists, CloudService keeps the work alive,
- * CloudActivity is the page. The Trash is left out. Every login has its own storage, and nothing on
- * this phone goes over to another login.
+ * CloudAway remembers what the lists knew about a file, so it is back in them at once when it returns,
+ * CloudService keeps the work alive, CloudTab is the page, and the only place that shows files of the
+ * cloud. The Trash is left out. Every login has its own storage, and nothing on this phone goes over
+ * to another login.
  */
 object Cloud {
     enum class Doing(val text: String) { MOVE("Moving"), COPY("Copying"), BACK("Moving back") }
 
-    class Progress(val doing: Doing, val at: Int, val of: Int, val name: String, val percent: Int)
+    /** [key]: the file that is on its way (see [mine]). [done] and [total] are bytes, of everything in this run. */
+    class Progress(val doing: Doing, val at: Int, val of: Int, val name: String, val percent: Int, val key: String = "", val done: Long = 0, val total: Long = 0) {
+        val whole: Int get() = if (total > 0) (done * 100 / total).toInt().coerceIn(0, 100) else percent
+    }
+
+    /** How a run ended. [clean]: everything went well, and there is nothing else to say. */
+    class End(val back: Boolean, val files: Int, val bytes: Long, val clean: Boolean)
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("clean", Context.MODE_PRIVATE)
     private val main = Handler(Looper.getMainLooper())
@@ -74,12 +80,12 @@ object Cloud {
         main.post { listeners.forEach { it(emptySet()) } }
     }
 
-    /** Asks the server. Not on the main thread. */
-    fun check(ctx: Context) {
+    /** Asks the server; [full]: reads the list of files again in any case. Not on the main thread. */
+    fun check(ctx: Context, full: Boolean = false) {
         Backend.ensureConnected(ctx)
         if (Backend.health(ctx).optJSONObject("cloud")?.optBoolean("on") == true) save(ctx, Backend.cloud(ctx, "GET", ""))
         else save(ctx, JSONObject())
-        sync(ctx)
+        sync(ctx, full)
     }
 
     // ----------------------------------------------------------------- list
@@ -101,9 +107,8 @@ object Cloud {
     @Volatile private var known: CloudShelf? = null
     private fun shelf(ctx: Context): CloudShelf = known ?: synchronized(this) { known ?: CloudShelf(File(ctx.filesDir, "cloud_files.txt")).also { known = it } }
 
-    /** The files that are only in the cloud, for the lists. */
-    @Volatile var away = CloudAway()
-        private set
+    /** The files that are only in the cloud, as the lists would know them. */
+    @Volatile private var away = CloudAway()
 
     /** The file that was at [path], when it is only in the cloud now. */
     fun far(path: String): CloudStored? = away[path]
@@ -115,11 +120,8 @@ object Cloud {
     /** [l] with the files that have just come back and are not in it yet. */
     fun <T> plus(l: List<T>, back: List<T>, path: (T) -> String): List<T> = if (back.isEmpty()) l else l.mapTo(HashSet(), path).let { have -> l + back.filter { path(it) !in have } }
 
-    /** The files of the phone together with those that are only in the cloud. By path, so whatever the page sorts by, one that goes to the cloud keeps its place between others that are equal. */
-    fun <T> with(here: List<T>, far: List<T>, path: (T) -> String): List<T> = (here.filter { far(path(it)) == null } + far).sortedBy(path)
-
-    /** "12 files · 3 in the cloud". */
-    fun count(here: Int, far: Int, what: String = "file") = if (far == 0) Ui.count(here, what) else if (here == 0) "${Ui.count(far, what)} in the cloud" else "${Ui.count(here, what)} · ${"%,d".format(java.util.Locale.US, far)} in the cloud"
+    /** Everything in the cloud, for its page: known on the phone, so it is there at once and without a network. The same photo from two folders is stored, and listed, once. */
+    fun all(ctx: Context): List<CloudStored> = shelf(ctx).all().distinctBy { it.id }
 
     /** Works out again which files are only in the cloud. Not on the main thread. */
     @Synchronized fun sort(ctx: Context) {
@@ -130,8 +132,8 @@ object Cloud {
     fun mark(ctx: Context) = shelf(ctx).changes
 
     /** Reads the whole list again when the server has another number of files than this phone knows of. */
-    private fun sync(ctx: Context) {
-        if (email(ctx) == null || running || shelf(ctx).let { it.count() == count(ctx) && it.bytes() == used(ctx) }) return
+    private fun sync(ctx: Context, full: Boolean) {
+        if (email(ctx) == null || running || !full && shelf(ctx).let { it.count() == count(ctx) && it.bytes() == used(ctx) }) return
         val since = mark(ctx)
         val l = ArrayList<CloudStored>()
         var next: String? = null
@@ -255,9 +257,12 @@ object Cloud {
     private val landed = ConcurrentHashMap<String, File>()
     private fun mine(s: CloudStored) = "${s.id}\t${s.path}"
 
-    /** What waits or is on its way now: the path of a file of the phone, or [mine] for one of the cloud. Only to show it. */
-    private val moving = ConcurrentHashMap.newKeySet<String>()
-    private fun moves(f: Stock.Item) = (f.cloud?.let(::mine) ?: f.path) in moving
+    /** What waits or is on its way now, with its size: the path of a file of the phone, or [mine] for one of the cloud. Only to show it. */
+    private val moving = ConcurrentHashMap<String, Long>()
+    private fun key(f: Stock.Item) = f.cloud?.let(::mine) ?: f.path
+    private fun moves(f: Stock.Item) = moving.containsKey(key(f))
+    /** Everything that is on its way now goes back to the phone. */
+    val onlyBack: Boolean get() = moving.isNotEmpty() && moving.keys.all { '\t' in it }
     private fun repaint() { main.post { listeners.forEach { it(emptySet()) } } }
 
     fun left(ctx: Context) = queue(ctx).all().size + wanted.size
@@ -287,29 +292,25 @@ object Cloud {
     /** Is there anything here that can go to the cloud? Then the pages show their button. */
     fun offers(ctx: Context, files: List<Stock.Item>) = on(ctx) && files.any(::canGo)
 
-    /** The cloud button of one file. [saved]: it is in the cloud. [far]: and only there. [busy]: it waits or is on its way. */
-    class Act(val saved: Boolean, val far: Boolean, val busy: Boolean = false, val tap: () -> Unit) {
+    /** The cloud button of one file. [saved]: it is in the cloud. [far]: and only there. [part]: it waits or is on its way, and so many percent of it are there. */
+    class Act(val saved: Boolean, val far: Boolean, val part: (() -> Int)? = null, val tap: () -> Unit) {
+        val busy: Boolean get() = part != null
         fun says(name: String) = if (busy) "$name is on its way" else if (far) "$name is in the cloud. Tap to bring it back to the phone" else if (saved) "$name is in the cloud too" else "Move $name to cloud"
     }
 
     /** Null when the server has no cloud. */
     fun button(act: Activity, f: Stock.Item): Act? {
         val say = { m: String -> Toast.makeText(act, m, Toast.LENGTH_LONG).show() }
-        if (moves(f)) return Act(f.cloud != null, f.cloud != null, busy = true) { say(where() ?: "This file waits for its turn") }
+        if (moves(f)) return key(f).let { k -> Act(f.cloud != null, f.cloud != null, part = { now?.takeIf { it.key == k }?.percent ?: 0 }) { say(where() ?: "This file waits for its turn") } }
         val s = f.cloud ?: return if (offers(act, listOf(f))) Act(has(act, f), false) { send(act, listOf(f), say) } else null
         return Act(saved = true, far = true) { restore(act, listOf(s), say) }
     }
 
-    /**
-     * The cloud button of a whole category, next to its trash can and for the same files, so never for camera files.
-     * Green when nothing of it is left on the phone: then it brings everything in [away] back. Null: nothing to do.
-     */
-    fun button(act: Activity, here: List<Stock.Item>, away: List<Stock.Item>, say: (String) -> Unit): Act? {
-        if (moving.isNotEmpty() && (here.any(::moves) || away.any(::moves))) return Act(saved = false, far = false, busy = true) { say(where() ?: "These files wait for their turn") }
-        val go = here.filter { !it.stays && !it.camera }
-        if (go.isNotEmpty()) return if (offers(act, go)) Act(saved = false, far = false) { send(act, go, say) } else null
-        val back = if (here.isEmpty()) away.mapNotNull { it.cloud } else emptyList()
-        return if (back.isEmpty()) null else Act(saved = true, far = true) { restore(act, back, say) }
+    /** The cloud button of a whole category, next to its trash can and for the same files, so never for camera files. Null: nothing to do. */
+    fun button(act: Activity, l: List<Stock.Item>, say: (String) -> Unit): Act? {
+        if (moving.isNotEmpty() && l.any(::moves)) return Act(saved = false, far = false, part = { now?.whole ?: 0 }) { say(where() ?: "These files wait for their turn") }
+        val go = l.filter { !it.stays && !it.camera }
+        return if (offers(act, go)) Act(saved = false, far = false) { send(act, go, say) } else null
     }
 
     /** How far the running work is. */
@@ -324,7 +325,7 @@ object Cloud {
     /** The memory card can be ticked for the cloud, and what is in the cloud to bring it back. */
     fun canTick(ctx: Context, f: Stock.Item) = f.cloud != null || !f.stays || on(ctx)
 
-    /** What "Select all" takes: every file on the page that can be ticked, camera files and those in the cloud too. The buttons say how many each of them is for. */
+    /** What "Select all" takes: every file on the page that can be ticked, camera files too. The buttons say how many each of them is for. */
     fun tickAll(ctx: Context, l: List<Stock.Item>): List<Stock.Item> = l.filter { canTick(ctx, it) }
 
     private var later: List<Stock.Item>? = null
@@ -348,29 +349,33 @@ object Cloud {
         if (email(act) == null) {
             later = can // goes on there after signing in
             Toast.makeText(act, "Sign in to your cloud first", Toast.LENGTH_LONG).show()
-            return act.startActivity(Intent(act, CloudActivity::class.java))
+            return page(act)
         }
         queue(act).add(can.map { CloudQueue.Entry(it.path, it.kind) })
-        moving.addAll(can.map { it.path })
+        for (x in can) moving[x.path] = x.size
         val waits = go(act)
         val room = maxOf(0, quota(act) - used(act))
-        say(waits ?: ("Moving ${Ui.count(can.size, "file")} to the cloud" + if (can.sumOf { it.size } > room) ". It has ${Ui.size(room)} free, the rest stays on the phone" else ""))
+        // That they are on their way is seen: the panel shows it.
+        (waits ?: if (can.sumOf { it.size } > room) "The cloud has ${Ui.size(room)} free, the rest stays on the phone" else null)?.let(say)
         done()
     }
 
     /** Fetches files back to the phone at once, without a question, and deletes each one in the cloud once it is whole here. */
     fun restore(act: Activity, files: List<CloudStored>, say: (String) -> Unit, done: () -> Unit = {}) {
         if (files.isEmpty()) return
-        if (email(act) == null) return act.startActivity(Intent(act, CloudActivity::class.java))
+        if (email(act) == null) return page(act)
         val again = files.mapTo(HashSet(), ::mine)
         wanted.removeAll { mine(it) in again }
         wanted.addAll(files)
-        moving.addAll(again)
+        for (x in files) moving[mine(x)] = x.size
         val waits = go(act)
         val free = Environment.getExternalStorageDirectory().usableSpace
-        say(waits ?: ("Moving ${Ui.count(files.size, "file")} back to the phone" + if (files.sumOf { it.size } + SPARE > free) ". It has ${Ui.size(free)} free, the rest stays in the cloud" else ""))
+        (waits ?: if (files.sumOf { it.size } + SPARE > free) "The phone has ${Ui.size(free)} free, the rest stays in the cloud" else null)?.let(say)
         done()
     }
+
+    /** Opens the page Cloud. */
+    fun page(act: Activity) = if (act is MainActivity) act.go(MainActivity.Page.CLOUD) else act.startActivity(MainActivity.at(act, MainActivity.Page.CLOUD))
 
     /** Starts what waits. With mobile data only when it is not much, or that was allowed already; else says that it waits. */
     private fun go(act: Activity): String? {
@@ -407,8 +412,11 @@ object Cloud {
     /** How the last run ended, when there is something to say. */
     @Volatile var note: String? = null
     private var told: String? = null
-    /** [note], but each one only once. On the main thread. */
-    fun news(): String? = note?.takeIf { it !== told }?.also { told = it }
+    /** How the last run in this start of the app ended. */
+    @Volatile var last: End? = null
+        private set
+    /** [note], but each one only once. [panel]: this page has a panel, and that says it when all went well. On the main thread. */
+    fun news(panel: Boolean = false): String? = note?.takeIf { it !== told }?.also { told = it }?.takeIf { !panel || last?.clean != true }
     @Volatile private var stopText: String? = null
     @Volatile private var mobileOk = false
 
@@ -482,6 +490,7 @@ object Cloud {
         var moved = 0
         var movedBytes = 0L
         var copied = 0
+        var copiedBytes = 0L
         var back = 0
         var backBytes = 0L
         var failed = 0
@@ -489,22 +498,29 @@ object Cloud {
         var problem: String? = null
         val before = away
         val through = ArrayList<String>()
+        /** The bytes of the files this run is through with; [counted]: of those that are still in [moving]. */
+        var gone = 0L
+        var counted = 0L
         var toldAt = System.currentTimeMillis()
         /** The pages show how far it is: every few seconds, and at the end. */
         fun tell(end: Boolean = false) {
             sort(ctx)
             returned = before.back(changed)
-            if (end) moving.clear() else moving.removeAll(through.toSet())
+            if (end) moving.clear() else through.forEach(moving::remove)
             through.clear()
+            counted = 0
             toldAt = System.currentTimeMillis()
             if (end) { now = null; busy.set(false) }
             val all = HashSet(changed)
             main.post { listeners.forEach { it(all) } }
         }
-        fun step(doing: Doing, name: String, size: Long, have: Long) { now = Progress(doing, n, n - 1 + left(ctx), name, if (size > 0) (have * 100 / size).toInt() else 0) }
+        fun step(doing: Doing, key: String, name: String, size: Long, have: Long) {
+            now = Progress(doing, n, n - 1 + left(ctx), name, if (size > 0) (have * 100 / size).toInt() else 0, key, gone + have, maxOf(gone + size, gone - counted + moving.values.sum()))
+        }
         fun wait(ms: Long) { val end = System.currentTimeMillis() + ms; while (System.currentTimeMillis() < end) { guard(ctx); Thread.sleep(250) } }
         try {
-            moving.addAll(q.all().map { it.path } + wanted.map(::mine))
+            for (x in q.all()) moving[x.path] = File(x.path).length()
+            for (x in wanted) moving[mine(x)] = x.size
             Backend.ensureConnected(ctx)
             while (true) {
                 if (through.isNotEmpty() && System.currentTimeMillis() - toldAt > 2500) tell()
@@ -513,12 +529,13 @@ object Cloud {
                 if (b == null && e == null) break
                 n++
                 val f = File(e?.path ?: "")
-                fun over() { through.add(if (b != null) mine(b) else f.path); if (b != null) wanted.remove(b) else q.done(e!!) }
+                val key = if (b != null) mine(b) else f.path
+                fun over() { val x = moving[key] ?: 0L; gone += x; counted += x; through.add(key); if (b != null) wanted.remove(b) else q.done(e!!) }
                 try {
                     guard(ctx)
                     if (b != null) {
-                        step(Doing.BACK, b.name, b.size, 0)
-                        val to = landed[mine(b)]?.takeIf { it.length() == b.size } ?: bring(ctx, b, { step(Doing.BACK, b.name, b.size, it) }, ::wait)
+                        step(Doing.BACK, key, b.name, b.size, 0)
+                        val to = landed[mine(b)]?.takeIf { it.length() == b.size } ?: bring(ctx, b, { step(Doing.BACK, key, b.name, b.size, it) }, ::wait)
                         landed[mine(b)] = to
                         changed.add(to.path)
                         CloudMove.release(to, b.size, b.sha256, { guard(ctx) }, ::wait) {
@@ -532,11 +549,11 @@ object Cloud {
                         val size = f.length()
                         val copy = e!!.copy
                         val doing = if (copy) Doing.COPY else Doing.MOVE
-                        step(doing, f.name, size, 0)
+                        step(doing, key, f.name, size, 0)
                         val phone = Phone(ctx, f, e.kind)
                         val end = CloudMove.move(
                             f, phone, prefs(ctx).getInt("cloud_chunk", 900_000), if (copy) null else ({ it.delete() }),
-                            progress = { step(doing, f.name, size, it) }, stored = phone::stored, check = { guard(ctx) }, wait = ::wait,
+                            progress = { step(doing, key, f.name, size, it) }, stored = phone::stored, check = { guard(ctx) }, wait = ::wait,
                         )
                         if (end == CloudMove.End.MOVED) {
                             moved++
@@ -546,6 +563,7 @@ object Cloud {
                             scan(ctx, f)
                         } else if (end == CloudMove.End.COPIED) {
                             copied++
+                            copiedBytes += size
                             saved(ctx).add(f.path, size)
                         } else if (end != CloudMove.End.GONE) {
                             if (end == CloudMove.End.STAYS) saved(ctx).add(f.path, size)
@@ -592,6 +610,7 @@ object Cloud {
             if (why != null) why.trimEnd('.') + (if (files > 0) ". ${Ui.count(files, "file")} waiting." else ".") else null,
         ).joinToString(" ").ifEmpty { null }
         ended = why != null
+        last = End(back > 0 && moved + copied == 0, moved + copied + back, movedBytes + copiedBytes + backBytes, clean = why == null && failed == 0 && moved + copied + back > 0)
         tell(end = true)
     }
 
@@ -643,7 +662,7 @@ object Cloud {
             if (!act.isDestroyed) {
                 paint(if (changed.isEmpty()) CloudAway() else returned)
                 if (changed.isNotEmpty() && !running) after()
-                if (!running) news()?.let { Toast.makeText(act, it, Toast.LENGTH_LONG).show() }
+                if (!running) news(panel = true)?.let { Toast.makeText(act, it, Toast.LENGTH_LONG).show() }
             }
         }
         v.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
@@ -653,12 +672,12 @@ object Cloud {
     }
 }
 
-/** The cloud on a row or on a picture: on the phone, green with a tick = in the cloud, turning = on its way. It needs its own click listener. */
+/** The cloud on a row or on a picture: on the phone, green with a tick = in the cloud, a gold ring that fills = on its way. It needs its own click listener. */
 class CloudMark(ctx: Context, private val onPicture: Boolean = false) : FrameLayout(ctx) {
     private val kit = Kit(ctx)
     private val face = FrameLayout(ctx)
     private val pic = kit.icon(R.drawable.ic_cloud, Ui.MUTED, if (onPicture) 17 else 20)
-    private var turn: ProgressBar? = null
+    private var ring: Ring? = null
 
     init {
         face.addView(pic)
@@ -671,11 +690,9 @@ class CloudMark(ctx: Context, private val onPicture: Boolean = false) : FrameLay
         if (act == null) return
         contentDescription = act.says(name)
         pic.visibility = if (act.busy) View.INVISIBLE else View.VISIBLE
-        if (act.busy && turn == null) turn = ProgressBar(context).also {
-            it.indeterminateTintList = android.content.res.ColorStateList.valueOf(if (onPicture) android.graphics.Color.WHITE else Ui.ACCENT)
-            face.addView(it, LayoutParams(kit.dp(20), kit.dp(20), Gravity.CENTER))
-        }
-        turn?.visibility = if (act.busy) View.VISIBLE else View.GONE
+        if (act.busy && ring == null) ring = Ring(context, onPicture).also { face.addView(it, LayoutParams(kit.dp(24), kit.dp(24), Gravity.CENTER)) }
+        ring?.part = act.part
+        ring?.visibility = if (act.busy) View.VISIBLE else View.GONE
         pic.setImageResource(if (act.saved) R.drawable.ic_cloud_done else R.drawable.ic_cloud)
         pic.setColorFilter(if (onPicture) android.graphics.Color.WHITE else if (act.saved) Ui.GOOD else Ui.MUTED)
         face.background = if (onPicture && act.saved && !act.busy) Ui.shape(context, GREEN, 999) else null

@@ -26,9 +26,6 @@ class DocumentsActivity : Activity(), PickBar.Page {
 
     private var all: List<Docs.Item> = emptyList()
     private var shown: List<Docs.Item> = emptyList()
-    /** The paths in [shown] that are only in the cloud. [all] never has them, so nothing here can delete them. */
-    private var far: Set<String> = emptySet()
-    private fun here() = shown.filter { it.doc.path !in far }
     private val selected = HashSet<String>()
     private var kinds: List<String?> = listOf(null)
     private var wantKind: String? = null
@@ -87,7 +84,7 @@ class DocumentsActivity : Activity(), PickBar.Page {
         top.addView(sortRow, kit.lp(l = 4, b = 4))
         allCheck = CheckDot(this)
         allRow = kit.selectAll(allCheck) {
-            val l = here().map { it.doc.path }
+            val l = shown.map { it.doc.path }
             if (selected.containsAll(l)) selected.removeAll(l.toSet()) else selected.addAll(l)
             selectionChanged()
         }
@@ -124,7 +121,7 @@ class DocumentsActivity : Activity(), PickBar.Page {
     /** The document on the whole screen; swipe goes through the documents shown here. */
     private fun view(it: Docs.Item) = ViewerActivity.open(this, shown.map(::item), shown.indexOf(it), "Documents")
 
-    private fun item(d: Docs.Item) = Stock.ofDoc(d, cloud = Cloud.far(d.doc.path))
+    private fun item(d: Docs.Item) = Stock.ofDoc(d)
 
     // ------------------------------------------------------------- data
 
@@ -137,11 +134,10 @@ class DocumentsActivity : Activity(), PickBar.Page {
 
     private fun show(items: List<Docs.Item>) {
         all = items
-        selected.retainAll((all + Cloud.away.docs).mapTo(HashSet()) { it.doc.path })
+        selected.retainAll(all.mapTo(HashSet()) { it.doc.path })
         val sizes = all.groupBy { it.kind }.mapValues { (_, l) -> l.sumOf { it.doc.size } }
         // Only kinds with files, the most storage first; the one that was opened stays even when it is empty now.
-        val away = Cloud.away.docs.mapTo(HashSet()) { it.kind }
-        val ordered = (Docs.KINDS.keys + Docs.UNSORTED).filter { it in sizes || it in away || it == wantKind }.sortedByDescending { if (it == Docs.UNSORTED) -1L else sizes[it] ?: 0L }
+        val ordered = (Docs.KINDS.keys + Docs.UNSORTED).filter { it in sizes || it == wantKind }.sortedByDescending { if (it == Docs.UNSORTED) -1L else sizes[it] ?: 0L }
         kinds = listOf<String?>(null) + ordered
         kindOf.set(listOf("All documents") + ordered.map { "${if (it == Docs.UNSORTED) "Not sorted yet" else Docs.KINDS[it]} · ${Ui.size(sizes[it] ?: 0L)}" }, kinds.indexOf(wantKind).coerceAtLeast(0))
         applyFilter()
@@ -149,10 +145,8 @@ class DocumentsActivity : Activity(), PickBar.Page {
 
     private fun applyFilter() {
         val q = find.text.trim().lowercase(Locale.ROOT)
-        val away = Cloud.away.docs
-        far = away.mapTo(HashSet()) { it.doc.path }
-        all = all.filter { it.doc.path !in far }
-        shown = sorted(Cloud.with(all, away) { it.doc.path }).filter { it ->
+        all = all.filter { Bin.here(it.doc.path) }
+        shown = sorted(all).filter { it ->
             (wantKind == null || it.kind == wantKind) &&
                 (q.isEmpty() || it.doc.name.lowercase(Locale.ROOT).contains(q) ||
                     it.title.lowercase(Locale.ROOT).contains(q) ||
@@ -182,8 +176,7 @@ class DocumentsActivity : Activity(), PickBar.Page {
         else -> l.sortedByDescending { it.doc.modified }
     }
 
-    /** Also those in the cloud: they can be moved back. */
-    private fun selectedItems() = Cloud.with(all, Cloud.away.docs) { it.doc.path }.filter { it.doc.path in selected }
+    private fun selectedItems() = all.filter { it.doc.path in selected }
 
     private fun toggle(it: Docs.Item) {
         if (!selected.remove(it.doc.path)) selected.add(it.doc.path)
@@ -207,13 +200,12 @@ class DocumentsActivity : Activity(), PickBar.Page {
 
     private fun selectionChanged() {
         val unsorted = all.count { it.label == null }
-        val here = here()
-        meta.show(Ui.size(here.sumOf { it.doc.size }) to kit.filesText(here.size, shown.size - here.size))
+        meta.show(Ui.size(shown.sumOf { it.doc.size }) to Ui.count(shown.size, "file"))
         status.text = progress ?: "${Ui.count(unsorted, "document")} not sorted by the AI yet"
         sortRow.visibility = if (progress != null || unsorted > 0 || Docs.isRunning()) View.VISIBLE else View.GONE
         sortBtn.text = if (Docs.isRunning()) "Stop" else "Sort with AI"
-        allRow.visibility = if (here.size > 1) View.VISIBLE else View.GONE
-        allCheck.checked = here.isNotEmpty() && here.all { it.doc.path in selected }
+        allRow.visibility = if (shown.size > 1) View.VISIBLE else View.GONE
+        allCheck.checked = shown.isNotEmpty() && shown.all { it.doc.path in selected }
         bar.update()
         if (DocView.grid(this)) grid.notifyDataSetChanged() else list.notifyDataSetChanged()
     }
@@ -290,8 +282,7 @@ class DocumentsActivity : Activity(), PickBar.Page {
 
     private fun bind(h: FileRow, item: Docs.Item) {
         val d = item.doc
-        val s = Cloud.far(d.path)
-        h.swipe.bind(d.path, d.name, Cloud.button(this, item(item)), if (s != null || FileGroups.onCard(d.path)) null else ({ remove(item) }))
+        h.swipe.bind(d.path, d.name, Cloud.button(this, item(item)), if (FileGroups.onCard(d.path)) null else ({ remove(item) }))
         h.root.setOnClickListener { view(item) }
         h.root.setOnLongClickListener { details(item); true }
         h.check.checked = d.path in selected
@@ -300,7 +291,7 @@ class DocumentsActivity : Activity(), PickBar.Page {
         h.sign.show(item(item)) { list.notifyDataSetChanged() }
         h.name.text = item.title
         val l = item.label
-        h.sub.text = kit.lead(Ui.size(d.size), whenText(d.modified), if (s != null) "in the cloud" else null, if (l == null) "not sorted yet" else Docs.KINDS[l.kind])
+        h.sub.text = kit.lead(Ui.size(d.size), whenText(d.modified), if (l == null) "not sorted yet" else Docs.KINDS[l.kind])
         h.more(if (l == null) "" else listOfNotNull("Important".takeIf { l.important }, "Private".takeIf { l.sensitive }, "Can delete".takeIf { l.junk >= 0.7 }).joinToString(" · "), if (l != null && l.junk >= 0.7) Ui.BAD else Ui.GOLD)
     }
 

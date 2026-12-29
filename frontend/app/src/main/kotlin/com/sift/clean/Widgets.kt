@@ -8,7 +8,6 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
-import android.graphics.Typeface
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -19,10 +18,8 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.abs
-import kotlin.math.atan2
-import kotlin.math.hypot
 
-/** The design's ease-out curve, used by the wheel, the pages and the sheets. */
+/** The design's ease-out curve, used by the bars, the pages and the sheets. */
 val EASE = PathInterpolator(0.2f, 0.8f, 0.2f, 1f)
 
 /** A frame as tall as it is wide (review and trash tiles). */
@@ -153,7 +150,7 @@ class CheckDot(ctx: Context, private val onPicture: Boolean = false) : View(ctx)
             path.lineTo(o + 19 * u, o + 7 * u)
             canvas.drawPath(path, tick)
         }
-        if (!checked && onPicture) { fill.color = 0x40000000; canvas.drawCircle(c, c, c, fill) } // the ring is seen on a white picture too
+        if (!checked && onPicture) { fill.color = 0x66080A19; canvas.drawCircle(c, c, c, fill) } // the ring is seen on a white picture too
         if (!checked || onPicture) {
             ring.color = if (onPicture) Color.WHITE else Ui.CHECK_OFF
             canvas.drawCircle(c, c, r, ring)
@@ -222,158 +219,29 @@ class Seg(
     }
 }
 
-/** The storage wheel: a ring of coloured parts, the total in the middle. Tap a part to look at it. */
-class WheelView(ctx: Context, private val size: (Long) -> String = Ui::size) : View(ctx) {
-    class Part(val key: String, val name: String, val color: Int, val bytes: Long)
-
-    private var parts: List<Part> = emptyList()
-    private var full = 1L
-    private var used = 0L
-    private var note = ""
-    private var share = FloatArray(0)
-    private var anim: ValueAnimator? = null
-    private var focus = 0f
-    var picked: String? = null
-        private set
-    var onPicked: ((String?) -> Unit)? = null
-
-    private val d = resources.displayMetrics.density
-    private val sp = resources.displayMetrics.scaledDensityCompat()
-    private val arc = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val big = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Ui.serif(); textSize = 22 * sp; fontFeatureSettings = "lnum, tnum" }
-    private val unit = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.DEFAULT; textSize = 13.5f * sp }
-    private val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 11 * sp; textAlign = Paint.Align.CENTER }
-    private val box = RectF()
-
-    @Suppress("DEPRECATION")
-    private fun android.util.DisplayMetrics.scaledDensityCompat() = scaledDensity
-
-    fun set(parts: List<Part>, full: Long, used: Long, note: String) {
-        this.parts = parts
-        this.full = maxOf(full, 1)
-        this.used = used
-        this.note = note
-        if (picked != null && parts.none { it.key == picked && it.bytes > 0 }) { picked = null; focus = 0f }
-        val to = FloatArray(parts.size) { (parts[it].bytes.toDouble() / this.full).toFloat().coerceIn(0f, 1f) }
-        val from = if (share.size == to.size) share.copyOf() else FloatArray(to.size)
-        describe()
-        if (from.contentEquals(to)) { invalidate(); return }
-        run(from, to)
-    }
-
-    private fun run(from: FloatArray, to: FloatArray) {
-        anim?.cancel()
-        anim = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 1100
-            interpolator = EASE
-            addUpdateListener {
-                val t = it.animatedValue as Float
-                share = FloatArray(to.size) { i -> from[i] + (to[i] - from[i]) * t }
-                invalidate()
-            }
-            start()
-        }
-    }
-
-    /** Draws itself again from the start, when its page comes on screen. */
-    fun draw() {
-        if (parts.isEmpty() || anim?.isRunning == true) return
-        val to = FloatArray(parts.size) { (parts[it].bytes.toDouble() / full).toFloat().coerceIn(0f, 1f) }
-        run(FloatArray(to.size), to)
-    }
-
-    fun pick(key: String?) {
-        picked = if (key == picked) null else key
-        describe()
-        ValueAnimator.ofFloat(focus, if (picked != null) 1f else 0f).apply {
-            duration = 200
-            addUpdateListener { focus = it.animatedValue as Float; invalidate() }
-        }.start()
-        onPicked?.invoke(picked)
-    }
-
-    private fun describe() {
-        contentDescription = "${size(used)} $note. " + parts.filter { it.bytes > 0 }.joinToString(", ") { "${it.name} ${size(it.bytes)}" }
-    }
-
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val s = minOf(MeasureSpec.getSize(widthMeasureSpec), (SIZE * d).toInt())
-        setMeasuredDimension(s, s)
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        val u = width / 212f
-        val c = width / 2f
-        val r = 95 * u
-        box.set(c - r, c - r, c + r, c + r)
-        val round = 2 * Math.PI.toFloat() * 95
-        var at = 0f
-        // What is free: without it a nearly empty storage would show no ring at all.
-        arc.color = Ui.FREE
-        arc.strokeWidth = 14 * u
-        canvas.drawCircle(c, c, r, arc)
-        parts.forEachIndexed { i, p ->
-            val len = share.getOrElse(i) { 0f } * round
-            if (len > 0f) {
-                val on = p.key == picked
-                arc.color = p.color
-                arc.alpha = if (on || picked == null && focus == 0f) 255 else (255 * (1f - 0.72f * focus)).toInt()
-                arc.strokeWidth = (if (on) 14 + 5 * focus else 14f) * u
-                canvas.drawArc(box, -90 + at / round * 360, maxOf(len - 2.5f, 1f) / round * 360, false, arc)
-                at += len
-            }
-        }
-        val sel = parts.firstOrNull { it.key == picked }
-        val (num, un) = size(sel?.bytes ?: used).split(' ').let { it[0] to it.getOrElse(1) { "" } }
-        big.color = Ui.INK
-        unit.color = Ui.MUTED
-        small.color = Ui.MUTED
-        val gap = 2 * d
-        val w = big.measureText(num) + gap + unit.measureText(un)
-        // The name only while a part is chosen: the page's legend says the rest.
-        val line = sel?.name ?: note.takeIf { used == 0L }
-        val y = c + (if (line == null) 7 else 2) * d
-        canvas.drawText(num, c - w / 2, y, big)
-        canvas.drawText(un, c - w / 2 + big.measureText(num) + gap, y, unit)
-        if (line != null) canvas.drawText(line, c, y + 17 * d, small)
-    }
-
-    override fun onTouchEvent(e: MotionEvent): Boolean {
-        when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> return true
-            MotionEvent.ACTION_UP -> {
-                val u = width / 212f
-                val x = e.x - width / 2f
-                val y = e.y - height / 2f
-                val far = hypot(x, y) / u
-                if (far < 70) { if (picked != null) pick(picked) else performClick() }
-                else if (far < 112) {
-                    val turn = ((Math.toDegrees(atan2(x.toDouble(), -y.toDouble())) + 360) % 360 / 360).toFloat()
-                    var at = 0f
-                    parts.forEachIndexed { i, p ->
-                        val s = share.getOrElse(i) { 0f }
-                        if (turn >= at && turn < at + s) { pick(p.key); return true }
-                        at += s
-                    }
-                }
-                return true
-            }
-        }
-        return super.onTouchEvent(e)
-    }
-
-    override fun performClick(): Boolean { super.performClick(); return true }
-
-    companion object { /** Its width in dp. */ const val SIZE = 156 }
-}
-
-/** A thin bar cut into coloured parts: what a page's categories take. Small ones at the end share one grey part. */
+/** One straight bar cut into coloured parts: what fills a storage or a page. Every part can be seen, however small it is. */
 class SplitBar(ctx: Context) : View(ctx) {
     private var parts: List<Pair<Int, Long>> = emptyList()
     private val paint = Paint()
     private val clip = Path()
+    private val d = resources.displayMetrics.density
+    /** How much of it is drawn, from the left. */
+    private var shown = 1f
+    private var anim: ValueAnimator? = null
 
     fun set(p: List<Pair<Int, Long>>) { parts = p.filter { it.second > 0 }; invalidate() }
+
+    /** Grows from the left. */
+    fun grow() {
+        if (parts.isEmpty()) return
+        anim?.cancel()
+        anim = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 700
+            interpolator = EASE
+            addUpdateListener { shown = it.animatedValue as Float; invalidate() }
+            start()
+        }
+    }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         clip.reset()
@@ -381,20 +249,85 @@ class SplitBar(ctx: Context) : View(ctx) {
     }
 
     override fun onDraw(canvas: Canvas) {
-        val sum = parts.sumOf { it.second }
-        if (sum <= 0) return
+        if (parts.isEmpty()) return
         canvas.clipPath(clip)
         paint.color = Ui.FREE
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
-        val gap = 2 * resources.displayMetrics.density
+        paint.color = Ui.CARD
+        canvas.clipRect(0f, 0f, width * shown, height.toFloat())
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint) // shows between the parts
+        val gap = 2 * d
         var x = 0f
-        for ((color, bytes) in parts) {
-            val w = (bytes.toDouble() / sum * width).toFloat()
-            if (w < gap * 1.5f) break
-            paint.color = color
-            canvas.drawRect(x, 0f, x + w - gap, height.toFloat(), paint)
-            x += w
+        widths(parts.map { it.second }, width - gap * (parts.size - 1), 4 * d).forEachIndexed { i, w ->
+            paint.color = parts[i].first
+            canvas.drawRect(x, 0f, x + w, height.toFloat(), paint)
+            x += w + gap
         }
+    }
+
+    companion object {
+        /** [all] shared out by [sizes], but nobody gets less than [least]: the large ones give it. */
+        fun widths(sizes: List<Long>, all: Float, least: Float): List<Float> {
+            if (sizes.isEmpty()) return emptyList()
+            if (least * sizes.size >= all) return sizes.map { all / sizes.size }
+            val small = HashSet<Int>()
+            while (true) {
+                val sum = sizes.indices.filter { it !in small }.sumOf { sizes[it] }.toDouble()
+                val left = all - least * small.size
+                fun of(i: Int) = if (i in small) least else (sizes[i] / sum * left).toFloat()
+                val more = sizes.indices.filter { it !in small && of(it) < least }
+                if (more.isEmpty()) return sizes.indices.map(::of)
+                small.addAll(more)
+            }
+        }
+    }
+}
+
+/** A gold ring that fills: how far one file is on its way. While it waits, only its pale track is there. */
+class Ring(ctx: Context, private val onPicture: Boolean) : View(ctx) {
+    /** Asked again while the ring is on screen: the percent that is there. */
+    var part: (() -> Int)? = null
+        set(v) { field = v; invalidate() }
+    private val d = resources.displayMetrics.density
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3 * d; strokeCap = Paint.Cap.ROUND }
+    private val back = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    override fun onDraw(canvas: Canvas) {
+        val p = part ?: return
+        val c = width / 2f
+        val r = c - 2 * d
+        if (onPicture) { back.color = 0x80080A19.toInt(); canvas.drawCircle(c, c, c, back) }
+        paint.color = if (onPicture) 0x59FFFFFF else Ui.FREE
+        canvas.drawCircle(c, c, r, paint)
+        paint.color = if (onPicture) 0xFFE2C27E.toInt() else Ui.GOLD
+        val now = p()
+        if (now > 0) canvas.drawArc(c - r, c - r, c + r, c + r, -90f, 3.6f * now.coerceAtMost(100), false, paint)
+        postInvalidateDelayed(300)
+    }
+}
+
+/** A thin bar that fills from the left: how far something is. */
+class ThinBar(ctx: Context) : View(ctx) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var part = 0f
+    private var color = Ui.GOLD
+
+    /** [percent] of it, in this [color]. */
+    fun show(percent: Int, color: Int) {
+        val p = percent.coerceIn(0, 100) / 100f
+        if (p == part && color == this.color) return
+        part = p
+        this.color = color
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val h = height.toFloat()
+        paint.color = Ui.FREE
+        canvas.drawRoundRect(0f, 0f, width.toFloat(), h, h / 2, h / 2, paint)
+        if (part <= 0) return
+        paint.color = color
+        canvas.drawRoundRect(0f, 0f, maxOf(h, width * part), h, h / 2, h / 2, paint)
     }
 }
 

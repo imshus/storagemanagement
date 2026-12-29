@@ -67,13 +67,6 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:exported="false" />
 
-        <!-- The cloud. Not made anew when the phone turns: it shows the recovery code only once. -->
-        <activity
-            android:name=".CloudActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
-            android:exported="false"
-            android:windowSoftInputMode="adjustResize" />
-
         <!-- Hands a file that was opened from the cloud to the app that shows it. -->
         <provider
             android:name=".CloudFiles"

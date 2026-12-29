@@ -75,7 +75,7 @@ object Google {
     private fun granted(ctx: Context): Set<String> = prefs(ctx).getStringSet("access", null).orEmpty()
     fun isOn(ctx: Context) = granted(ctx).isNotEmpty()
     fun email(ctx: Context): String? = prefs(ctx).getString("email", null)
-    /** The user may have allowed only Drive or only Gmail. */
+    /** The user may have allowed only to see the storage, only Drive or only Gmail. */
     fun can(ctx: Context, access: String) = access in granted(ctx)
     private fun tell() { ui.post { listeners.forEach { it() } } }
 
@@ -84,10 +84,14 @@ object Google {
     private fun request(access: Collection<String>, email: String?) = AuthorizationRequest.builder().setRequestedScopes(access.map { Scope(it) })
         .apply { if (email != null) setAccount(Account(email, "com.google")) }.build()
 
-    /** Opens Google's own page: which account, and what Swift may do. */
-    fun connect(act: Activity, say: (String) -> Unit) {
+    /**
+     * Opens Google's own page: which account, and what Swift may do. Without [more] it asks only for the light access that
+     * shows how full the account is, which Google gives to apps it has not checked too. What was allowed before stays.
+     */
+    fun connect(act: Activity, more: List<String>, say: (String) -> Unit) {
         val client = Identity.getAuthorizationClient(act)
-        client.authorize(request(listOf(GoogleApi.DRIVE_ACCESS, GoogleApi.MAIL_ACCESS), email(act)))
+        val want = granted(act) + more
+        client.authorize(request(if (want.any { it in GoogleApi.SPACE_ACCESS }) want else want + GoogleApi.FILE_ACCESS, email(act)))
             .addOnSuccessListener(act) { r ->
                 val page = r.pendingIntent
                 if (!r.hasResolution() || page == null) return@addOnSuccessListener connected(act, r, say)
@@ -108,10 +112,10 @@ object Google {
     }
 
     private fun connected(act: Activity, r: AuthorizationResult, say: (String) -> Unit) {
-        val ok = r.grantedScopes.filter { it == GoogleApi.DRIVE_ACCESS || it == GoogleApi.MAIL_ACCESS }
-        if (r.accessToken == null || ok.isEmpty()) return say("Not connected: Swift needs access to Drive or Gmail")
-        prefs(act).edit().putStringSet("access", ok.toSet()).apply()
-        CleanLog.add("GOOGLE: connected, ${ok.size} of 2 allowed")
+        val ok = r.grantedScopes.filterTo(HashSet()) { it in GoogleApi.SPACE_ACCESS || it == GoogleApi.MAIL_ACCESS }
+        if (r.accessToken == null || ok.isEmpty()) return say("Not connected: nothing was allowed at Google")
+        prefs(act).edit().putStringSet("access", ok).apply()
+        CleanLog.add("GOOGLE: connected, space=${ok.any { it in GoogleApi.SPACE_ACCESS }} drive=${GoogleApi.DRIVE_ACCESS in ok} mail=${GoogleApi.MAIL_ACCESS in ok}")
         forget()
         key = r.accessToken
         load(act.applicationContext, now = true)
@@ -237,8 +241,8 @@ object Google {
         Thread {
             val api = api(app)
             var trouble: Throwable? = null
-            fun step(access: String, job: () -> Unit) {
-                if (my != turn || trouble is Ended || !can(app, access)) return
+            fun step(vararg access: String, job: () -> Unit) {
+                if (my != turn || trouble is Ended || access.none { can(app, it) }) return
                 try { job() } catch (e: Exception) {
                     CleanLog.add("GOOGLE: ${e.javaClass.simpleName} ${(e as? GoogleApi.Problem)?.message.orEmpty()}")
                     if (trouble == null || e is Ended) trouble = e
@@ -252,7 +256,7 @@ object Google {
                 for (part in ids.take(first).chunked(STEP)) { if (my != turn) return; items = items + api.read(part); keep(p, Found(items, ids, more)) }
                 if (ids.isEmpty()) keep(p, Found(items, ids, more))
             }
-            step(GoogleApi.DRIVE_ACCESS) { val s = api.space(); if (my == turn) { space = s; remember(app, s.email); tell() } }
+            step(*GoogleApi.SPACE_ACCESS.toTypedArray()) { val s = api.space(); if (my == turn) { space = s; remember(app, s.email); tell() } }
             if (space == null) step(GoogleApi.MAIL_ACCESS) { val a = api.address(); if (my == turn) remember(app, a) }
             step(GoogleApi.DRIVE_ACCESS) { val l = api.files(); keep(Part.FILES, Found(l, l.map { it.id }, false)) }
             step(GoogleApi.DRIVE_ACCESS) { val l = api.trashed(); keep(Part.TRASH, Found(l, l.map { it.id }, false)); if (my == turn) { count(); tell() } }
@@ -303,7 +307,7 @@ object Google {
         return r
     }
 
-    /** The lists and the wheel after [ids] of [p] went to the trash. */
+    /** The lists and the storage after [ids] of [p] went to the trash. */
     fun gone(p: Part, ids: Set<String>) {
         val items = found[p]?.items.orEmpty().filter { it.id in ids }
         for (q in Part.entries) if (q.access == p.access && q != Part.TRASH) found[q]?.let { found[q] = it.without(ids) }
@@ -315,7 +319,7 @@ object Google {
         tell()
     }
 
-    /** The lists and the wheel after [ids] left the trash of Drive: [back] in Drive, or deleted for good. */
+    /** The lists and the storage after [ids] left the trash of Drive: [back] in Drive, or deleted for good. */
     fun leftTrash(ids: Set<String>, back: Boolean) {
         val items = found[Part.TRASH]?.items.orEmpty().filter { it.id in ids }
         val bytes = items.sumOf { it.bytes }

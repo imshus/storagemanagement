@@ -22,7 +22,6 @@ class TrashTab(private val host: MainActivity) : Kit(host), Tab {
     override val title: String get() = open?.let { Engine.kindName(it.kind) } ?: "Trash"
 
     private val body = column()
-    private val total = total()
     private val rows = column()
     private val buttons = column()
     private val listPage = page(body)
@@ -65,7 +64,6 @@ class TrashTab(private val host: MainActivity) : Kit(host), Tab {
     private fun pictures(g: Group) = g.kind !in Audio.KINDS && g.kind != "whatsapp_document" && g.kind != "installer" && g.items.count { Thumbs.isImage(it.file.path) || Thumbs.isVideo(it.file.path) } * 2 >= g.items.size
 
     override val view = FrameLayout(ctx).apply {
-        body.addView(total.root)
         body.addView(rows)
         buttons.addView(button("Restore all") { restore(items) })
         buttons.addView(button("Empty trash", Style.DANGER) { confirmEmpty() }, lp(t = 8))
@@ -77,6 +75,7 @@ class TrashTab(private val host: MainActivity) : Kit(host), Tab {
         addView(names.view, FrameLayout.LayoutParams(MATCH, MATCH))
     }
 
+    override fun meta(): Pair<String, String>? = (open?.items ?: items).let { l -> if (l.isEmpty()) null else Ui.size(l.sumOf { it.file.length() }) to Ui.count(l.size, "item") }
     override fun shown() = load()
     override fun update() { if (host.page == MainActivity.Page.TRASH) load() }
 
@@ -89,8 +88,7 @@ class TrashTab(private val host: MainActivity) : Kit(host), Tab {
     }
 
     private fun show() {
-        total.big.text = Ui.size(groups.sumOf { it.bytes })
-        total.small.text = Ui.count(items.size, "item")
+        host.metaChanged()
         rows.removeAllViews()
         val l = list(rows)
         if (groups.isEmpty()) l.addView(none("Trash is empty"))

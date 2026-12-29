@@ -15,6 +15,7 @@ import android.os.storage.StorageManager
 import android.provider.Settings
 import android.util.LruCache
 import android.view.View
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -31,6 +32,12 @@ object AppSizes {
 
     @Volatile var last: List<App>? = null
         private set
+
+    /** How many apps there are, as they were counted last. */
+    @Volatile var count = 0
+        private set
+    /** Counts them; needs no access. Not on the main thread. */
+    fun count(ctx: Context) { count = try { ctx.packageManager.getInstalledApplications(0).size } catch (_: Exception) { count } }
 
     fun allowed(ctx: Context): Boolean {
         val ops = ctx.getSystemService(AppOpsManager::class.java)
@@ -70,19 +77,19 @@ object AppSizes {
                 ),
             )
         }
-        return out.sortedByDescending { it.bytes }.also { last = it }
+        return out.sortedByDescending { it.bytes }.also { last = it; count = it.size }
     }
 }
 
-/** "Apps" on the phone wheel: the apps with a cache to clear, every app with Uninstall, and what else is counted there. */
+/** "Apps" on the card of the phone: all caches with one button, every app with a broom and Uninstall, and what else is counted there. */
 class AppsTab(private val host: MainActivity) : Kit(host), Tab {
-    override val title = "Apps and system"
+    override val title = "Apps"
 
     private var apps: List<AppSizes.App>? = AppSizes.last
     private var loading = false
     private var again = false
     private val picked = HashSet<String>()
-    /** 0 = only apps whose cache can be cleared, the most cache first; 1 = every app, the largest first. */
+    /** 0 = every app, the largest first; 1 = only apps whose cache can be cleared, the most cache first. */
     private var mode = 0
     /** An app whose cache page was opened, with its cache before; "" = the caches of all apps. */
     private var watched: Pair<String, Long>? = null
@@ -94,7 +101,6 @@ class AppsTab(private val host: MainActivity) : Kit(host), Tab {
     private val find = SearchBox(this, "Search an app") { filter() }
     private var meta: Pair<String, String>? = null
     override fun meta() = meta
-    private val bar = SplitBar(ctx)
     private val access = column()
     private val cacheBox = column()
     private val rest = column()
@@ -103,10 +109,9 @@ class AppsTab(private val host: MainActivity) : Kit(host), Tab {
 
     init {
         val head = column()
-        head.addView(bar, lp(MATCH, dp(12), l = 4, t = 4, r = 4, b = 14))
         head.addView(access)
         head.addView(cacheBox)
-        head.addView(Seg(ctx, listOf("Clear cache", "All apps")) { mode = it; picked.clear(); filter(); host.dockChanged(); list.view.setSelection(0) }.apply { choose(0) }, lp(b = 12))
+        head.addView(Seg(ctx, listOf("Installed", "Highest cache")) { mode = it; picked.clear(); filter(); host.dockChanged(); list.view.setSelection(0) }.apply { choose(0) }, lp(b = 12))
         list.header(head)
         list.footer(rest)
         list.start()
@@ -118,8 +123,19 @@ class AppsTab(private val host: MainActivity) : Kit(host), Tab {
         CacheHelper.onDone = { if (!host.isDestroyed) told() }
     }
 
-    override fun shown() { show(); measure(); told() }
-    override fun update() { if (host.page == MainActivity.Page.APPS) shown() }
+    override fun shown() { show(); measure(); told(); again() }
+    override fun update() { if (host.page == MainActivity.Page.APPS) { show(); measure() } }
+
+    /** An app came, went or was updated. */
+    fun changed() { if (host.page == MainActivity.Page.APPS) measure() }
+
+    /** While the page is open the sizes are measured again and again, so what other apps fill or clear is seen by itself. */
+    private val tick = Runnable {
+        if (host.page != MainActivity.Page.APPS || host.isDestroyed) return@Runnable
+        if (view.windowVisibility == View.VISIBLE && !CacheHelper.busy) measure()
+        again()
+    }
+    private fun again() { view.removeCallbacks(tick); view.postDelayed(tick, 12_000) }
 
     fun reset() { picked.clear(); find.empty(); watched = null; list.view.setSelection(0) }
 
@@ -171,7 +187,7 @@ class AppsTab(private val host: MainActivity) : Kit(host), Tab {
         val l = apps
         val sized = l != null && l.any { it.bytes >= 0 } && AppSizes.allowed(ctx)
         l?.let { a -> picked.retainAll(a.mapTo(HashSet()) { it.pkg }) }
-        meta = Ui.size(s.size(Stock.OTHER)) to if (l == null) "Reading your apps…" else "${Ui.count(l.size, "app")} and the system"
+        meta = Ui.size(s.size(Stock.OTHER)) to if (l == null) "Reading…" else Ui.count(l.size, "app")
 
         val music = s.clips.filter { it.kind != "call_recording" && !Stock.inWhatsApp(it.path) && !FileGroups.onCard(it.path) }.sumOf { it.size }
         val parts = arrayListOf(
@@ -186,9 +202,6 @@ class AppsTab(private val host: MainActivity) : Kit(host), Tab {
         parts.add(Part(if (sized) "Android system" else "Apps and Android system", if (sized) "Cannot be cleaned" else "Not split yet", R.drawable.ic_gear, Ui.OTHER, left, null))
         parts.removeAll { it.bytes <= 0 }
 
-        val kinds = if (sized) l.orEmpty().groupBy { it.group }.map { (g, a) -> color(g) to a.sumOf { maxOf(0L, it.bytes) } }.sortedByDescending { it.second } else emptyList()
-        bar.set(kinds + parts.map { it.color to it.bytes })
-
         access.removeAllViews()
         if (!AppSizes.allowed(ctx)) {
             val c = card(access)
@@ -200,9 +213,21 @@ class AppsTab(private val host: MainActivity) : Kit(host), Tab {
         val can = clearable(l.orEmpty())
         if (can.isNotEmpty()) {
             // Without the helper, Android 11 and newer can at least clear the open folders of all apps, after a question.
-            val all = if (CacheHelper.here || Build.VERSION.SDK_INT >= 30) listOf(pill("Clear all") { if (CacheHelper.here) clear(clearable(apps.orEmpty())) else clearOpen() }) else emptyList()
-            val how = if (CacheHelper.here) "${Ui.count(can.size, "app")} · your photos, chats and logins stay" else if (all.isEmpty()) "Tap the broom of an app to clear it" else if (Build.VERSION.SDK_INT >= 31) "${Ui.size(can.sumOf { maxOf(0L, it.shared) })} at once, the rest app by app" else "Your photos and chats stay"
-            row(list(cacheBox), badge(R.drawable.ic_sweep, Ui.ACCENT, Ui.SOFT), "Cache of your apps", lead(Ui.size(can.sumOf { it.cache }), how), all).sub.maxLines = 2
+            val all = CacheHelper.here || Build.VERSION.SDK_INT >= 30
+            val how = if (CacheHelper.here) "${Ui.count(can.size, "app")} · photos, chats and logins stay" else if (!all) "Tap the broom of an app to clear it" else if (Build.VERSION.SDK_INT >= 31) "${Ui.size(can.sumOf { maxOf(0L, it.shared) })} at once, the rest app by app" else "Your photos and chats stay"
+            val c = card(cacheBox, 14)
+            val top = across()
+            val t = column()
+            val size = Ui.size(can.sumOf { it.cache })
+            t.addView(across().apply {
+                isBaselineAligned = true
+                addView(text(size, 24f).apply { typeface = Ui.serif(); fontFeatureSettings = "lnum, tnum"; includeFontPadding = false })
+                addView(text("in cache", 12f, Ui.MUTED), lp(WRAP, WRAP, l = 6))
+            })
+            t.addView(text(how, 11.5f, Ui.MUTED), lp(t = 3))
+            top.addView(t, lp(0, WRAP, 1f, r = 10))
+            if (all) top.addView(clearButton { if (CacheHelper.here) clear(clearable(apps.orEmpty())) else clearOpen() }, LinearLayout.LayoutParams(WRAP, dp(44)))
+            c.addView(top)
         }
 
         rest.removeAllViews()
@@ -221,16 +246,37 @@ class AppsTab(private val host: MainActivity) : Kit(host), Tab {
         if (host.page == MainActivity.Page.APPS) host.metaChanged()
     }
 
+    /** The round button with the broom: every cache with one tap. */
+    private fun clearButton(go: () -> Unit) = across().apply {
+        background = Ui.shape(ctx, Ui.ACCENT, 22)
+        setPadding(dp(16), 0, dp(18), 0)
+        contentDescription = "Clear every cache"
+        isFocusable = true
+        addView(icon(R.drawable.ic_sweep, Ui.ON_ACCENT, 19), LinearLayout.LayoutParams(dp(19), dp(19)).apply { rightMargin = dp(8) })
+        addView(text("Clear", 13f, Ui.ON_ACCENT, 700))
+        setOnClickListener { go() }
+        Ui.press(this)
+        ripple(this)
+    }
+
+    /** A button at the end of a row, on its own soft ground. */
+    private fun square(pic: Int, color: Int, back: Int) = FrameLayout(ctx).apply {
+        layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { leftMargin = dp(8) }
+        background = Ui.shape(ctx, back, 12)
+        addView(icon(pic, color, 18))
+        ripple(this)
+    }
+
     private fun filter() {
         val q = find.text
         val l = apps.orEmpty().filter { AutoFind.match(it.name, q) }
         list.show(
-            if (mode == 0) clearable(l) else if (l.any { it.bytes >= 0 }) l else l.sortedBy { it.name.lowercase() },
+            if (mode == 1) clearable(l) else if (l.any { it.bytes >= 0 }) l else l.sortedBy { it.name.lowercase() },
             when {
                 apps == null -> "Reading your apps…"
-                q.isNotBlank() -> "No app matches \"${q.trim()}\"" + if (mode == 0) " here. Look in All apps" else ""
-                mode == 0 && !AppSizes.allowed(ctx) -> "Allow Usage access above to see the cache of your apps"
-                mode == 0 -> "Nothing to clear"
+                q.isNotBlank() -> "No app matches \"${q.trim()}\"" + if (mode == 1) " here. Look in Installed" else ""
+                mode == 1 && !AppSizes.allowed(ctx) -> "Allow Usage access above to see the cache of your apps"
+                mode == 1 -> "Nothing to clear"
                 else -> "No apps"
             },
         )
@@ -248,8 +294,8 @@ class AppsTab(private val host: MainActivity) : Kit(host), Tab {
         val pic = ImageView(ctx)
         val r = rowView(pic, "", "")
         r.sub.oneLine()
-        val broom = mini(R.drawable.ic_sweep) {}
-        val bin = mini(R.drawable.ic_trash) {}
+        val broom = square(R.drawable.ic_sweep, Ui.ACCENT, Ui.SOFT)
+        val bin = square(R.drawable.ic_trash, Ui.BAD, Ui.tint(Ui.RED))
         val check = CheckDot(ctx)
         val tick = hit(check)
         r.root.addView(broom)
@@ -263,16 +309,16 @@ class AppsTab(private val host: MainActivity) : Kit(host), Tab {
     private fun bind(h: Row, a: AppSizes.App) {
         h.pic.setImageDrawable(pics.get(a.pkg) ?: try { ctx.packageManager.getApplicationIcon(a.pkg).also { pics.put(a.pkg, it) } } catch (_: Exception) { null })
         h.name.text = a.name
-        val can = mode == 0 || clearable(listOf(a)).isNotEmpty()
-        h.sub.text = if (a.bytes < 0) (if (a.own) "Installed by you" else "Came with the phone") else if (mode == 0) lead("${Ui.size(a.cache)} cache", "app ${Ui.size(maxOf(0L, a.bytes - a.cache))}") else lead(Ui.size(a.bytes), if (can) "cache ${Ui.size(a.cache)}" else null)
-        h.broom.visibility = if (can) View.VISIBLE else View.INVISIBLE
+        val can = mode == 1 || clearable(listOf(a)).isNotEmpty()
+        h.sub.text = if (a.bytes < 0) (if (a.own) "Installed by you" else "System") else if (mode == 1) lead("${Ui.size(a.cache)} cache", "app ${Ui.size(maxOf(0L, a.bytes - a.cache))}") else lead(Ui.size(a.bytes), if (can) "cache ${Ui.size(a.cache)}" else null, if (a.own) null else "System")
+        h.broom.visibility = if (can) View.VISIBLE else View.GONE
         h.broom.contentDescription = "Clear the cache of ${a.name}"
         h.broom.setOnClickListener { clear(listOf(a)) }
         // Apps that came with the phone cannot be uninstalled.
-        h.bin.visibility = if (a.own) View.VISIBLE else View.INVISIBLE
+        h.bin.visibility = if (a.own) View.VISIBLE else View.GONE
         h.bin.contentDescription = "Uninstall ${a.name}"
         h.bin.setOnClickListener { uninstall(listOf(a)) }
-        h.tick.visibility = if (mode == 0) View.GONE else if (a.own) View.VISIBLE else View.INVISIBLE
+        h.tick.visibility = if (mode == 1) View.GONE else if (a.own) View.VISIBLE else View.INVISIBLE
         h.check.checked = a.pkg in picked
         h.tick.contentDescription = if (a.pkg in picked) "${a.name}, selected" else "Select ${a.name}"
         h.tick.setOnClickListener {
@@ -305,7 +351,7 @@ class AppsTab(private val host: MainActivity) : Kit(host), Tab {
         Toast.makeText(ctx, "Tap Storage, then Clear cache", Toast.LENGTH_LONG).show()
     }
 
-    /** Asked once; from then on the broom and "Clear all" work with one tap. */
+    /** Asked once; from then on the broom and "Clear" work with one tap. */
     private fun switchOn(wish: List<String>) {
         AlertDialog.Builder(ctx)
             .setTitle("Turn on one switch, only once")
@@ -416,22 +462,6 @@ class AppsTab(private val host: MainActivity) : Kit(host), Tab {
         }
         show()
         next()
-    }
-
-    private fun color(group: String): Int = when (group) {
-        "Games" -> Ui.VIOLET
-        "Chat and social" -> Ui.DOCS
-        "Money" -> Ui.SKY
-        "Shopping" -> Ui.COPPER
-        "Browsers" -> Ui.PHOTOS
-        "Music and audio" -> Ui.AUDIO
-        "Video" -> Ui.VIDEOS
-        "Photos and camera" -> Ui.GREEN
-        "News" -> Ui.TRASH
-        "Maps and travel" -> Ui.OLIVE
-        "Work and tools" -> Ui.RED
-        FileGroups.PHONE_APPS -> Ui.OTHER
-        else -> Ui.VIOLET
     }
 
     companion object {
