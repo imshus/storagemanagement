@@ -68,33 +68,46 @@ Open the app. In the Setup section, allow every item until each one is green:
 The test passed if the log shows `locked=true` and `moved=20 failed=0`.
 
 ## Screen design
-The current design is in `design/`. It is a web page that looks and behaves like the app. All names, files and numbers are sample data.
+The current design is in `design/`. It is a web page that looks and behaves like the app. All names, files, apps and numbers are sample data.
 
-    python -m http.server 5191 --directory design
+    python design/nocache.py
 
-- http://localhost:5191/mobile.html shows the app only, as on a phone.
-- http://localhost:5191/swift-3.6.html also shows a list of screens beside the phone.
+- http://localhost:5191/swift-3.6.html shows the phone.
+- http://localhost:5191/mobile.html fills a small screen with the app.
+
+The server does not let the browser keep old copies, so a refresh always shows the latest design.
 
 ### What the design has
 | Area | Behaviour |
 |---|---|
-| Home | Three tabs: Phone, WhatsApp, Google. One storage wheel each. No app name at the top |
-| Auto delete | Switches for kinds of files, groups and people, with search |
-| Photos and videos | Grid by day, check box at the top left of each item |
+| Bottom menu | Home, Trash, Cloud, Settings |
+| Home | Three tabs: Phone, WhatsApp, Google. No app name at the top |
+| Storage card | Total, one straight bar and tiles, from the largest to the smallest, with file count and size |
+| Apps | A tile under Phone. Search, total cache with **Clear**, then **Installed** or **Highest cache** |
+| App actions | Installed apps: clear cache and delete. System apps: clear cache only |
+| Cloud | Files saved to the cloud, with filters: All, Photos, Videos, Docs, Audio. **To phone** brings files back. No delete here |
+| Upload | A progress card with percentage, file count and size, and a ring on each file |
+| Photos, videos and documents | Grid by day. Documents show a page preview. Check box at the top left |
 | Selecting | Some items: **Move to cloud** and **Delete**. Select all: **Move to cloud** only |
-| WhatsApp media | Search and sort on one line in Photos, Videos, Voice notes and Documents. After a search, **Select all** also offers **Delete** |
-| Title bar | Total size and file count are on the right of the title |
+| Search | Voice notes and WhatsApp documents (by person or group), apps, and auto delete. Not on photos or videos |
+| Show and hide | A small arrow on the storage card, auto delete, groups, people and each date |
+| Auto delete | Switches for kinds of files, groups and people, with search |
 | Files | PDF and sheet files open inside the app |
 | Trash | Restore deleted files within 7 days |
 | Theme | Light and dark. Navy and gold colours. Switch in Settings |
 
 ### Design rules
+- The user is a busy adult, 30 to 50 years old. Keep screens clear and easy to read.
 - Camera photos are never deleted.
 - Keep text short. Use calm motion.
 
 ### Not real yet
-- The Google tab shows sample numbers only. Its labels do not open anything.
-- Cloud upload, deletion and search work on sample data in the page only.
+- The Google tab shows sample numbers only. Its tiles do not open anything.
+- Cloud upload, deletion, cache clearing and search work on sample data in the page only.
+
+### To check before building the real app
+- Android does not let an app silently clear the cache of other apps. Each app may need its settings page, and clearing all cache needs a system permission screen.
+- Android does not let an app delete system apps.
 
 ## Backend work
 Read `HANDOFF-BACKEND.md`. It describes the data flow, the API, what to store and the accuracy check.

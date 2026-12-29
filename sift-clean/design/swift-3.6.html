@@ -241,6 +241,65 @@ header .meta b{display:block;font-size:14px}header .meta span{display:block;font
 .tools .search{padding:0 12px;gap:8px}.tools .search input{height:42px}
 .tools select{font:inherit;font-size:13px;font-weight:600;color:var(--ink);background:var(--card);border:1px solid var(--line);padding:0 12px;cursor:pointer}
 .tools select:focus-visible{border-color:var(--accent)}
+.legend button{align-items:center}
+.legend button>span{display:block;min-width:0}
+.legend button b{display:block;margin:0;font-size:12.5px}
+.legend button small{display:block;font-size:11px;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+.wheel div span{display:block}
+.selline{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.selline .selall{margin:0}
+.selline select{font:inherit;font-size:13px;font-weight:600;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:12px;height:40px;padding:0 12px;margin-left:auto}
+.cell{min-width:0}
+.cap{display:block;font-size:11px;line-height:1.3;padding:4px 2px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kind{position:absolute;right:7px;top:8px;z-index:1;font-size:10px;font-weight:800;color:#fff;border-radius:6px;padding:2px 5px;pointer-events:none}
+.tile .tick[aria-checked=false] .check{box-shadow:0 0 0 1px rgba(8,10,25,.25)}
+.ring{display:block;width:24px;height:24px;border-radius:50%;background:conic-gradient(var(--gold) calc(var(--p)*1%),rgba(255,255,255,.55) 0);-webkit-mask:radial-gradient(circle,transparent 7px,#000 8px);mask:radial-gradient(circle,transparent 7px,#000 8px);filter:drop-shadow(0 0 2px rgba(8,10,25,.7))}
+.up{position:absolute;left:14px;right:14px;bottom:72px;z-index:6;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:12px 14px;box-shadow:0 16px 34px -14px rgba(8,10,25,.55);animation:rise .3s ease-out}
+.uphead{display:flex;justify-content:space-between;font-size:13px;margin-bottom:8px}
+.upbar{height:6px;border-radius:3px;background:var(--free);overflow:hidden;margin-bottom:6px}
+.upbar i{display:block;height:100%;background:var(--gold);border-radius:3px;transition:width .1s linear}
+.up>span{font-size:11.5px;color:var(--muted)}
+.up.done .upbar i{background:var(--good)}
+.phone:has(.up:not([hidden])) main{padding-bottom:110px}
+.phone:has(.up:not([hidden])) .dock.float{bottom:170px}
+.phone:has(.up:not([hidden])) .toast{bottom:170px}
+header .meta .oncloud{display:flex;align-items:center;justify-content:flex-end;gap:3px;color:var(--good)}
+header .meta .oncloud svg.i{width:13px;height:13px}
+.cap{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-word}
+.wheelcard .barhead{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:0 2px 10px}
+.barhead b{font-family:"Noto Serif",Georgia,serif;font-size:26px;font-weight:600}
+.barhead small{font-size:13px;color:var(--muted)}
+.barhead span{font-size:12px;color:var(--muted)}
+.bar{display:flex;gap:2px;height:16px;border-radius:8px;overflow:hidden;background:var(--free);margin-bottom:12px}
+.bar i{display:block;height:100%;min-width:4px;transform-origin:left;animation:grow .7s ease-out}
+@keyframes grow{from{transform:scaleX(0)}}
+@media (prefers-reduced-motion:reduce){.bar i{animation:none}}
+/* only the phone on screen */
+.side{display:none!important}
+body{display:flex;justify-content:center;align-items:center;min-height:100vh;margin:0}
+.legend button:first-child:nth-last-child(odd){grid-column:1/-1}
+.cachecard{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;margin-bottom:12px}
+.cachecard b{display:block;font-family:"Noto Serif",Georgia,serif;font-size:24px;font-weight:600}
+.cachecard small{font-size:12px;color:var(--muted)}
+.cachecard button{display:flex;align-items:center;gap:8px;height:44px;padding:0 20px;border-radius:22px;background:var(--accent);color:var(--onaccent);font-size:13px;font-weight:700}
+.cachecard svg.i{width:19px;height:19px}
+.ab{display:grid;place-items:center;width:40px;height:40px;flex:none;border-radius:12px;color:var(--ink)}
+.ab.del{color:#A44B4B}
+.ab:disabled,.cachecard button:disabled{opacity:.35}
+.row.app{gap:8px}
+.fold{display:inline-grid;place-items:center;width:32px;height:32px;flex:none;border-radius:16px;color:var(--muted)}
+.fold svg{width:16px;height:16px;transition:transform .2s}
+.fold[aria-expanded=false] svg{transform:rotate(-90deg)}
+.sect{display:flex;align-items:center;justify-content:space-between;margin:10px 0 4px}
+.sect h3{margin:0}
+.dname{display:flex;align-items:center;gap:2px}
+.wheelcard{position:relative}
+.wheelcard>.fold{position:absolute;right:8px;top:8px}
+.wheelcard .barhead{padding-right:30px}
+.legend[hidden]{display:none}
+.bar:last-of-type{margin-bottom:12px}
+.wheelcard:has(.legend[hidden]) .bar{margin-bottom:0}
+#nav button{min-width:0}
 </style>
 </head>
 <body>
@@ -280,10 +339,12 @@ header .meta b{display:block;font-size:14px}header .meta span{display:block;font
   <nav id="nav">
     <button data-v="home"><span><svg class="i"><use href="#i-home"/></svg></span>Home</button>
     <button data-v="trash"><span><svg class="i"><use href="#i-trash"/></svg></span>Trash</button>
+    <button data-v="cloud"><span><svg class="i"><use href="#i-done"/></svg></span>Cloud</button>
     <button data-v="settings"><span><svg class="i"><use href="#i-gear"/></svg></span>Settings</button>
   </nav>
   <div class="viewer" id="viewer" hidden></div>
   <div class="scrim" id="ask" hidden></div>
+  <div class="up" id="up" role="status" hidden></div>
   <div class="toast" id="toast" role="status"><span></span><button>Undo</button></div>
 </div>
 
@@ -346,6 +407,10 @@ chats.forEach((c, k) => {
 });
 files.filter(f => [4, 9, 60, 75, 87].includes(f.id)).forEach(f => f.state = 'cloud');
 const live = () => files.filter(f => !f.gone);
+files.forEach((f, i) => { if (i % 9 === 4) f.state = 'cloud'; });   // sample: some files are already in the cloud
+const kindOf = f => f.part.endsWith('photos') ? 'photos' : f.part.endsWith('videos') ? 'videos' : f.part.endsWith('docs') ? 'docs' : 'audio';
+const inCloud = f => f.state === 'cloud' || (f.state === 'busy' && f.to === 'phone');
+let kind = 'all';
 
 const autos = [
   ...[['Good morning wishes', true, 'photos', '#B48E4B'], ['Festival greetings', true, 'photos', '#8E4B5F'], ['Religious images', false, 'photos', '#6C5B85'], ['Memes and forwards', false, 'photos', '#9D5B52'], ['Screenshots', false, 'photos', '#4A7C8B'], ['Food photos', false, 'photos', '#4F7D69'], ['Call recordings', false, 'calls', '#B48E4B'], ['Old documents', false, 'docs', '#4F7D69']].map(([name, on, part, c]) => ({ name, on, part, c, of:'Kinds' })),
@@ -357,7 +422,7 @@ let at = { v:'home' }, trail = [], sort = 'new', picked = new Set(), query = '',
 const main = $('#main');
 function go(to, keep) {
   if (keep !== false && at.v !== to.v) trail.push({ at, top: main.scrollTop });
-  if (['home', 'trash', 'settings'].includes(to.v)) trail = [];
+  if (['home', 'trash', 'cloud', 'settings'].includes(to.v)) trail = [];
   at = to; picked.clear(); query = ''; only = 'All'; type = 'all';
   render(); main.scrollTop = 0;
 }
@@ -367,9 +432,10 @@ $('#nav').onclick = e => { const b = e.target.closest('button'); if (b) go({ v:b
 function listOf() {
   let l = live();
   if (at.v === 'part') l = l.filter(f => f.part === at.part);
+  if (at.v === 'cloud') l = l.filter(f => inCloud(f) && (kind === 'all' || kindOf(f) === kind));
   if (at.v === 'chat') l = l.filter(f => f.chat === at.chat && (type === 'all' || f.part === type));
   const q = query.trim().toLowerCase();
-  if (q && at.v === 'part' && at.part.startsWith('wa')) l = l.filter(f => f.chat.toLowerCase().includes(q));
+  if (q && at.v === 'part' && ['wavoice', 'wadocs'].includes(at.part)) l = l.filter(f => f.chat.toLowerCase().includes(q));
   return l.sort((a, b) => (sort === 'big' ? b.mb - a.mb : b.when - a.when) || a.id - b.id);
 }
 
@@ -379,17 +445,26 @@ const label = f => f.type === 'xlsx' ? f.name.split('.').pop().toUpperCase() : f
 const time = s => `${s / 60 | 0}:${p2(s % 60)}`;
 const day = d => { const n = Math.round((new Date(NOW).setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 864e5); return n === 0 ? 'Today' : n === 1 ? 'Yesterday' : d.toLocaleDateString('en-GB', { day:'numeric', month:'long' }); };
 const check = '<span class="check">' + icon('check') + '</span>';
-const cloudBtn = (f, cls) => f.state === 'busy' ? `<span class="${cls}"><span class="spin"></span></span>`
+const cloudBtn = (f, cls) => f.state === 'busy' ? `<span class="${cls}" data-ring="${f.id}" data-cls="${cls}" role="progressbar" aria-label="Uploading ${f.name}"><span class="ring" style="--p:${f.pct || 0}"></span></span>`
   : `<button class="${cls} ${f.state === 'cloud' ? 'saved' : ''}" data-do="cloud" data-id="${f.id}" aria-label="${f.state === 'cloud' ? 'In the cloud. Bring back to the phone' : 'Move to cloud'}: ${f.name}">${icon(f.state === 'cloud' ? 'done' : 'cloud')}</button>`;
 const canBin = f => !f.camera && f.state === 'phone';
 
+function docThumb(f) {
+  const seed = [...f.name].reduce((t, c) => t + c.charCodeAt(0), 0);
+  const w = i => 46 + (seed * (i + 3)) % 46;
+  const body = f.type === 'xlsx'
+    ? `<rect x="8" y="34" width="104" height="10" fill="#3F7A5B"/>` + [0,1,2,3,4,5].map(r => `<path d="M8 ${54 + r * 10}H112" stroke="#D5DAD6"/>` + [0,1,2].map(c => `<rect x="${12 + c * 35}" y="${47 + r * 10}" width="${8 + (seed + r * 7 + c * 5) % 20}" height="4" fill="#9AA39C"/>`).join('')).join('') + `<path d="M43 34V104M78 34V104" stroke="#D5DAD6"/>`
+    : [0,1,2,3,4,5,6,7].map(i => `<rect x="12" y="${38 + i * 8}" width="${w(i)}" height="3.500" rx="1.500" fill="#B9BCC6"/>`).join('');
+  return 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><rect width="120" height="120" fill="#FFFFFF"/>${body}</svg>`);
+}
 function tile(f) {
   const on = picked.has(f.id);
-  const face = f.scene ? `<img src="${scene(f.scene, f.seed)}" alt="">` : f.type ? `<span class="paper"><em style="background:${COLORS[f.type]}">${label(f)}</em><span>${f.name}</span></span>` : `<span class="paper" style="color:#3F7A5B">${icon('audio')}<span>Voice note</span></span>`;
-  return `<div class="tile ${on ? 'picked' : ''}"><button class="pic" data-do="open" data-id="${f.id}" aria-label="Open ${f.name}">${face}</button>
+  const face = f.scene ? `<img src="${scene(f.scene, f.seed)}" alt="">` : f.type ? `<img src="${docThumb(f)}" alt="">` : `<span class="paper" style="color:#3F7A5B">${icon('audio')}<span>Voice note</span></span>`;
+  const html = `<div class="tile ${on ? 'picked' : ''}"><button class="pic" data-do="open" data-id="${f.id}" aria-label="Open ${f.name}">${face}</button>
     ${f.sec ? `<span class="len">${time(f.sec)}</span>` : ''}
     <button class="tick" role="checkbox" aria-checked="${on}" data-do="tick" data-id="${f.id}" aria-label="Select ${f.name}">${check}</button>
     ${cloudBtn(f, 'act cloud')}${canBin(f) ? `<button class="act bin" data-do="bin" data-id="${f.id}" aria-label="Delete ${f.name}">${icon('trash')}</button>` : ''}</div>`;
+  return f.type ? `<div class="cell">${html.replace('<button class="tick"', `<span class="kind" style="background:${COLORS[f.type]}">${label(f)}</span><button class="tick"`)}<span class="cap">${f.name}</span></div>` : html;
 }
 function fileRow(f) {
   const on = picked.has(f.id), c = COLORS[f.type] || parts[f.part].c;
@@ -398,56 +473,102 @@ function fileRow(f) {
     <span class="t"><b>${f.name}</b><span>${size(f.mb)}, ${day(f.when)}${f.sec ? ', ' + time(f.sec) : ''}</span></span></button>
     ${cloudBtn(f, 'mini')}${canBin(f) ? `<button class="mini" data-do="bin" data-id="${f.id}" aria-label="Delete ${f.name}">${icon('trash')}</button>` : ''}</div>`;
 }
+// small show / hide button for long sections; remembers what is closed
+const closed = new Set();
+const chev = (k, name) => `<button class="fold" data-do="fold" data-k="${k}" aria-expanded="${!closed.has(k)}" aria-label="${closed.has(k) ? 'Show' : 'Hide'} ${name}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>`;
+const sect = (k, title, body) => `<div class="sect"><h3>${title}</h3>${chev(k, title)}</div>${closed.has(k) ? '' : body}`;
 function gridOf(l) {
   if (!l.length) return '<div class="card none">Nothing here</div>';
   if (sort === 'big') return `<div class="grid">${l.map(tile).join('')}</div>`;
   const by = new Map(); l.forEach(f => { const d = day(f.when); by.has(d) ? by.get(d).push(f) : by.set(d, [f]); });
-  return [...by].map(([d, a]) => `<div class="day">${d}<button class="tick" role="checkbox" aria-checked="${a.every(f => picked.has(f.id))}" data-do="day" data-ids="${a.map(f => f.id)}" aria-label="Select all of ${d}">${check}</button></div><div class="grid">${a.map(tile).join('')}</div>`).join('');
+  return [...by].map(([d, a]) => { const k = [at.v, at.part, at.chat, d].join(); return `<div class="day"><span class="dname">${d}${chev(k, d)}</span><button class="tick" role="checkbox" aria-checked="${a.every(f => picked.has(f.id))}" data-do="day" data-ids="${a.map(f => f.id)}" aria-label="Select all of ${d}">${check}</button></div>${closed.has(k) ? '' : `<div class="grid">${a.map(tile).join('')}</div>`}`; }).join('');
 }
 const total = l => { const far = l.filter(f => f.state === 'cloud').length; return `<div class="total"><b>${size(sum(l.filter(f => f.state !== 'cloud'), f => f.mb))}</b><span>${many(l.length, 'file')}${far ? ` · ${far} in the cloud` : ''}</span></div>`; };
 const seg = (name, items, on) => `<div class="seg">${items.map(([v, t]) => `<button data-do="${name}" data-v="${v}" class="${v === on ? 'on' : ''}" aria-pressed="${v === on}">${t}</button>`).join('')}</div>`;
 const sorts = () => seg('sort', [['new', 'Newest'], ['big', 'Largest']], sort);
 const autoRow = a => `<div class="row"><span class="badge" style="background:${a.c}1F;color:${a.c}">${a.of === 'Kinds' ? icon('clock') : a.of === 'Groups' ? icon('people') : a.name[0]}</span><span class="t"><b>${a.name}</b></span><button class="sw" role="switch" aria-checked="${a.on}" data-do="auto" data-n="${autos.indexOf(a)}" aria-label="Auto delete ${a.name}"></button></div>`;
 
+const cell = (act, v, color, name, sub) => `<button data-do="${act}" data-v="${v}"><i style="background:${color}"></i><span><b>${name}</b><small>${sub}</small></span></button>`;
+// one straight bar, biggest part on the left; a tiny part still shows as a sliver
+const bar = (list, whole, mb, sub) => { const [n, u] = size(mb).split(' ');
+  return `<div class="barhead"><b>${n} <small>${u}</small></b><span>${sub}</span></div><div class="bar" aria-hidden="true">${list.map(([c, v]) => v ? `<i style="width:${v / whole * 100}%;background:${c}"></i>` : '').join('')}</div>`; };
 function wheel(name, keys, whole, note) {
-  const R = 95, C = 2 * Math.PI * R, val = k => sum(live().filter(f => f.part === k && f.state !== 'cloud'), f => f.mb), used = sum(keys, val); let a = 0;
-  const arcs = keys.map(k => { const len = val(k) / (whole || used) * C, s = `<circle cx="106" cy="106" r="${R}" stroke="${parts[k].c}" stroke-dasharray="${Math.max(len - 2.500, 1)} ${C}" stroke-dashoffset="${-a}"/>`; a += len; return s; }).join('');
-  const [n, u] = size(used).split(' ');
-  return `<div class="card wheelcard"><div class="wheel"><svg viewBox="0 0 212 212" aria-hidden="true"><circle cx="106" cy="106" r="${R}" stroke="var(--free)"/>${arcs}</svg><div><b>${n} <small style="font-size:13.5px;color:var(--muted)">${u}</small></b></div></div>
-    <div class="legend">${keys.map(k => `<button data-do="part" data-v="${k}"><i style="background:${parts[k].c}"></i>${parts[k].short || parts[k].name}<b>${size(val(k))}</b></button>`).join('')}</div></div>`;
+  const data = keys.map(k => { const l = live().filter(f => f.part === k && f.state !== 'cloud'); return { k, n:l.length, mb:sum(l, f => f.mb) }; });
+  if (keys.includes('photos')) data.push({ k:'apps', n:apps.length, mb:sum(apps, a => a.mb), one:'app' });
+  data.sort((a, b) => b.mb - a.mb);
+  const used = sum(data, d => d.mb), count = sum(data, d => d.one ? 0 : d.n);
+  return `<div class="card wheelcard">${chev('store-' + name, 'storage details')}${bar(data.map(d => [(parts[d.k]?.c || '#6C5B85'), d.mb]), used || 1, used, many(count, 'file'))}
+    <div class="legend" ${closed.has('store-' + name) ? 'hidden' : ''}>${data.map(d => cell('part', d.k, (parts[d.k]?.c || '#6C5B85'), parts[d.k]?.short || parts[d.k]?.name || 'Apps', `${many(d.n, d.one || 'file')} · ${d.n ? size(d.mb) : '0 MB'}`)).join('')}</div></div>`;
 }
 
-const google = [['Gmail', '#A44B4B', 3100], ['Drive', '#4F7D69', 4600], ['Google Photos', '#B48E4B', 5200]];
+const google = [['Gmail', '#A44B4B', 3100, 8240, 'mail'], ['Drive', '#4F7D69', 4600, 312, 'file'], ['Photos', '#B48E4B', 5200, 1480, 'photo']];
 function googleWheel() {
-  const R = 95, C = 2 * Math.PI * R, used = sum(google, g => g[2]); let a = 0;
-  const arcs = google.map(([, c, mb]) => { const len = mb / 15000 * C, s = `<circle cx="106" cy="106" r="${R}" stroke="${c}" stroke-dasharray="${len - 2.5} ${C}" stroke-dashoffset="${-a}"/>`; a += len; return s; }).join('');
-  const [n, u] = size(used).split(' ');
-  return `<div class="card wheelcard"><div class="wheel"><svg viewBox="0 0 212 212" aria-hidden="true"><circle cx="106" cy="106" r="${R}" stroke="var(--free)"/>${arcs}</svg><div><b>${n} <small style="font-size:11.5px;color:var(--muted)">${u}</small></b></div></div>
-    <div class="legend">${google.map(([name, c, mb]) => `<button data-do="google"><i style="background:${c}"></i>${name}<b>${size(mb)}</b></button>`).join('')}<button data-do="google"><i style="background:var(--muted)"></i>Free<b>${size(15000 - used)}</b></button></div></div>`;
+  const data = [...google].sort((a, b) => b[2] - a[2]), used = sum(data, g => g[2]);
+  return `<div class="card wheelcard">${chev('store-google', 'storage details')}${bar(data.map(g => [g[1], g[2]]), 15000, used, 'used of 15 GB')}
+    <div class="legend" ${closed.has('store-google') ? 'hidden' : ''}>${data.map(([name, c, mb, n, one]) => cell('google', name, c, name, `${many(n, one)} · ${size(mb)}`)).join('')}${cell('google', 'free', 'var(--muted)', 'Free', size(15000 - used))}</div></div>`;
 }
 let tab = 'phone';
 
 const selAll = l => l.length ? `<button class="selall" role="checkbox" aria-checked="${l.every(f => picked.has(f.id))}" data-do="day" data-ids="${l.map(f => f.id)}"><span class="tick" aria-checked="${l.every(f => picked.has(f.id))}">${check}</span>Select all</button>` : '';
 
 const esc = t => t.replace(/[&<>"]/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
+const sortSelect = () => `<select id="sortsel" aria-label="Sort"><option value="new" ${sort === 'new' ? 'selected' : ''}>Newest</option><option value="big" ${sort === 'big' ? 'selected' : ''}>Largest</option></select>`;
 const searchBox = () => `<div class="tools"><label class="search">${icon('search')}<input id="q" type="search" placeholder="Search" aria-label="Search person or group" autocomplete="off" value="${esc(query)}"><button data-do="clear" aria-label="Clear search" id="qx" ${query ? '' : 'hidden'}>${icon('x')}</button></label><select id="sortsel" aria-label="Sort"><option value="new" ${sort === 'new' ? 'selected' : ''}>Newest</option><option value="big" ${sort === 'big' ? 'selected' : ''}>Largest</option></select></div>`;
 function partBody() {
-  const l = listOf(), rows = ['docs', 'calls', 'wadocs', 'wavoice'].includes(at.part);
-  return (at.part.startsWith('wa') ? '' : `<div class="stack">${sorts()}</div>`) + selAll(l) + (rows ? `<div class="card list">${l.map(fileRow).join('') || '<div class="none">Nothing here</div>'}</div>` : gridOf(l));
+  const l = listOf(), rows = ['calls', 'wavoice'].includes(at.part);
+  return (['waphotos', 'wavideos'].includes(at.part) ? `<div class="selline">${selAll(l)}${sortSelect()}</div>` : (at.part.startsWith('wa') ? '' : `<div class="stack">${sorts()}</div>`) + selAll(l)) + (rows ? `<div class="card list">${l.map(fileRow).join('') || '<div class="none">Nothing here</div>'}</div>` : gridOf(l));
 }
 function waBody() {
-  const q = query.trim().toLowerCase(), g = at.group !== false;
-  const l = chats.filter(c => q ? c.name.toLowerCase().includes(q) : c.group === g).map(c => ({ c, f:live().filter(f => f.chat === c.name) })).map(x => ({ ...x, mb:sum(x.f, f => f.mb) })).sort((a, b) => b.mb - a.mb);
-  const rows = l.map(({ c, f, mb }) => { const col = c.group ? '#4A7C8B' : '#3E5C8A'; return `<button class="row" data-do="chat" data-v="${c.name}"><span class="badge" style="background:${col}1F;color:${col}">${c.group ? icon('people') : c.name[0]}</span><span class="t"><b>${c.name}</b><span>${many(f.length, 'file')}</span></span><span class="num">${size(mb)}</span><span style="color:var(--muted)">${icon('right')}</span></button>`; }).join('');
-  return (q ? '' : `<div class="stack">${seg('who', [['g', 'Groups'], ['p', 'People']], g ? 'g' : 'p')}</div>`) + `<div class="card list">${rows || '<div class="none">No match</div>'}</div>`;
+  const rows = group => chats.filter(c => c.group === group).map(c => ({ c, f:live().filter(f => f.chat === c.name) })).map(x => ({ ...x, mb:sum(x.f, f => f.mb) })).sort((a, b) => b.mb - a.mb)
+    .map(({ c, f, mb }) => { const col = group ? '#4A7C8B' : '#3E5C8A'; return `<button class="row" data-do="chat" data-v="${c.name}"><span class="badge" style="background:${col}1F;color:${col}">${group ? icon('people') : c.name[0]}</span><span class="t"><b>${c.name}</b><span>${many(f.length, 'file')}</span></span><span class="num">${size(mb)}</span><span style="color:var(--muted)">${icon('right')}</span></button>`; });
+  return [['Groups', true], ['People', false]].map(([t, g]) => { const r = rows(g); return sect('wa-' + t, `${t} · ${r.length}`, `<div class="card list">${r.join('')}</div>`); }).join('');
 }
 const chatBody = () => `<div class="stack">${seg('type', [['all', 'All'], ['waphotos', 'Photos'], ['wavideos', 'Videos'], ['wadocs', 'Docs'], ['wavoice', 'Voice']], type)}${sorts()}</div>` + selAll(listOf()) + gridOf(listOf());
 
 /* ---------- pages ---------- */
+/* ---------- apps (sample data): size includes the cache, both in MB ---------- */
+let apps = [['WhatsApp', '#2F8F5B', 6200, 2100], ['Instagram', '#A4466F', 3400, 1900], ['YouTube', '#A44B4B', 2600, 1400], ['Netflix', '#7A2E35', 2100, 900],
+  ['Spotify', '#3F7A5B', 1500, 800], ['Google Maps', '#4A7C8B', 1100, 450], ['Outlook', '#3E5C8A', 950, 300], ['LinkedIn', '#35608C', 720, 260], ['Zoom', '#4267A8', 540, 120], ['Banking', '#8A6A33', 310, 40],
+  ['Chrome', '#8A6A33', 1900, 1100, true], ['Google Play services', '#5B6B7A', 1300, 420, true], ['Gallery', '#6C5B85', 480, 150, true], ['Camera', '#55606E', 260, 40, true], ['Messages', '#4F7D69', 210, 20, true]]
+  .map(([name, c, mb, cache, sys], id) => ({ id, name, c, mb, cache, sys:!!sys }));
+let appTab = 'installed', appQ = '';
+const installedApps = () => apps.filter(a => !a.sys);
+const broom = '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.5 3.5 13 10"/><path d="M11 8.5 15.500 13l-1.500 1.500H9.500L9.500 10z"/><path d="M9.500 10C8 13 6 15 3.500 16c2 3 4.500 4.500 7.500 5 2-1.500 3-4 3-6.500"/><path d="M7 18.500 9 16"/></svg>';
+function appList() {
+  const q = appQ.trim().toLowerCase(), hot = appTab === 'cache';
+  const l = (hot ? [...apps].sort((a, b) => b.cache - a.cache) : installedApps().sort((a, b) => b.mb - a.mb)).filter(a => a.name.toLowerCase().includes(q));
+  const mbs = v => v ? size(v) : '0 MB';
+  return `<div class="card list">${l.map(a => `<div class="row app"><span class="badge" style="background:${a.c};color:#fff">${a.name[0]}</span><span class="t"><b>${a.name}</b><span>${hot ? `${mbs(a.cache)} cache${a.sys ? ' · System' : ''}` : mbs(a.mb)}</span></span>
+    <button class="ab" data-do="appwipe" data-n="${a.id}" ${a.cache ? '' : 'disabled'} aria-label="Clear cache of ${a.name}">${broom}</button>${a.sys ? '<span class="ab"></span>' : `<button class="ab del" data-do="appdel" data-n="${a.id}" aria-label="Delete ${a.name}">${icon('trash')}</button>`}</div>`).join('') || '<div class="none">No match</div>'}</div>`;
+}
+function appsBody() {
+  const cache = sum(apps, a => a.cache);
+  return `<label class="search" style="margin-bottom:12px">${icon('search')}<input id="aq" placeholder="Search apps" aria-label="Search apps" autocomplete="off" value="${esc(appQ)}"></label>
+    <div class="card cachecard"><span><b>${cache ? size(cache) : '0 MB'}</b><small>in cache</small></span><button data-do="appall" ${cache ? '' : 'disabled'}>${broom}Clear</button></div>
+    <div class="stack">${seg('apptab', [['installed', 'Installed'], ['cache', 'Highest cache']], appTab)}</div><div id="apps">${appList()}</div>`;
+}
+function dropApp(a) {
+  const box = $('#ask'); box.hidden = false;
+  box.innerHTML = `<div class="ask" role="dialog" aria-label="Delete app"><h4>Delete ${a.name}?</h4><p>${size(a.mb)} is freed. The app and its data are removed from the phone.</p><button class="btn main" id="yes">Delete</button><button class="btn" id="no" style="border:0">Cancel</button></div>`;
+  $('#yes').onclick = () => { box.hidden = true; apps = apps.filter(x => x !== a); render(); toast(`${a.name} deleted`); }; $('#no').onclick = () => box.hidden = true; $('#yes').focus();
+}
+function wipe(l) {
+  const freed = sum(l, a => a.cache);
+  l.forEach(a => { a.mb -= a.cache; a.cache = 0; }); render(); toast(`${size(freed)} cache cleared`);
+}
+main.addEventListener('input', e => { if (e.target.id === 'aq') { appQ = e.target.value; $('#apps').innerHTML = appList(); } });
+
 const views = {
+  apps: () => appsBody(),
+  cloud() {
+    const l = listOf(), media = l.filter(f => kindOf(f) !== 'audio'), audio = l.filter(f => kindOf(f) === 'audio');
+    const list = audio.length ? sect('cloud-audio', `Audio · ${audio.length}`, `<div class="card list">${audio.map(fileRow).join('')}</div>`) : '';
+    return `<div class="stack">${seg('kind', [['all', 'All'], ['photos', 'Photos'], ['videos', 'Videos'], ['docs', 'Docs'], ['audio', 'Audio']], kind)}</div>`
+      + (l.length ? `<div class="selline">${selAll(l)}${sortSelect()}</div>` + (media.length ? gridOf(media) : '') + list : '<div class="card none">Nothing in the cloud yet</div>');
+  },
   home() {
-    const auto = `<h3>Auto delete</h3><button class="search" data-do="autopage" style="margin-bottom:12px">${icon('search')}Search</button>
-      <div class="card list">${autos.slice(0, 4).map(autoRow).join('')}<button class="row" data-do="autopage" style="color:var(--accent);font-size:12.5px;font-weight:700;justify-content:center;min-height:50px">Show all ${autos.length}</button></div>`;
+    const auto = sect('auto', 'Auto delete', `<button class="search" data-do="autopage" style="margin-bottom:12px">${icon('search')}Search</button>
+      <div class="card list">${autos.slice(0, 4).map(autoRow).join('')}<button class="row" data-do="autopage" style="color:var(--accent);font-size:12.5px;font-weight:700;justify-content:center;min-height:50px">Show all ${autos.length}</button></div>`);
     return `<div class="wheeltabs">${seg('wtab', [['phone', 'Phone'], ['wa', 'WhatsApp'], ['google', 'Google']], tab)}</div>`
       + (tab === 'phone' ? wheel('Phone storage', ['photos', 'videos', 'calls', 'docs'], 4200, 'photos, videos, files') + auto
       : tab === 'wa' ? wheel('WhatsApp storage', ['waphotos', 'wavideos', 'wavoice', 'wadocs'], 0, 'used by WhatsApp')
@@ -455,7 +576,7 @@ const views = {
       : googleWheel());
   },
   part() {
-    return at.part.startsWith('wa') ? searchBox() + `<div id="res">${partBody()}</div>` : partBody();
+    return ['wavoice', 'wadocs'].includes(at.part) ? searchBox() + `<div id="res">${partBody()}</div>` : partBody();
   },
   wa() {
     return waBody();
@@ -479,40 +600,42 @@ const views = {
 function autoList() {
   const q = query.trim().toLowerCase(), l = autos.filter(a => (only === 'All' || a.of === only) && a.name.toLowerCase().includes(q));
   if (!l.length) return `<div class="card none">No match for “${query.replace(/[<&]/g, '')}”</div>`;
-  return ['Kinds', 'Groups', 'People'].map(o => [o, l.filter(a => a.of === o)]).filter(([, a]) => a.length).map(([o, a]) => `<h3>${o}</h3><div class="card list">${a.map(autoRow).join('')}</div>`).join('');
+  return ['Kinds', 'Groups', 'People'].map(o => [o, l.filter(a => a.of === o)]).filter(([, a]) => a.length).map(([o, a]) => sect('auto-' + o, o, `<div class="card list">${a.map(autoRow).join('')}</div>`)).join('');
 }
 
 let shownKey = '';
 function render() {
   const top = main.scrollTop;
   main.innerHTML = views[at.v]();
-  const key = [at.v, at.part, at.chat, at.group, tab].join();
+  const key = [at.v, at.part, at.chat, at.group, tab, kind].join();
   if (key !== shownKey) { shownKey = key; main.classList.remove('enter'); void main.offsetWidth; main.classList.add('enter'); }
   else main.classList.remove('enter');
   $$('#main .grid .tile, #main .list > .row').forEach((e, i) => e.style.setProperty('--i', Math.min(i, 14)));
-  $('#title').textContent = at.v === 'home' ? '' : { trash:'Trash', settings:'Settings', wa:'WhatsApp', auto:'Auto delete' }[at.v] || (at.v === 'chat' ? at.chat : parts[at.part].name);
-  $('#back').hidden = ['home', 'trash', 'settings'].includes(at.v);
+  $('#title').textContent = at.v === 'home' ? '' : { trash:'Trash', settings:'Settings', wa:'WhatsApp', auto:'Auto delete', apps:'Apps', cloud:'Cloud' }[at.v] || (at.v === 'chat' ? at.chat : parts[at.part].name);
+  $('#back').hidden = ['home', 'trash', 'cloud', 'settings'].includes(at.v);
   $('header').hidden = at.v === 'home';
-  $$('#nav button').forEach(b => b.classList.toggle('on', b.dataset.v === (['trash', 'settings'].includes(at.v) ? at.v : 'home')));
+  $$('#nav button').forEach(b => b.classList.toggle('on', b.dataset.v === (['trash', 'cloud', 'settings'].includes(at.v) ? at.v : 'home')));
   showMeta();
   main.scrollTop = top;
   dock();
 }
-function showMeta() {                              // size and count sit beside the title
+function showMeta() {
+  if (at.v === 'cloud') { const c = listOf(); return void ($('#meta').innerHTML = `<b>${c.length ? size(sum(c, f => f.mb)) : '0 MB'}</b><span>${many(c.length, 'file')}</span>`); }
+  if (at.v === 'apps') return void ($('#meta').innerHTML = `<b>${size(sum(apps, a => a.mb))}</b><span>${many(apps.length, 'app')}</span>`);                              // size and count sit beside the title
   const l = at.v === 'part' || at.v === 'chat' ? listOf() : null, far = l ? l.filter(f => f.state === 'cloud').length : 0;
-  $('#meta').innerHTML = l ? `<b>${size(sum(l.filter(f => f.state !== 'cloud'), f => f.mb))}</b><span>${many(l.length, 'file')}${far ? ` · ${far} in cloud` : ''}</span>` : '';
+  $('#meta').innerHTML = l ? `<b>${far === l.length && far ? '0 MB' : size(sum(l.filter(f => f.state !== 'cloud'), f => f.mb))}</b><span>${many(l.length, 'file')}</span>${far ? `<span class="oncloud">${icon('done')}${far} on cloud</span>` : ''}` : '';
 }
 function dock() {
   const l = files.filter(f => picked.has(f.id) && !f.gone), del = l.filter(canBin), up = l.filter(f => f.state === 'phone'), down = l.filter(f => f.state === 'cloud');
   $('#dock').hidden = !l.length;
   $('#dock').classList.remove('float');
-  const shown = at.v === 'part' || at.v === 'chat' ? listOf() : [];
+  const shown = ['part', 'chat', 'cloud'].includes(at.v) ? listOf() : [];
   if (!l.length) return void ($('#dock').innerHTML = '');
   const all = !query.trim() && shown.length && shown.every(f => picked.has(f.id));
   const cloud = up.length ? `<button class="pill" data-do="upmany">${icon('cloud')}Move to cloud · ${up.length}</button>`
     : `<button class="pill" data-do="downmany">${icon('down')}To phone · ${down.length}</button>`;
   $('#dock').classList.add('float');
-  $('#dock').innerHTML = cloud + (all ? '' : `<button class="pill red" data-do="binmany">${icon('trash')}Delete${del.length ? ' · ' + del.length : ''}</button>`);
+  $('#dock').innerHTML = cloud + (all || at.v === 'cloud' ? '' : `<button class="pill red" data-do="binmany">${icon('trash')}Delete${del.length ? ' · ' + del.length : ''}</button>`);
 }
 
 /* ---------- delete, cloud ---------- */
@@ -528,9 +651,35 @@ function bin(l) {
   toast(`${l.length === 1 ? 'Moved' : many(l.length, 'file') + ' moved'} to Trash${kept ? `, ${many(kept, 'camera photo')} kept` : ''}`, () => { l.forEach(f => f.gone = false); trash = trash.filter(x => x !== t); redraw(); toast('Restored'); });
 }
 function redraw() { render(); if (look) viewer(); }
+let job = null;
 function move(l, to) {
-  l.forEach(f => { f.state = 'busy'; picked.delete(f.id); }); redraw();
-  setTimeout(() => { l.forEach(f => f.state = to); redraw(); toast(to === 'cloud' ? `${l.length === 1 ? 'In the cloud' : many(l.length, 'file') + ' in the cloud'}, removed from the phone` : `Back on the phone${l.length > 1 ? ': ' + many(l.length, 'file') : ''}`); }, 1300);
+  if (l.length > 1) picked.clear();
+  if (!job) job = { items:[], timer:setInterval(step, 90) };
+  clearTimeout(job.end);
+  l.forEach(f => { f.state = 'busy'; f.pct = 0; f.to = to; picked.delete(f.id); job.items.push(f); });
+  if (!job.timer) job.timer = setInterval(step, 90);
+  redraw(); progress();
+}
+function step() {                                   // one file after another, about six seconds for a large batch
+  let budget = Math.max(8, job.items.length * 1.5);
+  for (const f of job.items) {
+    if (f.state !== 'busy') continue;
+    const add = Math.min(budget, 100 - f.pct); f.pct += add; budget -= add;
+    if (f.pct >= 100) { f.state = f.to; $$(`[data-ring="${f.id}"]`).forEach(e => e.outerHTML = cloudBtn(f, e.dataset.cls)); }
+    else $$(`[data-ring="${f.id}"] .ring`).forEach(e => e.style.setProperty('--p', f.pct));
+    if (budget <= 0) break;
+  }
+  progress();
+  if (job.items.every(f => f.state !== 'busy')) {
+    clearInterval(job.timer); job.timer = 0; redraw();
+    job.end = setTimeout(() => { job = null; $('#up').hidden = true; }, 2600);
+  }
+}
+function progress() {
+  const all = job.items, total = sum(all, f => f.mb), moved = sum(all, f => f.mb * f.pct / 100), n = all.filter(f => f.state !== 'busy').length;
+  const done = n === all.length, up = all[all.length - 1].to === 'cloud', pct = done ? 100 : Math.floor(moved / total * 100);
+  $('#up').hidden = false; $('#up').classList.toggle('done', done);
+  $('#up').innerHTML = `<div class="uphead"><b>${done ? (up ? 'Saved to cloud' : 'Back on phone') : (up ? 'Uploading to cloud' : 'Downloading')}</b><b>${pct}%</b></div><div class="upbar"><i style="width:${pct}%"></i></div><span>${done ? `${many(all.length, 'file')} · ${size(total)}` : `${n} of ${many(all.length, 'file')} · ${size(moved)} of ${size(total)}`}</span>`;
 }
 function toCloud(l) {
   const box = $('#ask'); box.hidden = false;
@@ -578,9 +727,10 @@ document.querySelector('.phone').addEventListener('click', e => {
   const d = b.dataset, f = files[d.id];
   ({
     theme: () => { document.documentElement.dataset.theme = d.v; render(); },
-    wtab: () => { tab = d.v; render(); }, google: () => toast('Sample data. Google sign-in is not in this preview'),
-    part: () => go({ v:'part', part:d.v }), wa: () => go({ v:'wa' }), chat: () => go({ v:'chat', chat:d.v }), autopage: () => { go({ v:'auto' }); $('#q').focus(); },
-    who: () => { at = { v:'wa', group:d.v === 'g' }; render(); }, sort: () => { sort = d.v; render(); }, type: () => { type = d.v; picked.clear(); render(); },
+    wtab: () => { tab = d.v; render(); }, fold: () => { closed.has(d.k) ? closed.delete(d.k) : closed.add(d.k); render(); $(`#main [data-k="${d.k}"]`)?.focus({ preventScroll:true }); }, google: () => toast('Sample data. Google sign-in is not in this preview'),
+    part: () => d.v === 'apps' ? (appQ = '', go({ v:'apps' })) : go({ v:'part', part:d.v }),
+    apptab: () => { appTab = d.v; render(); }, appwipe: () => wipe(apps.filter(a => a.id === +d.n)), appall: () => wipe(apps), appdel: () => dropApp(apps.find(a => a.id === +d.n)), wa: () => go({ v:'wa' }), chat: () => go({ v:'chat', chat:d.v }), autopage: () => { go({ v:'auto' }); $('#q').focus(); },
+    kind: () => { kind = d.v; picked.clear(); render(); }, who: () => { at = { v:'wa', group:d.v === 'g' }; render(); }, sort: () => { sort = d.v; render(); }, type: () => { type = d.v; picked.clear(); render(); },
     only: () => { only = d.v; render(); }, clear: () => { query = ''; render(); $('#q').focus(); },
     auto: () => { const a = autos[d.n]; a.on = !a.on; at.v === 'auto' ? $('#autolist').innerHTML = autoList() : render(); toast(`Auto delete ${a.on ? 'on' : 'off'}: ${a.name}`); },
     tick: () => { picked.has(f.id) ? picked.delete(f.id) : picked.add(f.id); render(); $(`#main [data-do=tick][data-id="${f.id}"]`)?.classList.add('pop'); },
