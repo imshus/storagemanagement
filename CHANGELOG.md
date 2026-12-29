@@ -2,6 +2,10 @@
 
 Every version of the app and every change of the design is written down here, the newest first. When something changes, add it at the top in the same commit.
 
+## Server: home page, 2026-12-30
+
+The public home page describes the Google connection as app 4.0 does it: connecting first, cleaning as a second step.
+
 ## App 4.0 (code 50), 2026-12-30
 
 The new design in the app, and the points from the list of 29 December.

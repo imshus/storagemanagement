@@ -21,7 +21,7 @@ test('the home page says what the app is, why it asks for Google data, and links
   assert.equal(r.status, 200);
   assert.match(r.headers['content-type'], /^text\/html/);
   assert.equal(r.headers['content-length'], Buffer.byteLength(r.body));
-  for (const want of ['Google Drive', 'Gmail', 'Limited Use', 'href="/privacy"', 'mailto:help@example.com', 'Example &amp; Sons $&amp; Ltd']) assert.ok(r.body.includes(want), want);
+  for (const want of ['Google Drive', 'Gmail', '1. Connect', '2. Allow cleaning', 'Limited Use', 'href="/privacy"', 'mailto:help@example.com', 'Example &amp; Sons $&amp; Ltd']) assert.ok(r.body.includes(want), want);
 });
 
 test('the policy is PRIVACY.md, with the name and address filled in', async () => {

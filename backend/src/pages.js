@@ -80,7 +80,12 @@ const home = (who, mail) => page(`${APP}: clean up your phone, Google Drive and 
 <li><strong>Google:</strong> large files in Drive, mails with large attachments and old promotions in Gmail.</li>
 </ul>
 <h2>Why ${APP} asks for your Google account</h2>
-<p>Connecting is optional; the rest of the app works without it. If you connect, Google asks you for two permissions:</p>
+<p>Connecting is optional; the rest of the app works without it. It goes in two steps, and Google asks you at each of them.</p>
+<h3>1. Connect</h3>
+<div class="card">
+<p>To show your email address and how full your Google storage is. Google calls this permission access to the Drive files you use with the app; ${APP} does not make or open any.</p>
+</div>
+<h3>2. Allow cleaning, only if you want it</h3>
 <div class="card">
 <h3>Google Drive</h3>
 <p>To list your own files by size with their name, type and date, to move those you choose to the trash of Drive, and to restore them or delete them for good from there. ${APP} does not open your files.</p>
