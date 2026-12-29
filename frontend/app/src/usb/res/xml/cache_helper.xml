@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only the phone's Settings app: there Swift taps "Clear cache" on the page of an app. -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagRetrieveInteractiveWindows"
+    android:canRetrieveWindowContent="true"
+    android:description="@string/cache_helper_about"
+    android:notificationTimeout="100"
+    android:packageNames="com.android.settings"
+    android:settingsActivity="com.sift.clean.MainActivity"
+    android:summary="@string/cache_helper_short" />

@@ -324,8 +324,8 @@ object Cloud {
     /** The memory card can be ticked for the cloud, and what is in the cloud to bring it back. */
     fun canTick(ctx: Context, f: Stock.Item) = f.cloud != null || !f.stays || on(ctx)
 
-    /** What "Select all" takes: the files that can be deleted, camera files only where there are no others; then those for the cloud, and then those in it. */
-    fun tickAll(ctx: Context, l: List<Stock.Item>): List<Stock.Item> = l.filter { !it.stays && !it.camera }.ifEmpty { l.filter { !it.stays } }.ifEmpty { l.filter { it.cloud == null && on(ctx) } }.ifEmpty { l.filter { it.cloud != null } }
+    /** What "Select all" takes: every file on the page that can be ticked, camera files and those in the cloud too. The buttons say how many each of them is for. */
+    fun tickAll(ctx: Context, l: List<Stock.Item>): List<Stock.Item> = l.filter { canTick(ctx, it) }
 
     private var later: List<Stock.Item>? = null
     /** The files somebody chose before signing in. */

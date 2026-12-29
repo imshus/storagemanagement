@@ -129,10 +129,14 @@ class GoogleTab(private val host: MainActivity) : Kit(host), Tab {
         val before = Google.snapshot()
         val sizes = Google.found(p)?.items.orEmpty().associate { it.id to it.bytes }
         val where = if (p == Google.Part.FILES) "Drive" else "Gmail"
-        host.google({ Google.trash(ctx, p, ids, on = true) }) { r ->
-            whole = false
-            picked.removeAll(r.ids)
-            Google.gone(p, r.ids)
+        // The page changes at once; Google follows in the background.
+        var done = false
+        whole = false
+        picked.removeAll(ids.toSet())
+        Google.gone(p, ids.toSet())
+        host.google({ Google.trash(ctx, p, ids, on = true) }, quiet = true, always = { if (!done) before() }) { r ->
+            done = true
+            if (r.failed > 0) { before(); Google.gone(p, r.ids) }
             val what = Ui.count(r.ids.size, p.unit)
             Feed.add(ctx, "google", "$what moved to the Trash of $where", Ui.googleSize(r.ids.sumOf { sizes[it] ?: 0L }))
             host.toast("$what moved to the Trash of $where" + if (r.failed > 0) ", ${fmt(r.failed)} could not be" else "", "Undo") {

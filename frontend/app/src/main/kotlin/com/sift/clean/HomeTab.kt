@@ -260,9 +260,15 @@ class HomeTab(private val host: MainActivity) : Kit(host), Tab {
         lastRun.text = "Last run ${time(last)} · ${prefs().getString("last_run", "")}"
         // Without these two, many phones run the clean late or not at all.
         needs.removeAllViews()
-        if (!live || !host.allFiles() || Scheduler.canExact(ctx) && host.batteryOk()) return
+        // Set when a run was missed or cut off: then the phone has stopped Swift, whatever it says about the battery.
+        val stops = prefs().getBoolean("phone_stops", false)
+        if (!live || !host.allFiles() || Scheduler.canExact(ctx) && host.batteryOk() && !stops) return
         val l = list(needs)
         if (!host.batteryOk()) row(l, badge(R.drawable.ic_clock, Ui.AUDIO), "Let Swift run in the background", "The phone's battery saver can stop the schedule", listOf(pill("Allow") { host.requestBattery() })).sub.maxLines = 2
+        if (stops) row(l, badge(R.drawable.ic_clock, Ui.RED), "Your phone stopped a cleanup", "In App info, open Battery and allow background activity and auto launch", listOf(pill("Open") {
+            prefs().edit().remove("phone_stops").apply() // back if it happens again
+            host.appInfo()
+        })).sub.maxLines = 3
         if (!Scheduler.canExact(ctx)) row(l, badge(R.drawable.ic_clock, Ui.AUDIO), "Run at the exact time", "Without it Android may start the clean later", listOf(pill("Allow") { host.requestExact() })).sub.maxLines = 2
     }
 
@@ -358,7 +364,8 @@ class HomeTab(private val host: MainActivity) : Kit(host), Tab {
             docScan = row(more, badge(R.drawable.ic_doc, Ui.ACCENT, Ui.SOFT), "Sort documents with AI", "", listOf(pill("Sort") { host.scanDocs() }))
             showScans()
             deleteRow(s)
-            row(more, badge(R.drawable.ic_apps, Ui.VIOLET), "Apps", "Every app: size, clear cache, uninstall", listOf(arrow())) { host.go(MainActivity.Page.APPS) }
+            twinsRow()
+            row(more, badge(R.drawable.ic_apps, Ui.VIOLET), "Apps", "Clear every cache with one tap, uninstall", listOf(arrow())) { host.go(MainActivity.Page.APPS) }
             cloudRow = if (!Cloud.on(ctx)) null else row(more, badge(R.drawable.ic_cloud, Ui.ACCENT, Ui.SOFT), "Cloud", "", listOf(arrow())) { ctx.startActivity(Intent(ctx, CloudActivity::class.java)) }
             showCloud()
             val cam = s?.catalog?.count { it.isCamera } ?: 0
@@ -368,6 +375,7 @@ class HomeTab(private val host: MainActivity) : Kit(host), Tab {
             row(more, badge(R.drawable.ic_doc, Ui.DOCS), "Documents by kind", "Auto delete per kind", listOf(arrow())) { host.go(MainActivity.Page.DOC_KINDS) }
         } else {
             deleteRow(s)
+            twinsRow()
             row(more, badge(R.drawable.ic_key, Ui.ACCENT, Ui.SOFT), "Names from WhatsApp backup", if (WaBackup.hasKey(ctx)) "On: new backups are read automatically" else "Every chat, old files too. Set up once", listOf(arrow())) {
                 ctx.startActivity(Intent(ctx, WaBackupActivity::class.java))
             }
@@ -399,6 +407,11 @@ class HomeTab(private val host: MainActivity) : Kit(host), Tab {
         if (s == null) return
         row(more, badge(R.drawable.ic_trash, Ui.BAD), "Delete files", if (pager.page == 0) "All photos, videos, documents or everything at once" else "All WhatsApp photos, videos, voice notes or everything", listOf(arrow())) { host.sheets.deleteParts(pager.page) }
     }
+
+    private var twins: Row? = null
+    private fun twinsRow() { twins = row(more, badge(R.drawable.ic_copy, Ui.COPPER), "Duplicates", TwinScan.line(host.snap), listOf(arrow())) { host.go(MainActivity.Page.TWINS) } }
+    /** How many copies there are, or how far the comparing is. */
+    fun showTwins() { twins?.sub?.text = TwinScan.line(host.snap) }
 
     /** The scan rows: how far the AI has read, or what the running scan is doing. */
     fun showScans() {

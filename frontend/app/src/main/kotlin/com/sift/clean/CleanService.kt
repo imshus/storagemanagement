@@ -32,9 +32,11 @@ class CleanService : Service() {
             CleanLog.add("FAIL startForeground: ${e.javaClass.simpleName} ${e.message}")
         }
 
+        if (Cleaner.running) return START_NOT_STICKY // the run that is on ends the service
+
         val wl = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sift:clean")
-        wl.acquire(15 * 60_000L)
+        wl.acquire(20 * 60_000L)
         Thread {
             try {
                 Cleaner.run(applicationContext, 10 * 60_000L)

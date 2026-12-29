@@ -164,7 +164,7 @@ class PhotosActivity : Activity(), PhotoGrid.Page, PickBar.Page {
         for (f in l) if (on) selected.add(f.path) else selected.remove(f.path)
         selectionChanged()
     }
-    override fun delete(f: Stock.Item) { if (!bin.busy) bin.delete(listOf(f), "Photos", { gone(it.paths) }, ::back) }
+    override fun delete(f: Stock.Item) { bin.delete(listOf(f), "Photos", { gone(it.paths) }, ::back) }
     override fun note(f: Stock.Item) = if (newest) null else Ui.size(f.size)
 
     // ---------------------------------------------------------- buttons

@@ -21,7 +21,10 @@ class CloudFiles : ContentProvider() {
         fun uri(ctx: Context, id: String, name: String): Uri = Uri.Builder().scheme("content").authority("${ctx.packageName}.cloud").appendPath(id).appendPath(name).build()
 
         private const val PHONE = "phone"
-        fun uri(ctx: Context, f: File): Uri = Uri.Builder().scheme("content").authority("${ctx.packageName}.cloud").appendPath(PHONE).appendPath(f.absolutePath).appendPath(f.name).build()
+        fun uri(ctx: Context, f: File): Uri = Uri.Builder().scheme("content").authority("${ctx.packageName}.cloud").appendPath(PHONE).appendPath(f.absolutePath).appendPath(named(f)).build()
+
+        /** The name for other apps, which go by the ending: "DOC-WA0001." gets the one that fits its content. */
+        fun named(f: File): String = if (FileType.ending(f.name).isNotEmpty()) f.name else FileType.real(f).let { if (it.isEmpty()) f.name else f.name.trimEnd('.', ' ') + ".$it" }
 
         /** Only the files a person can see, never those of an app. */
         private fun seen(path: String): File? = try {
@@ -45,7 +48,7 @@ class CloudFiles : ContentProvider() {
         val f = file(uri) ?: return null
         val cols = projection ?: arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
         return MatrixCursor(cols, 1).apply {
-            addRow(cols.map<String, Any?> { c -> when (c) { OpenableColumns.DISPLAY_NAME -> f.name; OpenableColumns.SIZE -> f.length(); else -> null } })
+            addRow(cols.map<String, Any?> { c -> when (c) { OpenableColumns.DISPLAY_NAME -> named(f); OpenableColumns.SIZE -> f.length(); else -> null } })
         }
     }
 

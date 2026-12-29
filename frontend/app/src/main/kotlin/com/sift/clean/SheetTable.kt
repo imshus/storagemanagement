@@ -42,6 +42,7 @@ object SheetTable {
         val head = ByteArray(8)
         val n = RandomAccessFile(f, "r").use { it.read(head) }
         if (n <= 0) throw SheetProblem("This file is empty.")
+        OfficeLock.Bare.read(f)?.let { return OldExcel.of(it["Workbook"] ?: throw SheetProblem("There is no table in this file."), lakh) }
         return when {
             head[0] == 'P'.code.toByte() && head[1] == 'K'.code.toByte() -> zipped(f, lakh)
             head[0] == 0xD0.toByte() && head[1] == 0xCF.toByte() -> OldExcel.open(f, lakh, MAX_OLD)

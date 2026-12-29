@@ -154,16 +154,114 @@ class SwipeRow(ctx: Context, val front: LinearLayout) : FrameLayout(ctx) {
     companion object { private const val FAR = 0.38f }
 }
 
+/** What files without an ending are ("DOC-20251229-WA0001."), told by their content. Found out in the background, once each. */
+object FileSign {
+    private val seen = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val pool = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "types").apply { isDaemon = true; priority = Thread.MIN_PRIORITY + 1 } }
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+
+    /** What is known by now, without looking. */
+    fun known(path: String): String = seen[path] ?: ""
+
+    /** "pdf"; "" when nobody knows, or not yet: then [again] runs on the main thread once it is known. */
+    fun ending(f: java.io.File, again: () -> Unit): String {
+        val named = FileType.ending(f.name)
+        if (named.isNotEmpty()) return named
+        val path = f.path
+        val was = seen.putIfAbsent(path, "")
+        if (was == null) pool.execute {
+            val e = try { FileType.real(f) } catch (_: Throwable) { "" }
+            if (e.isNotEmpty()) { seen[path] = e; main.post(again) }
+        }
+        return was ?: ""
+    }
+}
+
+/** Documents as a list with their full names, or as a grid with a look at their first page. One choice for all pages. */
+object DocView {
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("clean", Context.MODE_PRIVATE)
+    fun grid(ctx: Context) = prefs(ctx).getString("docs_view", "list") == "grid"
+
+    /** Adds the switch to the end of a "Select all" row. */
+    fun switch(kit: Kit, line: View, changed: () -> Unit): View {
+        val row = line as LinearLayout
+        row.addView(View(kit.ctx), LinearLayout.LayoutParams(0, 1, 1f))
+        lateinit var b: android.widget.TextView
+        fun name() { b.text = if (grid(kit.ctx)) "List view" else "Grid view" }
+        b = kit.pill("") { prefs(kit.ctx).edit().putString("docs_view", if (grid(kit.ctx)) "list" else "grid").apply(); name(); changed() }
+        name()
+        row.addView(b)
+        return b
+    }
+}
+
+/** The square at the start of a row: a small picture of a photo or video, a note for sound, or "PDF" for a document. */
+@SuppressLint("ViewConstructor")
+class Sign(private val kit: Kit) : FrameLayout(kit.ctx) {
+    private val pic = kit.icon(R.drawable.ic_doc, Ui.ACCENT, 18)
+    private val word = kit.text("", 10.5f, weight = 700).apply { gravity = android.view.Gravity.CENTER; setSingleLine(true) }
+    private val photo = android.widget.ImageView(context).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; visibility = View.INVISIBLE }
+
+    init {
+        clipToOutline = true
+        addView(pic)
+        addView(word, LayoutParams(kit.MATCH, kit.MATCH))
+        addView(photo, LayoutParams(kit.MATCH, kit.MATCH))
+    }
+
+    private fun side(dp: Int) {
+        val p = layoutParams ?: return
+        val n = kit.dp(dp)
+        if (p.width != n) { p.width = n; p.height = n; layoutParams = p }
+    }
+
+    fun icon(res: Int, color: Int, back: Int = Ui.tint(color)) {
+        side(32)
+        photo.tag = null
+        photo.visibility = View.INVISIBLE
+        word.text = ""
+        pic.visibility = View.VISIBLE
+        pic.setImageResource(res)
+        pic.setColorFilter(color)
+        background = Ui.shape(context, back, 10)
+    }
+
+    /** "PDF" */
+    fun letters(t: String, color: Int) {
+        icon(R.drawable.ic_doc, color)
+        pic.visibility = View.INVISIBLE
+        word.text = t
+        word.setTextColor(color)
+    }
+
+    /** [again]: what the file is was found out a moment later. */
+    fun show(f: Stock.Item, again: () -> Unit) {
+        val e = if (f.cloud != null) FileType.ending(f.name) else FileSign.ending(f.file, again)
+        when {
+            f.kind in SOUND || f.kind in Audio.KINDS || e in FileType.SOUNDS -> icon(R.drawable.ic_audio, Ui.AUDIO)
+            Thumbs.isImage(f.path) || Thumbs.isVideo(f.path) -> {
+                val video = Thumbs.isVideo(f.path)
+                icon(if (video) R.drawable.ic_video else R.drawable.ic_photo, if (video) Ui.VIDEOS else Ui.PHOTOS)
+                side(46)
+                val ready = { there: Boolean -> photo.visibility = if (there || video) View.VISIBLE else View.INVISIBLE }
+                if (f.cloud != null) Cloud.into(context, photo, f.cloud, ready) else Thumbs.into(context, photo, f.path, f.id, kit.dp(46), ready)
+            }
+            e.isEmpty() -> letters("FILE", Ui.OTHER)
+            else -> letters(e.uppercase(java.util.Locale.ROOT).take(4), Groups.typeColor(FileGroups.docType(e)))
+        }
+    }
+
+    companion object { val SOUND = setOf("whatsapp_voice", "whatsapp_audio") }
+}
+
 /** A file in a list: a tick, what it is, its name with one or two small lines, the cloud and a trash can. */
 class FileRow(kit: Kit, card: LinearLayout) {
     private val ctx = kit.ctx
     val check = CheckDot(ctx)
     /** The finger-sized area around the tick. */
     val tick: View
-    private val pic = kit.icon(R.drawable.ic_doc, Ui.ACCENT, 18)
-    private val word = kit.text("", 10.5f, weight = 700).apply { gravity = android.view.Gravity.CENTER; setSingleLine(true) }
-    val lead = FrameLayout(ctx).apply { addView(pic); addView(word, FrameLayout.LayoutParams(kit.MATCH, kit.MATCH)) }
-    private val row = kit.rowView(lead, "", "")
+    val sign = Sign(kit)
+    private val row = kit.rowView(sign, "", "")
     val name = row.title
     val sub = with(kit) { row.sub.oneLine() }
     /** One more line, hidden while it is empty. */
@@ -177,22 +275,6 @@ class FileRow(kit: Kit, card: LinearLayout) {
         root.addView(tick, 0)
         swipe = SwipeRow(ctx, root)
         card.addView(swipe)
-    }
-
-    fun icon(res: Int, color: Int, back: Int = Ui.tint(color)) {
-        word.text = ""
-        pic.visibility = View.VISIBLE
-        pic.setImageResource(res)
-        pic.setColorFilter(color)
-        lead.background = Ui.shape(ctx, back, 10)
-    }
-
-    /** "PDF" */
-    fun letters(t: String, color: Int) {
-        pic.visibility = View.INVISIBLE
-        word.text = t
-        word.setTextColor(color)
-        lead.background = Ui.shape(ctx, Ui.tint(color), 10)
     }
 
     fun more(t: String, color: Int = Ui.ACCENT) {

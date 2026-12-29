@@ -337,6 +337,10 @@ object Stock {
     fun going(s: Snapshot, type: String, days: Int, group: String? = null, now: Long = System.currentTimeMillis()): List<Item> =
         Groups.items(s, type, group).filter { AutoRules.mayGo(days, if (it.seen <= 0) -1 else now - it.seen, it.camera, it.byMe, it.kept, it.read) && !it.card }
 
+    /** Those that would go too, had the AI read them. */
+    fun waiting(s: Snapshot, r: AutoRules.Rule, now: Long = System.currentTimeMillis()): List<Item> =
+        Groups.items(s, r.type, r.group).filter { it.read == WaAuto.Read.NOT_YET && AutoRules.mayGo(r.days, if (it.seen <= 0) -1 else now - it.seen, it.camera, it.byMe, it.kept, WaAuto.Read.FINE) && !it.card }
+
     // ------------------------------------------------------- the next clean
 
     /** Everything the next scheduled clean would move with today's switches, each file once. Not on the main thread. */

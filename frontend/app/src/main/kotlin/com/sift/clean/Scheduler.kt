@@ -63,11 +63,13 @@ object Scheduler {
     /**
      * Puts the alarm back. A force stop, a battery saver, an app update or taking away "Alarms &
      * reminders" removes it, and Android says nothing: so this runs each time the app or the phone
-     * starts. True when a planned run was missed.
+     * starts, and once a day. True when a planned run was missed or cut off, and is to start now.
      */
     fun ensure(ctx: Context): Boolean {
         if (freq(ctx) == Freq.OFF) return false
         val now = System.currentTimeMillis()
+        val p = prefs(ctx)
+        if (!Cleaner.running && RunTimes.cut(p.getLong("run_open", 0L), p.getInt("run_tries", 0), now)) return true
         val next = nextAt(ctx)
         if (next <= 0) {
             if (prefs(ctx).getInt("repeat_min", 0) > 0) arm(ctx, RunTimes.nextAt(minute(ctx), now))

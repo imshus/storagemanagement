@@ -26,10 +26,12 @@ class FilesTab(private val host: MainActivity) : Kit(host), Tab {
         override fun ticked(f: Stock.Item) = f.path in picked
         override fun tick(l: List<Stock.Item>, on: Boolean) = this@FilesTab.tick(l, on)
         override fun delete(f: Stock.Item) = this@FilesTab.delete(f)
-        override fun note(f: Stock.Item) = if (newest) Stock.length(f) else Ui.size(f.size)
+        override fun note(f: Stock.Item) = if (newest && !docs) Stock.length(f) else Ui.size(f.size)
     })
     /** Pictures are a grid, with the newest first until another order is chosen; other files are rows, the largest first. */
     private val pictures: Boolean get() = key in Stock.PICTURES
+    private val docs: Boolean get() = key == Stock.DOCS || key == AutoRules.WA_DOCS
+    private val tiles: Boolean get() = pictures || docs && DocView.grid(ctx)
     private val orderKey: String get() = if (pictures) "grid_order" else "files_order"
     private var newest = false
     private val order = Seg(ctx, listOf("Newest", "Largest")) { i ->
@@ -45,6 +47,7 @@ class FilesTab(private val host: MainActivity) : Kit(host), Tab {
         if (allTicked()) picked.clear() else picked.addAll(tickAll().map { it.path })
         pickedChanged()
     }
+    private val look = DocView.switch(this, allRow) { list.view.adapter = if (tiles) grid else list; update(); list.view.setSelection(0) }
     private val auto = AutoRow(host)
 
     override val view: View
@@ -65,7 +68,7 @@ class FilesTab(private val host: MainActivity) : Kit(host), Tab {
 
     private fun pickedChanged() {
         all.checked = allTicked()
-        if (pictures) grid.notifyDataSetChanged() else list.notifyDataSetChanged()
+        if (tiles) grid.notifyDataSetChanged() else list.notifyDataSetChanged()
         host.dockChanged()
     }
 
@@ -86,7 +89,8 @@ class FilesTab(private val host: MainActivity) : Kit(host), Tab {
         order.choose(if (newest) 0 else 1)
         how.removeAllViews()
         if (g == null && Groups.ALL in Groups.modes(k)) Groups.seg(host, k, Groups.ALL) { host.openMode(k, it) }?.let { how.addView(it, FrameLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(12) }) }
-        list.view.adapter = if (pictures) grid else list
+        list.view.adapter = if (tiles) grid else list
+        look.visibility = if (docs) View.VISIBLE else View.GONE
         list.show(emptyList(), "…")
         update()
         list.view.setSelection(0)
@@ -107,7 +111,7 @@ class FilesTab(private val host: MainActivity) : Kit(host), Tab {
         // Files of the same second always in the same order, so one that goes to the cloud stays exactly where it is.
         val none = if (l == null) "Reading…" else if (!host.allFiles()) "Allow All files access in Settings first" else "Nothing here"
         list.show((l.orEmpty() + away).sortedWith(compareByDescending<Stock.Item> { if (newest) it.modified else it.size }.thenByDescending { it.path }), none)
-        if (pictures) grid.show(list.items, newest, none)
+        if (tiles) grid.show(list.items, newest, none)
         allRow.visibility = if (tickAll().size > 1) View.VISIBLE else View.GONE
         all.checked = allTicked()
     }
@@ -144,10 +148,11 @@ class FilesTab(private val host: MainActivity) : Kit(host), Tab {
         val side = dp(if (video) 52 else 32)
         if (h.lead.layoutParams.width != side) h.lead.layoutParams = h.lead.layoutParams.apply { width = side; height = side }
         // A document shows what it is: "PDF".
-        val ext = f.name.substringAfterLast('.', "")
-        val doc = !video && Docs.isDoc(f.file)
+        // WhatsApp keeps some without an ending: those are looked into.
+        val doc = !video && (Docs.isDoc(f.file) || key == AutoRules.WA_DOCS)
+        val ext = if (!doc) "" else if (f.cloud != null) FileType.ending(f.name) else FileSign.ending(f.file) { list.notifyDataSetChanged() }
         val color = if (doc) Groups.typeColor(FileGroups.docType(ext)) else Stock.color(key)
-        h.word.text = if (doc) ext.uppercase().take(4) else ""
+        h.word.text = if (doc) ext.uppercase().take(4).ifEmpty { "FILE" } else ""
         h.word.setTextColor(color)
         h.lead.background = Ui.shape(ctx, Ui.tint(color), 10)
         h.icon.visibility = if (video || doc) View.INVISIBLE else View.VISIBLE

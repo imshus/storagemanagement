@@ -95,7 +95,8 @@ object ServerSync {
                 while (at in 1..System.currentTimeMillis() && step > 0) at += step
                 if (at > System.currentTimeMillis()) Scheduler.plan(ctx, freq, at, days) else Scheduler.plan(ctx, Scheduler.Freq.OFF)
             }
-            else -> Scheduler.plan(ctx, freq, Scheduler.firstRun(ctx, freq, h * 60 + m), freq.days)
+            // The date that was planned already stays, or "Weekly" would begin its seven days again.
+            else -> Scheduler.plan(ctx, freq, sch.optLong("first_at", 0L).takeIf { it > System.currentTimeMillis() } ?: Scheduler.firstRun(ctx, freq, h * 60 + m), freq.days)
         }
     }
 

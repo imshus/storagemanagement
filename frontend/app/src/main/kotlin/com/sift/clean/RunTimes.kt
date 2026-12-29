@@ -42,4 +42,15 @@ object RunTimes {
         Calendar.getInstance(zone).apply { timeInMillis = at }.let { it.get(Calendar.HOUR_OF_DAY) * 60 + it.get(Calendar.MINUTE) }
 
     fun missed(planned: Long, now: Long): Boolean = planned > 0 && now - planned > LATE_MS
+
+    /**
+     * A run began at [began] and never said that it was done: the phone stopped the app in between.
+     * It is made up for, but not more than [MOST] times, or a run that breaks the app would do so again and again.
+     */
+    fun cut(began: Long, tries: Int, now: Long): Boolean = began > 0 && tries < MOST && now - began > 60_000
+
+    private const val MOST = 3
+
+    /** Is the Trash of the day that began at [day] to be deleted? Its last file came just before midnight and has 7 full days too. */
+    fun trashOver(day: Long, days: Int, now: Long): Boolean = now - day >= (days + 1) * DAY
 }

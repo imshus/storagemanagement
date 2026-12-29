@@ -47,6 +47,16 @@ class DocumentsActivity : Activity(), PickBar.Page {
     private var sortMode = 0
     private val sorts = listOf("Newest first", "Oldest first", "Largest first", "Smallest first", "Name A to Z", "Name Z to A", "Safe to delete first")
     private lateinit var list: CardList<Docs.Item, FileRow>
+    private val grid by lazy {
+        PhotoGrid(this, object : PhotoGrid.Page {
+            private fun of(f: Stock.Item) = shown.firstOrNull { it.doc.path == f.path }
+            override fun open(f: Stock.Item) { of(f)?.let { view(it) } }
+            override fun ticked(f: Stock.Item) = f.path in selected
+            override fun tick(l: List<Stock.Item>, on: Boolean) { for (f in l) if (on) selected.add(f.path) else selected.remove(f.path); selectionChanged() }
+            override fun delete(f: Stock.Item) { of(f)?.let { remove(it) } }
+            override fun note(f: Stock.Item) = Ui.size(f.size)
+        })
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         Ui.start(this)
@@ -82,9 +92,11 @@ class DocumentsActivity : Activity(), PickBar.Page {
             selectionChanged()
         }
         top.addView(allRow)
+        DocView.switch(kit, allRow) { list.view.adapter = if (DocView.grid(this)) grid else list; applyFilter(); list.view.setSelection(0) }
         list = CardList(kit, { FileRow(kit, it) }, ::bind)
         list.header(top)
         list.start()
+        if (DocView.grid(this)) list.view.adapter = grid
         list.show(emptyList(), "Looking for documents…")
         root.addView(list.view, LinearLayout.LayoutParams(kit.MATCH, 0, 1f))
         setContentView(bar.over(root))
@@ -106,7 +118,7 @@ class DocumentsActivity : Activity(), PickBar.Page {
     /** Swiped away: to the trash, with Undo. */
     private fun remove(d: Docs.Item) {
         wait()?.let { list.notifyDataSetChanged(); return toast(it) }
-        if (!bin.busy) bin.delete(listOf(Stock.ofDoc(d)), "Documents", { gone(it.paths) }, ::back)
+        bin.delete(listOf(Stock.ofDoc(d)), "Documents", { gone(it.paths) }, ::back)
     }
 
     /** The document on the whole screen; swipe goes through the documents shown here. */
@@ -147,14 +159,16 @@ class DocumentsActivity : Activity(), PickBar.Page {
                     (it.label?.summary?.lowercase(Locale.ROOT)?.contains(q) ?: false))
         }
         val unsorted = all.count { it.label == null }
-        list.show(shown, when {
+        val none = when {
             q.isNotEmpty() -> "Nothing matches \"$q\"."
             all.isEmpty() -> "No documents found. Allow 'All files access' in Settings."
             wantKind == Docs.UNSORTED -> "Every document is sorted."
             wantKind != null && unsorted > 0 -> "None yet. $unsorted documents are not sorted: tap Sort with AI."
             wantKind != null -> "No ${Docs.KINDS[wantKind]?.lowercase(Locale.ROOT)} on this phone."
             else -> "No documents."
-        })
+        }
+        list.show(shown, none)
+        if (DocView.grid(this)) grid.show(shown.map(::item), sortMode == 0, none)
         selectionChanged()
     }
 
@@ -201,7 +215,7 @@ class DocumentsActivity : Activity(), PickBar.Page {
         allRow.visibility = if (here.size > 1) View.VISIBLE else View.GONE
         allCheck.checked = here.isNotEmpty() && here.all { it.doc.path in selected }
         bar.update()
-        list.notifyDataSetChanged()
+        if (DocView.grid(this)) grid.notifyDataSetChanged() else list.notifyDataSetChanged()
     }
 
     // ------------------------------------------------------------- sort
@@ -283,7 +297,7 @@ class DocumentsActivity : Activity(), PickBar.Page {
         h.check.checked = d.path in selected
         h.tick.contentDescription = "Select ${d.name}"
         h.tick.setOnClickListener { h.check.pop = true; toggle(item) }
-        h.letters(d.ext.uppercase(Locale.ROOT).take(4), Groups.typeColor(FileGroups.docType(d.ext)))
+        h.sign.show(item(item)) { list.notifyDataSetChanged() }
         h.name.text = item.title
         val l = item.label
         h.sub.text = kit.lead(Ui.size(d.size), whenText(d.modified), if (s != null) "in the cloud" else null, if (l == null) "not sorted yet" else Docs.KINDS[l.kind])

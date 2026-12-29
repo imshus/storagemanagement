@@ -52,7 +52,7 @@ class Bin(private val from: Activity, val snack: Snack) {
     /** Runs [job] off the main thread, one after the other. */
     fun <T> work(job: () -> T, done: (T) -> Unit) {
         jobs++
-        one.execute {
+        queue.execute {
             val r = try { Result.success(job()) } catch (e: Exception) { Result.failure(e) }
             from.runOnUiThread {
                 jobs--
@@ -82,21 +82,29 @@ class Bin(private val from: Activity, val snack: Snack) {
         return can.ifEmpty { null }
     }
 
-    private fun trash(can: List<Stock.Item>, what: String, gone: (Engine.Batch) -> Unit, back: (Set<String>) -> Unit) =
-        work({ Engine.moveChosen(from.applicationContext, can.map { it.file to it.kind }, what) }) { b ->
-            if (b.moved == 0) return@work snack.show(if (can.size == 1) "This file could not be moved" else "These files could not be moved")
-            gone(b)
-            snack.show((if (can.size == 1) "Moved to Trash" else "${Ui.count(b.moved, "file")} moved to Trash") + if (b.failed > 0) ", ${b.failed} could not be" else "") {
-                work({
-                    Engine.restoreItems(from.applicationContext, b.items, keep = false)
-                    b.items.map { it.orig }.filterTo(HashSet()) { File(it).isFile }
-                }) { on ->
-                    if (on.isEmpty()) return@work snack.show("It could not be put back. It is in the Trash.")
-                    back(on)
-                    snack.show(if (on.size == b.moved) "Restored" else "${Ui.count(on.size, "file")} restored, the others are in the Trash")
-                }
+    /** The page changes at once, the files follow in the background. */
+    private fun trash(can: List<Stock.Item>, what: String, gone: (Engine.Batch) -> Unit, back: (Set<String>) -> Unit) {
+        val app = from.applicationContext
+        val batch = java.util.concurrent.atomic.AtomicReference<Engine.Batch?>()
+        gone(Engine.Batch(can.size, 0, can.sumOf { it.size }, can.map { Engine.TrashItem(it.path, it.file, it.kind, Engine.dayStamp()) }))
+        val camera = if (can.size > 1) can.count { it.camera } else 0
+        snack.show((if (can.size == 1) "Moved to Trash" else "${Ui.count(can.size, "file")} moved to Trash") + if (camera > 0) ", with ${Ui.count(camera, "camera file")}" else "") {
+            back(can.mapTo(HashSet()) { it.path })
+            work({
+                val b = batch.get()
+                if (b != null) Engine.restoreItems(app, b.items, keep = false)
+                can.map { it.path }.filterTo(HashSet()) { File(it).isFile }
+            }) { on ->
+                if (on.size < can.size) gone(Engine.Batch(0, 0, 0, can.filter { it.path !in on }.map { Engine.TrashItem(it.path, it.file, it.kind, "") }))
+                snack.show(if (on.isEmpty()) "It could not be put back. It is in the Trash." else if (on.size == can.size) "Restored" else "${Ui.count(on.size, "file")} restored, the others are in the Trash")
             }
         }
+        work({ Engine.moveChosen(app, can.map { it.file to it.kind }, what).also(batch::set) }) { b ->
+            if (b.moved == can.size) return@work
+            back(can.filter { it.path !in b.paths && it.file.isFile }.mapTo(HashSet()) { it.path })
+            snack.show(if (b.moved > 0) "${Ui.count(b.moved, "file")} moved to Trash, ${can.size - b.moved} could not be" else if (can.size == 1) "This file could not be moved" else "These files could not be moved")
+        }
+    }
 
     /** Deletes files for good; this does ask. [orTrash]: the Trash is offered instead. */
     fun forever(files: List<Stock.Item>, what: String, gone: (Engine.Batch) -> Unit, orTrash: (() -> Unit)? = null) {
@@ -140,7 +148,8 @@ class Bin(private val from: Activity, val snack: Snack) {
             return before.mapNotNull { here[path(it)] ?: it.takeIf { x -> path(x) in back } } + now.filter { path(it) !in old }
         }
 
-        private val one = Executors.newSingleThreadExecutor { r -> Thread(r, "bin").apply { isDaemon = true } }
+        /** Everything that moves files goes one after the other. */
+        val queue: java.util.concurrent.ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "bin").apply { isDaemon = true } }
         /** The bar and the bin for a page with buttons at its bottom. */
         fun on(a: Activity): Bin = Bin(a, Snack(a, a.findViewById(android.R.id.content), 84))
     }
@@ -185,7 +194,7 @@ class PickBar(private val from: Activity, /** Asked for at the first tap: made e
 
     private fun ready(go: () -> Unit) {
         val wait = page.wait()
-        if (wait != null) bin.snack.show(wait) else if (!bin.busy) go()
+        if (wait != null) bin.snack.show(wait) else go()
     }
 
     fun update() {

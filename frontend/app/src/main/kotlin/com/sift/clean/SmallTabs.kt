@@ -154,6 +154,7 @@ class SettingsTab(private val host: MainActivity) : Kit(host), Tab {
         if (WhatsApp.hasReader) perm(p, "Notification access", "Who sent each new WhatsApp file", { WhatsApp.accessOn(ctx) }) { start(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
         perm(p, "Contacts", "Names instead of numbers", { WaContacts.allowed(ctx) }) { host.requestContacts() }
         perm(p, "Usage access", "Sizes of your apps", { AppSizes.allowed(ctx) }) { AppsTab.ask(host) }
+        if (CacheHelper.here) perm(p, "Swift cache cleaner", "Clears the cache of your apps with one tap", { CacheHelper.on(ctx) }) { if (!CacheHelper.ask(host)) host.toast("Open Settings, Accessibility, Swift cache cleaner") }
         body.addView(button("Developer tools") { host.go(MainActivity.Page.LOGS) })
 
         head(body, "Cleaning")

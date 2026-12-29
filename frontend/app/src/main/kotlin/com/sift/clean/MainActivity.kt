@@ -37,7 +37,7 @@ import android.widget.TextView
  */
 class MainActivity : Activity() {
 
-    enum class Page { HOME, TRASH, SETTINGS, FILES, GROUPS, APPS, CALLS, ACTIVITY, LOGS, AUDIO_KINDS, DOC_KINDS, AUTO, GOOGLE }
+    enum class Page { HOME, TRASH, SETTINGS, FILES, GROUPS, APPS, CALLS, ACTIVITY, LOGS, AUDIO_KINDS, DOC_KINDS, AUTO, GOOGLE, TWINS }
 
     /** What fills the phone; null until the first reading is done. */
     var snap: Stock.Snapshot? = null
@@ -64,6 +64,7 @@ class MainActivity : Activity() {
     lateinit var auto: AutoTab
         private set
     private lateinit var google: GoogleTab
+    private lateinit var twins: TwinsTab
     private var tabs: Map<Page, Tab> = emptyMap()
     /** Pages to go back to, the last one on top. */
     private val trail = ArrayDeque<Page>()
@@ -129,11 +130,12 @@ class MainActivity : Activity() {
         activity = ActivityTab(this)
         auto = AutoTab(this)
         google = GoogleTab(this)
+        twins = TwinsTab(this)
         val content = FrameLayout(this)
         column.addView(content, LinearLayout.LayoutParams(MATCH, 0, 1f))
         val all = linkedMapOf(
             Page.HOME to home, Page.TRASH to trash, Page.SETTINGS to SettingsTab(this), Page.FILES to files, Page.GROUPS to groups, Page.APPS to apps, Page.CALLS to calls,
-            Page.ACTIVITY to activity, Page.LOGS to LogsTab(this), Page.AUDIO_KINDS to KindsTab(this, docs = false), Page.DOC_KINDS to KindsTab(this, docs = true), Page.AUTO to auto, Page.GOOGLE to google,
+            Page.ACTIVITY to activity, Page.LOGS to LogsTab(this), Page.AUDIO_KINDS to KindsTab(this, docs = false), Page.DOC_KINDS to KindsTab(this, docs = true), Page.AUTO to auto, Page.GOOGLE to google, Page.TWINS to twins,
         )
         for (t in all.values) { t.view.visibility = View.GONE; content.addView(t.view, FrameLayout.LayoutParams(MATCH, MATCH)) }
 
@@ -473,14 +475,24 @@ class MainActivity : Activity() {
         Cloud.listeners.add(cloudTold)
         Google.listeners.add(googleTold)
         googleTold()
-        // Puts the alarm back if the phone dropped it. A run that was missed is made up for now.
-        if (allFiles() && Scheduler.ensure(this) && !Cleaner.running) Cleaner.start(this, late = true)
+        TwinScan.onChange = { home.showTwins(); if (page == Page.TWINS) twins.update() }
+        // Puts the alarm back if the phone dropped it. A run that was missed or cut off is made up for now.
+        if (allFiles()) {
+            if (Scheduler.ensure(this) && !Cleaner.running) {
+                prefs().edit().putBoolean("phone_stops", true).apply() // Home says what to switch on in the phone's settings
+                Cleaner.start(this, late = true)
+            }
+            CleanJob.tidy(this)
+            val app = applicationContext
+            Thread { Engine.purge(app) }.start()
+        }
     }
 
     override fun onStop() {
         Feed.onChange = null
         Scans.onChange = null
         Cleaner.onDone = null
+        TwinScan.onChange = null
         Cloud.listeners.remove(cloudTold)
         Google.listeners.remove(googleTold)
         Feed.open = false
@@ -499,6 +511,7 @@ class MainActivity : Activity() {
             snap?.let { numbers(it.without(gone.keys - here, gone.values.sum()).with(Cloud.returned.only(here)), plan?.filter { p -> p.item.path !in gone }) }
         }
         tabs[page]?.shown()
+        apps.resumed()
         Cloud.wake(this)
         home.showCloud()
         showBell()
@@ -529,7 +542,7 @@ class MainActivity : Activity() {
                 reading = false
                 if (isDestroyed) return@runOnUiThread
                 if (readAgain) { readAgain = false; refresh(); return@runOnUiThread } // files changed meanwhile
-                if (s != null) numbers(s, p)
+                if (s != null) numbers(if (leaving.isEmpty()) s else s.without(leaving, 0), p?.filter { it.item.path !in leaving })
                 if (planNo != before) replan() // a switch changed while reading
             }
             readBackup(app)
@@ -553,6 +566,8 @@ class MainActivity : Activity() {
         auto.read()
         titleChanged()
         readNew(s)
+        // Duplicates: new files are compared by themselves once the page was opened.
+        if (TwinScan.on(this) && leaving.isEmpty()) TwinScan.look(this, s)
     }
 
     /**
@@ -610,7 +625,8 @@ class MainActivity : Activity() {
         val risky = can.size - normal.size
         fun trash() {
             val go = if (all && normal.isNotEmpty()) normal else can
-            move(go, what, note = if (go.size == can.size) "" else ". ${Ui.count(can.size - go.size, "important file")} kept")
+            val camera = if (go.size > 1) go.count { it.camera } else 0
+            move(go, what, note = if (go.size < can.size) ". ${Ui.count(can.size - go.size, "important file")} kept" else if (camera > 0) ", with ${Ui.count(camera, "camera file")}" else "")
             done()
         }
         if (!forever && !Engine.direct(this)) return trash()
@@ -647,36 +663,69 @@ class MainActivity : Activity() {
         return out
     }
 
-    /** Moves files to the trash at once and offers Undo, or deletes them for good ([forever]). [note] is added to the message. [keep]: files the automatic clean must leave alone from now on. */
+    /** Files on their way out: they are gone from every list at once, also from one that is being read meanwhile. */
+    private val leaving = HashSet<String>()
+
+    /**
+     * Moves files to the trash and offers Undo, or deletes them for good ([forever]). The lists and the numbers change
+     * at once; the files follow in the background. [note] is added to the message. [keep]: files the automatic clean
+     * must leave alone from now on.
+     */
     fun move(items: List<Stock.Item>, what: String, keep: List<Stock.Item> = emptyList(), forever: Boolean = false, note: String = "") {
         val old = snap
         val oldPlan = plan
+        val app = applicationContext
+        val paths = items.mapTo(HashSet()) { it.path }
         val kept = keep.mapTo(HashSet()) { it.path }
-        work({
-            Engine.keep(this, keep)
-            if (items.isEmpty()) null else items.map { it.file to it.kind }.let { if (forever) Engine.deleteChosen(this, it, what) else Engine.moveChosen(this, it, what) }
-        }) { b ->
-            if (reading) readAgain = true // that reading still has the moved files
-            val gone = b?.items.orEmpty().mapTo(HashSet()) { it.orig }
-            if (old != null) numbers(old.without(gone, b?.bytes ?: 0), oldPlan?.filter { it.item.path !in gone && it.item.path !in kept })
-            if (b == null) { toast("${Ui.count(kept.size, "file")} kept"); return@work refresh() }
-            val text = "${Ui.count(b.moved, "file")} moved to Trash" + (if (b.failed > 0) ", ${b.failed} could not be" else "") + note
-            if (forever) return@work toast("${Ui.count(b.moved, "item")} deleted, ${Ui.size(b.bytes)} freed" + if (b.failed > 0) ". ${b.failed} could not be deleted" else "")
-            if (b.moved == 0) return@work toast(text)
-            toast(text, "Undo") {
-                work({ Engine.restoreItems(this, b.items, keep = false) }) { (n, failed) ->
-                    CleanLog.add("UNDO: $n files back, failed=$failed")
-                    if (reading) readAgain = true
-                    if (failed == 0 && old != null) numbers(old, oldPlan)
-                    toast("${Ui.count(n, "item")} restored" + if (failed > 0) ", $failed could not be" else "")
-                    // The phone's file list needs a moment to see them again.
-                    main.postDelayed({ if (!isDestroyed) refresh() }, 2500)
-                }
+        leaving.addAll(paths)
+        if (reading) readAgain = true // that reading still has the moved files
+        if (old != null) numbers(old.without(paths, if (forever) 0 else items.sumOf { it.size }), oldPlan?.filter { it.item.path !in paths && it.item.path !in kept })
+        val after = snap
+        val batch = java.util.concurrent.atomic.AtomicReference<Engine.Batch?>()
+        if (items.isEmpty()) toast("${Ui.count(kept.size, "file")} kept")
+        else if (!forever) toast("${Ui.count(items.size, "file")} moved to Trash$note", "Undo") {
+            // Back in the lists at once, too.
+            if (old != null && snap === after) numbers(old, oldPlan)
+            behind({ batch.get()?.let { Engine.restoreItems(app, it.items, keep = false) } ?: (0 to 0) }) { (n, failed) ->
+                CleanLog.add("UNDO: $n files back, failed=$failed")
+                if (reading) readAgain = true
+                toast("${Ui.count(n, "item")} restored" + if (failed > 0) ", $failed could not be" else "")
+                if (failed > 0 || snap !== old) refresh()
+                // The phone's file list needs a moment to see them again.
+                main.postDelayed({ if (!isDestroyed) refresh() }, 2500)
             }
+        }
+        behind({
+            Engine.keep(app, keep)
+            if (items.isNotEmpty()) batch.set(items.map { it.file to it.kind }.let { if (forever) Engine.deleteChosen(app, it, what) else Engine.moveChosen(app, it, what) })
+        }, { leaving.removeAll(paths); if (reading) readAgain = true }) {
+            val b = batch.get()
+            if (b == null) return@behind refresh()
+            if (forever) toast("${Ui.count(b.moved, "item")} deleted, ${Ui.size(b.bytes)} freed" + if (b.failed > 0) ". ${b.failed} could not be deleted" else "")
+            else if (b.failed > 0) toast("${Ui.count(b.moved, "file")} moved to Trash, ${b.failed} could not be")
+            if (b.failed > 0) refresh() // those are back in the lists
+            if (page == Page.TRASH) tabs[Page.TRASH]?.update()
         }
     }
 
     // ================================================================= tools
+
+    /**
+     * Runs [job] off the main thread while the screen already shows how it will be: no loading circle. One after the
+     * other, in the order they were asked for. [always] runs before [done], and also when it went wrong.
+     */
+    fun <T> behind(job: () -> T, always: () -> Unit = {}, done: (T) -> Unit) = Bin.queue.execute {
+        val r = try { Result.success(job()) } catch (e: Exception) { Result.failure(e) }
+        runOnUiThread {
+            if (isDestroyed) return@runOnUiThread
+            always()
+            r.onSuccess(done).onFailure {
+                CleanLog.add("ERROR ${it.javaClass.simpleName}: ${it.message}")
+                toast("That did not work: ${it.message ?: it.javaClass.simpleName}")
+                refresh()
+            }
+        }
+    }
 
     /** Runs [job] off the main thread behind the loading circle, then [done] with its result. */
     fun <T> work(job: () -> T, done: (T) -> Unit) {
@@ -835,6 +884,8 @@ class MainActivity : Activity() {
 
     @android.annotation.SuppressLint("BatteryLife")
     fun requestBattery() = settings(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+    /** The phone's own page about Swift: battery and auto launch are set there, and differently on every make. */
+    fun appInfo() = settings(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
     fun requestExact() { if (Build.VERSION.SDK_INT >= 31) settings(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM) }
 
     /** Contacts, only to show saved names in the WhatsApp lists. */

@@ -20,6 +20,7 @@ class BootReceiver : BroadcastReceiver() {
         CleanLog.init(ctx)
         val missed = Scheduler.ensure(ctx)
         CleanLog.add("$what: schedule ${Scheduler.freq(ctx)}, ${if (missed) "a run was missed, starting it now" else "alarm set again"}")
+        CleanJob.tidy(ctx)
         if (missed) Cleaner.start(ctx, late = true)
     }
 }

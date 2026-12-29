@@ -18,6 +18,9 @@ These are read and processed on your phone only. They are never uploaded, with o
 - **Your WhatsApp backup** (only if you enter its 64-digit key). The app opens the encrypted backup WhatsApp saves on your phone, reads the file name, chat name, sender and contact name for each file, and deletes the opened copy right after. Only file name, chat and sender are kept. Messages are not saved. The key is stored encrypted on your phone, is never sent anywhere, and you can remove it in the app.
 - **Contacts** (optional, only after you allow it). The app reads contact names and phone numbers to show a person's name instead of a number in the WhatsApp lists. They are not saved by the app and never uploaded.
 - **The size of each app** (optional, only after you allow Usage access). The app reads the names, kinds, sizes and cache sizes of installed apps to show what fills the phone. It does not read when or how you use them. The list is not saved and never uploaded. Without Usage access the Apps page shows the names only.
+- **Duplicates.** To find files that are saved twice, the app compares files on the phone. It keeps their paths, sizes, dates and a checksum in its own storage, so later looks are quick. Nothing is uploaded.
+- **Passwords of documents.** The password you type to open a protected document is used only to open it. It is kept in memory while the viewer is open and is never saved, logged or uploaded.
+- **The cache helper** (only in the version for installing over USB, and only after you switch it on under Accessibility). While you clear caches it opens each app's page in the phone's Settings and taps "Clear cache" there. It looks at pages of the Settings app only, and only while a cleaning runs; it never taps "Clear data". Nothing is saved or uploaded.
 - **The trash folder** (`SiftTrash`), the app's local database and its settings.
 
 You can delete all of this by clearing the app's storage or uninstalling it. Files in `SiftTrash` are deleted after 7 days, or when you empty the trash. If you switch on "Delete without the Trash", files you delete are gone at once.
@@ -79,6 +82,7 @@ The automatic clean is on from the start, and the app says so the first time it 
 - **Notification access** (optional, notification-reader build only): to read WhatsApp notifications as described above.
 - **Contacts** (optional): to show saved names instead of phone numbers in the WhatsApp lists.
 - **Usage access** (optional): to show how much space and cache each app takes.
+- **Accessibility** (optional, USB version only): for the cache helper described above.
 - **Request to uninstall apps:** for **Uninstall** on the Apps page; Android asks you for every app.
 - **Alarms & reminders:** to run the scheduled clean at the time you set.
 - **Ignoring battery optimization** (optional): so the phone does not stop the scheduled clean.

@@ -113,6 +113,22 @@ open class Kit(val ctx: Context) {
         parent.addView(this, lp(b = 12))
     }
 
+    /** The card behind the rows of a long list, piece by piece: 1 = its first row, 2 = its last, 3 = both. */
+    fun cardPart(shape: Int): android.graphics.drawable.Drawable {
+        val first = shape and 1 != 0
+        val last = shape and 2 != 0
+        fun part(color: Int, r: Float) = GradientDrawable().apply {
+            val a = if (first) r else 0f
+            val b = if (last) r else 0f
+            setColor(color)
+            cornerRadii = floatArrayOf(a, a, a, a, b, b, b, b)
+        }
+        // A thin line around the whole card: at the sides of every row, at the top of the first and below the last.
+        val one = maxOf(1, dp(1))
+        val r = dp(18).toFloat()
+        return android.graphics.drawable.LayerDrawable(arrayOf(part(Ui.LINE, r), part(Ui.CARD, r - one))).apply { setLayerInset(1, one, if (first) one else 0, one, if (last) one else 0) }
+    }
+
     fun list(parent: LinearLayout): LinearLayout = card(parent).apply { setPadding(dp(14), dp(4), dp(14), dp(4)) }
 
     fun h2(t: String) = text(t, 15f, weight = 700).apply { letterSpacing = -0.013f }
@@ -484,27 +500,11 @@ class CardList<T, H : Any>(private val kit: Kit, private val make: (LinearLayout
     override fun getItemViewType(position: Int) = if (items.isEmpty()) 1 else 0
     override fun isEnabled(position: Int) = false
 
-    /** Rounded at the top of the first row and at the bottom of the last one. */
-    private fun back(pos: Int): android.graphics.drawable.Drawable {
-        val first = pos and 1 != 0
-        val last = pos and 2 != 0
-        fun part(color: Int, r: Float) = GradientDrawable().apply {
-            val a = if (first) r else 0f
-            val b = if (last) r else 0f
-            setColor(color)
-            cornerRadii = floatArrayOf(a, a, a, a, b, b, b, b)
-        }
-        // A thin line around the whole card: at the sides of every row, at the top of the first and below the last.
-        val one = maxOf(1, kit.dp(1))
-        val r = kit.dp(18).toFloat()
-        return android.graphics.drawable.LayerDrawable(arrayOf(part(Ui.LINE, r), part(Ui.CARD, r - one))).apply { setLayerInset(1, one, if (first) one else 0, one, if (last) one else 0) }
-    }
-
     override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
         if (items.isEmpty()) {
             return FrameLayout(kit.ctx).apply {
                 setPadding(kit.dp(16), 0, kit.dp(16), 0)
-                addView(kit.none(empty).apply { background = back(3) }, FrameLayout.LayoutParams(kit.MATCH, kit.WRAP))
+                addView(kit.none(empty).apply { background = kit.cardPart(3) }, FrameLayout.LayoutParams(kit.MATCH, kit.WRAP))
             }
         }
         val out = convertView as? FrameLayout ?: FrameLayout(kit.ctx).apply {
@@ -527,7 +527,7 @@ class CardList<T, H : Any>(private val kit: Kit, private val make: (LinearLayout
         if (first && my != null) { c.head.text = my.uppercase(Locale.US); c.head.contentDescription = my }
         if (c.shape != shape) {
             c.shape = shape
-            c.card.background = back(shape)
+            c.card.background = kit.cardPart(shape)
             c.card.setPadding(kit.dp(14), if (shape and 1 != 0) kit.dp(4) else 0, kit.dp(14), if (shape and 2 != 0) kit.dp(4) else 0)
             c.line.visibility = if (shape and 1 != 0) View.INVISIBLE else View.VISIBLE
         }

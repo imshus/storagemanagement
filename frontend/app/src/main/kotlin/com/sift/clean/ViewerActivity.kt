@@ -27,8 +27,9 @@ import java.util.concurrent.Executors
 
 /**
  * One file on the whole screen: swipe to the next, pinch or double tap to zoom. Photos, videos, audio,
- * the pages of a PDF, the tables of Excel files and the words of other documents show here; Open shows a
- * file in its own app.
+ * the pages of PDF and Word files, the tables of Excel files and the words of other documents show here;
+ * Open shows a file in its own app. A document is told by what is in it, so one without an ending
+ * ("DOC-20251229-WA0001.") or with a wrong one opens too. A file with a password asks for it.
  * Delete, or pushing a picture up, moves the file to the Trash with Undo; a file from the Trash can
  * be restored or deleted for good. Files in the cloud have a green cloud and open straight from
  * there: videos and audio play while they load, the others are fetched into the app's own folder for
@@ -62,7 +63,8 @@ class ViewerActivity : Activity() {
             Thread {
                 val f = File(path)
                 val type = mime(f)
-                val uri = try {
+                // Other apps go by the ending: a file without one is handed over with the right one.
+                val uri = if (FileType.ending(f.name).isEmpty()) null else try {
                     from.contentResolver.query(
                         MediaStore.Files.getContentUri("external"), arrayOf(MediaStore.Files.FileColumns._ID),
                         "${MediaStore.Files.FileColumns.DATA} = ?", arrayOf(path), null,
@@ -75,10 +77,12 @@ class ViewerActivity : Activity() {
 
         private fun known(name: String): String? = MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase(Locale.ROOT))
 
-        /** By its name, or by how it begins: WhatsApp saves some documents without an ending. */
-        fun mime(f: File): String = known(f.name) ?: if (isPdf(f)) "application/pdf" else "*/*"
+        /** By what is in it, then by its name: WhatsApp saves some documents without an ending. */
+        fun mime(f: File): String = known("x." + FileType.real(f)) ?: known(f.name) ?: "*/*"
 
-        private fun isPdf(f: File): Boolean = try { f.inputStream().use { s -> val b = ByteArray(5); s.read(b) == 5 && String(b, Charsets.ISO_8859_1) == "%PDF-" } } catch (_: java.io.IOException) { false }
+        /** The copies of locked files that were opened with their password: only for as long as they are looked at. */
+        private fun openDir(ctx: android.content.Context) = File(ctx.cacheDir, "unlocked")
+        fun wipe(ctx: android.content.Context) { openDir(ctx).deleteRecursively() }
 
         private fun hand(from: Activity, uri: Uri, type: String, say: (String) -> Unit) = try {
             from.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
@@ -87,28 +91,75 @@ class ViewerActivity : Activity() {
         /** On mobile data the app asks before it loads more than this. */
         private const val MUCH = 20_000_000L
 
-        private val AUDIO = setOf("mp3", "m4a", "aac", "opus", "ogg", "oga", "amr", "wav", "flac", "awb", "mid")
-        private val SHEETS = setOf("xlsx", "xlsm", "xls", "ods", "csv", "tsv")
+        private val WORDS = setOf("txt", "md", "rtf", "odt", "odp", "ppt", "pptx", "epub", "log", "json", "xml", "vcf", "ics")
+        /** Office files, which can have a password. */
+        private val OFFICE = FileType.TABLES + FileType.PAGES + setOf("ppt", "pptx", FileType.LOCKED)
     }
 
-    private enum class Look { IMAGE, VIDEO, AUDIO, PDF, SHEET, WORDS, OTHER }
+    private enum class Look { IMAGE, VIDEO, AUDIO, PDF, SHEET, PAGE, WORDS, OTHER }
+
+    /** What files really are, once somebody has looked: an ending, or "" when nobody knows. By path. */
+    private val found = java.util.concurrent.ConcurrentHashMap<String, String>()
+    /** Files that need a password. */
+    private val locked = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    /** Locked files that are open now: their copy without the lock, or the password for a PDF. Forgotten with this page. */
+    private val unlocked = java.util.concurrent.ConcurrentHashMap<String, File>()
+    private val passwords = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    private fun ending(f: Stock.Item): String = found[f.file.path] ?: FileType.ending(f.path)
 
     private fun look(f: Stock.Item): Look {
-        val ext = f.path.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        val e = ending(f)
         return when {
             // Some phones save calls as .3gp, which is a video by its name.
-            f.kind in Audio.KINDS || ext in AUDIO -> Look.AUDIO
-            Thumbs.isImage(f.path) -> Look.IMAGE
-            Thumbs.isVideo(f.path) -> Look.VIDEO
-            ext == "pdf" -> Look.PDF
-            ext in SHEETS -> Look.SHEET
-            Docs.isDoc(f.file) -> Look.WORDS
-            else -> odd.getOrPut(f.file.path) { if (isPdf(f.file)) Look.PDF else Look.OTHER }
+            f.kind in Audio.KINDS || e in FileType.SOUNDS -> Look.AUDIO
+            e in FileType.PICTURES -> Look.IMAGE
+            e in FileType.VIDEOS -> Look.VIDEO
+            e == "pdf" -> Look.PDF
+            e in FileType.TABLES -> Look.SHEET
+            e in FileType.PAGES || e == FileType.LOCKED -> Look.PAGE
+            e in WORDS -> Look.WORDS
+            else -> Look.OTHER
         }
     }
 
-    /** Files whose name does not say what they are. */
-    private val odd = HashMap<String, Look>()
+    /** Finds out what a file is: by its content, its name, and at last by trying to open it as one kind after the other. Reads the file. */
+    private fun identify(f: File): String {
+        val seen = try { FileType.of(f) } catch (_: Exception) { "" }
+        val e = FileType.real(f)
+        if (e.isNotEmpty()) return e
+        if (seen == FileType.LOCKED) return seen
+        android.graphics.BitmapFactory.Options().let { o ->
+            o.inJustDecodeBounds = true
+            android.graphics.BitmapFactory.decodeFile(f.path, o)
+            if (o.outWidth > 0) return MimeTypeMap.getSingleton().getExtensionFromMimeType(o.outMimeType)?.takeIf { it in FileType.PICTURES } ?: "jpg"
+        }
+        val m = android.media.MediaMetadataRetriever()
+        try {
+            m.setDataSource(f.path)
+            if (m.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) != null) return "mp4"
+            if (m.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) != null) return "m4a"
+        } catch (_: Exception) {} finally { try { m.release() } catch (_: Exception) {} }
+        try { PdfBook.open(f, null).use { if (it.pages > 0) return "pdf" } } catch (_: SecurityException) { return "pdf" } catch (_: Throwable) {}
+        try { if (WordPage.read(f).width > 0) return "docx" } catch (_: Throwable) {}
+        return ""
+    }
+
+    /** Opens the lock of a file; throws [WrongPassword]. Not on the main thread. */
+    private fun unlock(item: Stock.Item, password: String) {
+        val path = item.file.path
+        if (look(item) == Look.PDF && PdfBook.knowsPasswords()) {
+            try { PdfBook.open(item.file, password).close() } catch (_: SecurityException) { throw WrongPassword() }
+            passwords[path] = password
+        } else {
+            val to = File(openDir(this).apply { mkdirs() }, "${System.nanoTime()}")
+            try {
+                if (look(item) == Look.PDF) PdfLock.open(item.file, password, to) else OfficeLock.open(item.file, password, to).let { if (it.isNotEmpty()) found[path] = it }
+            } catch (e: Throwable) { to.delete(); throw e }
+            unlocked[path] = to
+        }
+        locked.remove(path)
+    }
 
     private lateinit var on: Show
     private lateinit var kit: Kit
@@ -134,6 +185,7 @@ class ViewerActivity : Activity() {
         setTheme(R.style.AppDark) // black behind the picture, in light mode too
         super.onCreate(savedInstanceState)
         on = show ?: return finish()
+        if (savedInstanceState == null) wipe(this)
         window.statusBarColor = Color.BLACK
         window.navigationBarColor = Color.BLACK
         window.decorView.systemUiVisibility = 0
@@ -203,7 +255,9 @@ class ViewerActivity : Activity() {
     override fun onDestroy() {
         pool.shutdownNow()
         if (net.isInitialized()) net.value.shutdownNow()
-        if (::pager.isInitialized) pager.each { it.leave() }
+        if (::pager.isInitialized) pager.each { it.leave(); it.close() }
+        passwords.clear()
+        if (isFinishing) wipe(this)
         super.onDestroy()
     }
 
@@ -276,7 +330,9 @@ class ViewerActivity : Activity() {
             b.contentDescription = if (far) "Move this file back to the phone" else "Move this file to cloud"
         }
         title.text = f.name
-        sub.text = listOfNotNull("${kit.fmt(pager.at + 1)} of ${kit.fmt(pager.count)}", Ui.size(f.size), if (f.cloud != null) "in the cloud" else null, if (f.modified > 0) kit.day(f.modified) else null, f.who).joinToString(" · ")
+        // A name without an ending does not say what the file is.
+        val type = if (FileType.ending(f.name).isEmpty()) found[f.file.path]?.takeIf { it.isNotEmpty() && it != FileType.LOCKED }?.uppercase(Locale.ROOT) else null
+        sub.text = listOfNotNull("${kit.fmt(pager.at + 1)} of ${kit.fmt(pager.count)}", type, Ui.size(f.size), if (f.cloud != null) "in the cloud" else null, if (f.modified > 0) kit.day(f.modified) else null, f.who).joinToString(" · ")
     }
 
     /** A tap on the picture hides everything but the picture. */
@@ -298,8 +354,9 @@ class ViewerActivity : Activity() {
             contentDescription = "Play"
             addView(kit.icon(R.drawable.ic_play, Color.WHITE, 34))
         }
-        /** All pages of a PDF, and the tables of an Excel file; made when the first one is opened. */
+        /** All pages of a PDF, those of a Word file, and the tables of an Excel file; made when the first one is opened. */
         private var pdf: PdfView? = null
+        private var paper: PageView? = null
         private var sheet: SheetPage? = null
         /** The file that is open as a table. */
         private var book: Book? = null
@@ -317,6 +374,8 @@ class ViewerActivity : Activity() {
         private val wait = kit.text("", 13f, Color.WHITE, 600).apply { background = Ui.shape(context, 0xB3000000.toInt(), 999); setPadding(dp(16), dp(9), dp(16), dp(9)); visibility = GONE }
         /** A file of the cloud that is fetched once its page is on screen. */
         private var todo: Stock.Item? = null
+        /** A locked file whose password is asked for once its page is on screen. */
+        private var ask: Stock.Item? = null
 
         init {
             addView(zoom, LayoutParams(MATCH, MATCH))
@@ -349,6 +408,7 @@ class ViewerActivity : Activity() {
         fun pans(dir: Int): Boolean = when {
             zoom.visibility == View.VISIBLE -> zoom.canPan(dir)
             pdf?.visibility == View.VISIBLE -> pdf!!.canPan(dir)
+            paper?.visibility == View.VISIBLE -> paper!!.canPan(dir)
             sheet?.visibility == View.VISIBLE -> sheet!!.canPan(dir)
             else -> false
         }
@@ -356,9 +416,13 @@ class ViewerActivity : Activity() {
         /** Closes the document that is open here. */
         fun leave() {
             pdf?.run { close(); visibility = View.GONE }
+            paper?.run { if (visibility == View.VISIBLE) clear(); visibility = View.GONE }
             sheet?.visibility = View.GONE
             book = null
         }
+
+        /** The whole page is closed. */
+        fun close() { paper?.let { removeView(it); it.destroy() }; paper = null }
 
         /** Starts a video at once, and a recording when it is to be heard. */
         fun play(listen: Boolean) { f?.let { if (look(it) == Look.VIDEO || listen && look(it) == Look.AUDIO) start(it) } }
@@ -386,6 +450,7 @@ class ViewerActivity : Activity() {
             wait.visibility = View.GONE
             words.text = ""
             todo = null
+            ask = null
             val c = item.cloud
             if (c != null && !item.file.isFile) far(item, c) else near(item)
         }
@@ -395,7 +460,8 @@ class ViewerActivity : Activity() {
         /** A file that is only in the cloud: its small picture now, the rest as soon as it is here. */
         private fun far(item: Stock.Item, c: CloudStored) {
             val l = look(item)
-            if (l == Look.AUDIO || l == Look.OTHER) return near(item) // these have no picture to wait for
+            // These have no picture to wait for; one that does not say what it is must be here to be looked at.
+            if (l == Look.AUDIO || l == Look.OTHER && FileType.ending(item.name).isNotEmpty()) return near(item)
             Cloud.small(c.id)?.let { zoom.show(it) } ?: later {
                 val b = Cloud.readSmall(applicationContext, c)
                 runOnUiThread { if (b != null && f === item && !isDestroyed && !item.file.isFile) zoom.show(b) }
@@ -407,6 +473,7 @@ class ViewerActivity : Activity() {
 
         /** This page is on screen now. */
         fun arrive() {
+            ask?.let { ask = null; if (it === f) askPassword(it) }
             val item = todo ?: return
             todo = null
             item.cloud?.let { c -> costly(item) { fetch(item, c) { near(item) } } }
@@ -451,7 +518,11 @@ class ViewerActivity : Activity() {
         /** Opens the file in the phone's own app for it. */
         fun outside(item: Stock.Item) {
             val c = item.cloud ?: return openOutside(this@ViewerActivity, item.path, ::say)
-            fun go() = hand(this@ViewerActivity, CloudFiles.uri(context, c.id, item.name), mime(item.file), ::say)
+            fun go() = later {
+                val uri = CloudFiles.uri(context, c.id, CloudFiles.named(item.file))
+                val type = mime(item.file)
+                runOnUiThread { if (!isDestroyed) hand(this@ViewerActivity, uri, type, ::say) }
+            }
             if (item.file.isFile) return go()
             stop()
             costly(item) { fetch(item, c) { near(item); go() } }
@@ -459,32 +530,67 @@ class ViewerActivity : Activity() {
 
         /** A file that can be read here and now. */
         private fun near(item: Stock.Item) {
+            val path = item.file.path
+            // Documents and files without a known ending are looked into first; pictures only when they do not open.
+            if (!found.containsKey(path) && look(item) !in setOf(Look.IMAGE, Look.VIDEO, Look.AUDIO) && item.file.isFile) return study(item)
+            if (path in locked) return needPassword(item)
             when (look(item)) {
                 Look.IMAGE -> { zoom.visibility = View.VISIBLE; Thumbs.ready(item.path)?.let { zoom.show(it) }; read(item) }
-                Look.PDF -> readPdf(item, null)
+                Look.PDF -> readPdf(item)
                 Look.SHEET -> readSheet(item)
+                Look.PAGE -> readPage(item)
                 Look.WORDS -> readWords(item)
                 Look.VIDEO -> { Thumbs.ready(item.path)?.let { zoom.show(it) }; read(item); offerPlay(item) }
                 Look.AUDIO -> { tell(R.drawable.ic_audio, item.who ?: item.name, null); offerPlay(item) }
-                Look.OTHER -> tell(R.drawable.ic_doc, "${item.name}\n\nSwift cannot show ${item.file.extension.uppercase(Locale.ROOT).ifEmpty { "these" }} files here.", "Open in another app")
+                Look.OTHER -> tell(R.drawable.ic_doc, "${item.name}\n\n" + ending(item).uppercase(Locale.ROOT).let { if (it.isEmpty()) "Swift tried every kind of file it knows, but this one is none of them." else "Swift cannot show $it files here." }, "Open in another app")
             }
         }
 
+        /** Looks into the file: what it is, and whether it has a password. */
+        private fun study(item: Stock.Item) = later(item) {
+            val path = item.file.path
+            val e = try { identify(item.file) } catch (_: Throwable) { FileType.ending(item.name) }
+            found[path] = e
+            if (e != FileType.ending(item.name)) CleanLog.add("VIEWER: a file called .${FileType.ending(item.name)} is ${e.ifEmpty { "not known" }}")
+            // A table that is only locked against changes opens without a question.
+            if (e in OFFICE && OfficeLock.needs(item.file)) { locked.add(path); try { unlock(item, OfficeLock.READER) } catch (_: Throwable) {} }
+            runOnUiThread { if (f === item && !isDestroyed) { near(item); if (this === pager.current) titles() } }
+        }
+
+        /** A picture or a video that does not open may be something else. False when that was looked at before. */
+        private fun other(item: Stock.Item): Boolean {
+            if (found.containsKey(item.file.path) || !item.file.isFile) return false
+            val was = look(item)
+            later(item) {
+                val e = try { identify(item.file) } catch (_: Throwable) { "" }
+                if (e.isNotEmpty()) found[item.file.path] = e
+                runOnUiThread {
+                    if (f !== item || isDestroyed) return@runOnUiThread
+                    if (e.isNotEmpty() && look(item) != was) { zoom.show(null); play.visibility = View.GONE; study(item) } else { found[item.file.path] = ending(item); broken(item) }
+                }
+            }
+            return true
+        }
+
+        private fun broken(item: Stock.Item) =
+            if (look(item) == Look.VIDEO) say("This file cannot be played here. Tap Open.")
+            else tell(R.drawable.ic_photo, "This photo cannot be opened. The file is damaged or not complete.", "Open in another app")
+
         /** Text instead of a picture. */
-        private fun tell(icon: Int, t: String, button: String?, tap: () -> Unit = { f?.let { outside(it) } }) {
+        private fun tell(icon: Int, t: String, button: String?, trash: Boolean = false, tap: () -> Unit = { f?.let { outside(it) } }) {
             zoom.visibility = View.GONE
             middle.visibility = View.VISIBLE
             badge.setImageResource(icon)
             badge.setColorFilter(0xDDFFFFFF.toInt())
             text.text = t
-            action.visibility = if (button == null || on.trash.isNotEmpty()) View.GONE else View.VISIBLE
+            action.visibility = if (button == null || on.trash.isNotEmpty() && !trash) View.GONE else View.VISIBLE
             action.text = button
             action.setOnClickListener { tap() }
         }
 
         private fun later(item: Stock.Item, job: () -> Unit) { try { pool.execute { if (f === item) job() } } catch (_: java.util.concurrent.RejectedExecutionException) {} } // closing
 
-        private fun readPdf(item: Stock.Item, password: String?) {
+        private fun readPdf(item: Stock.Item) {
             val v = pdf ?: PdfView(context).also { v ->
                 pdf = v
                 v.onTap = { bars() }
@@ -492,7 +598,7 @@ class ViewerActivity : Activity() {
                 addView(v, 1, LayoutParams(MATCH, MATCH))
             }
             v.visibility = View.VISIBLE
-            v.open(item.file, password) { r ->
+            v.open(unlocked[item.file.path] ?: item.file, passwords[item.file.path]) { r ->
                 if (f !== item || isDestroyed) return@open
                 r.onSuccess { n ->
                     zoom.visibility = View.GONE
@@ -501,30 +607,120 @@ class ViewerActivity : Activity() {
                 }.onFailure { e ->
                     v.visibility = View.GONE
                     CleanLog.add("VIEWER: PDF not opened (${e.javaClass.simpleName})")
-                    if (e !is SecurityException) return@onFailure tell(R.drawable.ic_doc, "${item.name}\n\nThis PDF cannot be shown here. It is damaged or not complete.", "Open in another app")
-                    if (!PdfBook.knowsPasswords()) return@onFailure tell(R.drawable.ic_doc, "${item.name}\n\nThis PDF has a password. This phone's Android cannot open it inside Swift, but a PDF app can.", "Open in another app")
-                    tell(R.drawable.ic_doc, "${item.name}\n\n" + if (password == null) "This PDF has a password." else "This password is not right.", "Enter password") { askPassword(item) }
+                    if (e is SecurityException) { locked.add(item.file.path); needPassword(item) }
+                    else tell(R.drawable.ic_doc, "${item.name}\n\nThis PDF cannot be shown here. It is damaged or not complete.", "Open in another app")
                 }
             }
         }
 
+        /** The question for the password comes by itself, as soon as the page is on screen. */
+        private fun needPassword(item: Stock.Item) {
+            tell(R.drawable.ic_key, "${item.name}\n\nThis file has a password.", "Enter password", trash = true) { askPassword(item) }
+            if (this === pager.current && !isFinishing) askPassword(item) else ask = item
+        }
+
+        private var box: AlertDialog? = null
         /** The password is only used to open the file now; it is not kept. */
         private fun askPassword(item: Stock.Item) {
+            if (box?.isShowing == true || isFinishing || isDestroyed) return
+            val hidden = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
             val field = android.widget.EditText(this@ViewerActivity).apply {
-                inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-                hint = "Password of this PDF"
+                inputType = hidden
+                hint = "Password"
+                imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+                if (android.os.Build.VERSION.SDK_INT >= 26) importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
             }
-            val box = FrameLayout(context).apply { setPadding(dp(22), dp(8), dp(22), 0); addView(field) }
-            AlertDialog.Builder(this@ViewerActivity).setTitle("Open with password").setView(box)
-                .setPositiveButton("Open") { _, _ -> if (f === item && field.text.isNotEmpty()) { middle.visibility = View.GONE; readPdf(item, field.text.toString()) } }
-                .setNegativeButton("Cancel", null).show()
+            val wrong = kit.text("", 13f, 0xFFFF8A80.toInt(), 600).apply { visibility = View.GONE; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+            val open = android.widget.CheckBox(this@ViewerActivity).apply {
+                text = "Show password"
+                setOnCheckedChangeListener { _, on ->
+                    field.inputType = if (on) android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD else hidden
+                    field.setSelection(field.text.length)
+                }
+            }
+            val col = kit.column().apply {
+                setPadding(dp(22), dp(8), dp(22), 0)
+                addView(field)
+                addView(wrong)
+                addView(open)
+                addView(kit.text("Banks and Aadhaar often use your birth date, PAN or part of your name. The mail or message with the file says which.", 12.5f, 0xB3FFFFFF.toInt()), LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(6) })
+            }
+            val d = AlertDialog.Builder(this@ViewerActivity).setTitle("This file has a password").setView(ScrollView(context).apply { addView(col) }).setPositiveButton("Open", null).setNegativeButton("Cancel", null).create()
+            box = d
+            fun go() {
+                val w = field.text.toString()
+                val b = d.getButton(AlertDialog.BUTTON_POSITIVE)
+                if (w.isEmpty() || !b.isEnabled) return
+                b.isEnabled = false
+                wrong.visibility = View.GONE
+                try {
+                    pool.execute {
+                        val r = try { unlock(item, w); null } catch (e: Throwable) { e }
+                        runOnUiThread {
+                            if (isDestroyed || !d.isShowing) return@runOnUiThread
+                            b.isEnabled = true
+                            if (r is WrongPassword) { wrong.text = "This password is not right. Try again."; wrong.visibility = View.VISIBLE; field.selectAll(); return@runOnUiThread }
+                            d.dismiss()
+                            if (f !== item) return@runOnUiThread
+                            if (r == null) { middle.visibility = View.GONE; near(item) }
+                            else {
+                                CleanLog.add("VIEWER: lock not opened (${r.javaClass.simpleName})")
+                                tell(R.drawable.ic_key, "${item.name}\n\nSwift does not know this kind of lock. The app for this file does.", "Open in another app")
+                            }
+                        }
+                    }
+                } catch (_: java.util.concurrent.RejectedExecutionException) {} // closing
+            }
+            field.setOnEditorActionListener { _, id, e -> if (id == android.view.inputmethod.EditorInfo.IME_ACTION_DONE || e?.keyCode == android.view.KeyEvent.KEYCODE_ENTER) { go(); true } else false }
+            d.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            d.show()
+            d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { go() }
             field.requestFocus()
+        }
+
+        /** A Word file or a saved web page, as it looks on paper. */
+        private fun readPage(item: Stock.Item) {
+            zoom.visibility = View.GONE
+            val wide = resources.displayMetrics.run { widthPixels / density }
+            later(item) {
+                val file = unlocked[item.file.path] ?: item.file
+                val e = ending(item)
+                val r = try {
+                    if (e == "htm" || e == "html") Result.success(PageView.web(file) to false) else {
+                        val p = if (e == "doc" || e == "dot") OldWord.read(file) else WordPage.read(file)
+                        Result.success(p.page((72 * p.width / wide).toInt(), (120 * p.width / wide).toInt()) to true)
+                    }
+                } catch (x: Throwable) { Result.failure(x) }
+                runOnUiThread {
+                    if (f !== item || isDestroyed) return@runOnUiThread
+                    r.onSuccess { (html, isPaper) ->
+                        // Some phones are without a web view for a while, when it is updated.
+                        val v = try { paper ?: PageView(context, { bars() }, ::link) { close(); f?.let(::readWords) }.also { addView(it, 1, LayoutParams(MATCH, MATCH)); paper = it } } catch (x: Throwable) { CleanLog.add("VIEWER: no web view (${x.javaClass.simpleName})"); null }
+                        if (v == null) return@onSuccess readWords(item)
+                        // The pages of Word have room for the bars; a web page stands between them.
+                        v.layoutParams = LayoutParams(MATCH, MATCH).apply { if (!isPaper) { topMargin = dp(64); bottomMargin = dp(84) } }
+                        v.visibility = View.VISIBLE
+                        v.show(file, html, isPaper)
+                    }.onFailure { x ->
+                        CleanLog.add("VIEWER: $e not opened as pages (${x.javaClass.simpleName})")
+                        readWords(item)
+                    }
+                }
+            }
+        }
+
+        /** A link in a document leaves the app, so the whole address is shown first. */
+        private fun link(to: Uri) {
+            if (to.scheme !in setOf("http", "https", "mailto", "tel")) return
+            AlertDialog.Builder(this@ViewerActivity).setTitle("Open this link?").setMessage(to.toString())
+                .setPositiveButton("Open") { _, _ -> try { startActivity(Intent(Intent.ACTION_VIEW, to)) } catch (_: Exception) { say("There is no app on this phone to open this link") } }
+                .setNegativeButton("Cancel", null).show()
         }
 
         private fun readSheet(item: Stock.Item) {
             val india = Locale.getDefault().country == "IN" || java.util.TimeZone.getDefault().id in setOf("Asia/Kolkata", "Asia/Calcutta")
             later(item) {
-                val r = try { SheetTable.open(item.file, india).let { b -> Result.success(b to b.read(0)) } } catch (e: Throwable) { Result.failure(e) }
+                val r = try { SheetTable.open(unlocked[item.file.path] ?: item.file, india).let { b -> Result.success(b to b.read(0)) } } catch (e: Throwable) { Result.failure(e) }
                 runOnUiThread {
                     if (f !== item || isDestroyed) return@runOnUiThread
                     r.onSuccess { (b, s) ->
@@ -559,7 +755,7 @@ class ViewerActivity : Activity() {
             try {
                 pool.execute {
                     if (f !== item) return@execute
-                    val s = Docs.preview(item.file)
+                    val s = Docs.preview(unlocked[item.file.path] ?: item.file, ending(item))
                     runOnUiThread {
                         if (f !== item || isDestroyed) return@runOnUiThread
                         if (s == null) return@runOnUiThread tell(R.drawable.ic_doc, "${item.name}\n\nThere are no words to show here.", "Open in another app")
@@ -586,7 +782,7 @@ class ViewerActivity : Activity() {
                     runOnUiThread {
                         if (f !== item || isDestroyed) return@runOnUiThread
                         if (b != null) zoom.show(b, again)
-                        else if (!again && look(item) != Look.VIDEO) tell(R.drawable.ic_photo, "This photo cannot be opened. The file is damaged or not complete.", "Open in another app")
+                        else if (!again && look(item) != Look.VIDEO && !other(item)) broken(item)
                     }
                 }
             } catch (_: java.util.concurrent.RejectedExecutionException) {} // closing
@@ -618,7 +814,7 @@ class ViewerActivity : Activity() {
                 stop()
                 offerPlay(item)
                 // It does not play while it loads: then the whole file first.
-                if (c != null) costly(item) { play.visibility = View.GONE; fetch(item, c) { near(item); start(item) } } else say("This file cannot be played here. Tap Open.")
+                if (c != null) costly(item) { play.visibility = View.GONE; fetch(item, c) { near(item); start(item) } } else if (!other(item)) broken(item)
                 true
             }
             if (c == null) return v.setVideoPath(item.path)

@@ -410,7 +410,7 @@ class AudioActivity : Activity(), PickBar.Page {
 
     /** Swiped away: to the trash, with Undo. */
     private fun remove(c: Audio.Clip) {
-        if (!bin.busy) bin.delete(listOf(Stock.ofClip(c)), Audio.KINDS[c.kind] ?: "Audio", { gone(it.paths) }, ::back)
+        bin.delete(listOf(Stock.ofClip(c)), Audio.KINDS[c.kind] ?: "Audio", { gone(it.paths) }, ::back)
     }
 
     private fun item(c: Audio.Clip) = Stock.ofClip(c, cloud = Cloud.far(c.path))
@@ -535,8 +535,8 @@ class AudioActivity : Activity(), PickBar.Page {
         h.tick.contentDescription = "Select ${c.title}"
         h.tick.setOnClickListener { h.check.pop = true; toggle(c) }
         val on = playing == c.path
-        h.icon(if (on) R.drawable.ic_audio else R.drawable.ic_play, if (on) Ui.ON_ACCENT else Ui.AUDIO, if (on) Ui.ACCENT else Ui.tint(Ui.AUDIO))
-        h.lead.contentDescription = if (on) "Stop" else "Play"
+        h.sign.icon(if (on) R.drawable.ic_audio else R.drawable.ic_play, if (on) Ui.ON_ACCENT else Ui.AUDIO, if (on) Ui.ACCENT else Ui.tint(Ui.AUDIO))
+        h.sign.contentDescription = if (on) "Stop" else "Play"
         h.name.text = c.title
         h.sub.text = kit.lead(mb(c.size), if (away) "in the cloud" else Audio.duration(c.durationMs), whenText(c.at), c.ext.uppercase(Locale.ROOT))
         h.more(

@@ -2,6 +2,7 @@ package com.sift.clean
 
 import android.content.Context
 import android.media.MediaScannerConnection
+import android.os.Build
 import android.os.Environment
 import java.io.File
 import java.text.SimpleDateFormat
@@ -28,7 +29,7 @@ object Engine {
     }
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("clean", Context.MODE_PRIVATE)
-    private fun dayStamp() = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+    fun dayStamp() = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
 
     fun makeTestFiles(): String {
         val dir = File(base, "in")
@@ -358,7 +359,10 @@ object Engine {
         var scanned = 0
         var moved = 0
         var bytes = 0L
-        fun add(b: Batch) { moved += b.moved; bytes += b.bytes }
+        var failed = 0
+        /** Old enough to go, but the AI has not read them yet. */
+        var waiting = 0
+        fun add(b: Batch) { moved += b.moved; bytes += b.bytes; failed += b.failed }
     }
 
     /** Every photo in SiftTrash that can still be restored, newest day first. */
@@ -464,9 +468,10 @@ object Engine {
         val items = ArrayList<TrashItem>()
         val gone = ArrayList<String>()
         // Written file by file: if Android stops the app halfway, everything moved so far can still be restored.
-        val manifest = File(dayDir, "restore.tsv")
+        val manifest by lazy { java.io.FileOutputStream(File(dayDir, "restore.tsv"), true) }
+        val inTrash = HashMap<String?, Boolean>() // by folder: asking for every file is slow
         for ((src, kind) in files) {
-            if (src.canonicalPath.startsWith(trashPath)) continue
+            if (inTrash.getOrPut(src.parent) { src.canonicalPath.startsWith(trashPath) }) continue
             if (!byHand && Rules.folderKind(src.path) == Rules.CAMERA) continue // the automatic clean never takes camera files
             if (!src.isFile || !ensureTrashDir(dayDir)) { failed++; continue }
             val dest = freeName(File(dayDir, src.name))
@@ -474,12 +479,12 @@ object Engine {
                 bytes += dest.length()
                 items.add(TrashItem(src.path, dest, kind, day))
                 gone.add(src.path)
-                manifest.appendText("${src.path}\t${dest.path}\t$kind\n")
+                manifest.write("${src.path}\t${dest.path}\t$kind\n".toByteArray())
             } else {
                 failed++
             }
         }
-        if (items.isNotEmpty()) prefs(ctx).edit().putString("last_trash_day", day).apply()
+        if (items.isNotEmpty()) { manifest.close(); prefs(ctx).edit().putString("last_trash_day", day).apply() }
         // Tell MediaStore the moved files are gone from the gallery.
         if (gone.isNotEmpty()) MediaScannerConnection.scanFile(ctx, gone.toTypedArray(), null, null)
         return Batch(items.size, failed, bytes, items)
@@ -545,6 +550,7 @@ object Engine {
         val s = Stock.load(ctx)
         val pick = LinkedHashMap<String, Stock.Item>()
         for (r in rules) for (i in Stock.going(s, r)) pick.putIfAbsent(i.path, i)
+        tally.waiting += rules.flatMapTo(HashSet()) { r -> Stock.waiting(s, r).map { it.path } }.size
         // No category names: they can be the name of a chat.
         val head = rules.joinToString { "${it.type}${if (it.group != null) "(one category)" else ""}>${it.days}d" }
         if (Rules.dryRun(ctx)) return "AUTO RULES (TEST MODE, nothing moved): would move ${pick.size}, $head"
@@ -560,6 +566,7 @@ object Engine {
         val plan = WhatsApp.autoPlan(ctx, WhatsApp.files(ctx), on)
         // Counts only: chat names do not go into the log.
         val head = "chats=${on.size} ${plan.counts}"
+        tally.waiting += plan.counts[WaAuto.Verdict.NOT_READ] ?: 0
         if (Rules.dryRun(ctx)) return "CHATS CLEAN (TEST MODE, nothing moved): would move ${plan.go.size}, $head"
         val (moved, failed) = moveFiles(ctx, plan.go.map { it.file to "whatsapp_${it.kind}" }).also { tally.add(it) }
         if (moved > 0) ServerSync.report(ctx, "clean_run", moved, failed = failed)
@@ -623,15 +630,26 @@ object Engine {
         }
     }
 
-    /** Deletes SiftTrash/<yyyyMMdd> folders older than TRASH_DAYS. */
+    /** Without it no file can be moved or deleted. */
+    fun mayMove(ctx: Context): Boolean =
+        if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
+        else ctx.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    /** Empties what has been in the Trash for its 7 days, also when the schedule is off. Not on the main thread. */
+    fun purge(ctx: Context) {
+        val n = try { if (mayMove(ctx)) purgeTrash() else 0 } catch (e: Exception) { CleanLog.add("TRASH: ${e.javaClass.simpleName}"); 0 }
+        if (n > 0) CleanLog.add("TRASH: $n files and folders deleted after $TRASH_DAYS days")
+    }
+
+    /** Deletes SiftTrash/<yyyyMMdd> folders whose files all had their TRASH_DAYS. */
     private fun purgeTrash(): Int {
         val fmt = SimpleDateFormat("yyyyMMdd", Locale.US).apply { isLenient = false }
-        val cutoff = System.currentTimeMillis() - TRASH_DAYS * 24L * 3600 * 1000
+        val now = System.currentTimeMillis()
         var n = 0
         trashRoot.listFiles()?.forEach { d ->
             if (!d.isDirectory || d.name.length != 8) return@forEach
             val t = (try { fmt.parse(d.name)?.time } catch (_: Exception) { null }) ?: return@forEach
-            if (t < cutoff) n += d.walkBottomUp().count { it.delete() }
+            if (RunTimes.trashOver(t, TRASH_DAYS, now)) n += d.walkBottomUp().count { it.delete() }
         }
         return n
     }

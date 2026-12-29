@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cache_helper_short">Clears the cache of your apps with one tap</string>
+    <string name="cache_helper_about">When you tap the broom or Clear all on the Apps page, Swift opens the page of each app in the phone\'s Settings and taps Clear cache there. It looks at the Settings app only, only while it clears, and it never taps Clear data. Nothing is saved or sent.</string>
+</resources>

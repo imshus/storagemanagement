@@ -37,6 +37,33 @@ class TrashTab(private val host: MainActivity) : Kit(host), Tab {
         visibility = View.GONE
     }
 
+    private class Line(val row: Row, val sign: Sign, val back: View)
+    /** Documents and recordings are rows with their names; only pictures are a grid. */
+    private val names: CardList<Engine.TrashItem, Line> = CardList(this, ::makeName, ::bindName)
+
+    private fun makeName(card: android.widget.LinearLayout): Line {
+        val sign = Sign(this)
+        val restore = link("Restore") {}
+        val r = rowView(sign, "", "", listOf(restore))
+        r.sub.oneLine()
+        ripple(r.root)
+        card.addView(r.root)
+        return Line(r, sign, restore)
+    }
+
+    private fun bindName(h: Line, t: Engine.TrashItem) {
+        val f = Stock.Item(t.file.path, t.file.length(), t.file.lastModified(), t.kind)
+        h.sign.show(f) { names.notifyDataSetChanged() }
+        h.row.title.text = t.file.name
+        h.row.sub.text = lead(Ui.size(f.size), if (t.daysLeft == 0) "last day" else "${Ui.count(t.daysLeft, "day")} left", File(t.orig).parentFile?.name)
+        h.back.contentDescription = "Restore ${t.file.name}"
+        h.back.setOnClickListener { restore(listOf(t)) }
+        h.row.root.setOnClickListener { view(t) }
+        h.row.root.setOnLongClickListener { ask(t); true }
+    }
+
+    private fun pictures(g: Group) = g.kind !in Audio.KINDS && g.kind != "whatsapp_document" && g.kind != "installer" && g.items.count { Thumbs.isImage(it.file.path) || Thumbs.isVideo(it.file.path) } * 2 >= g.items.size
+
     override val view = FrameLayout(ctx).apply {
         body.addView(total.root)
         body.addView(rows)
@@ -45,6 +72,9 @@ class TrashTab(private val host: MainActivity) : Kit(host), Tab {
         body.addView(buttons)
         addView(listPage, FrameLayout.LayoutParams(MATCH, MATCH))
         addView(grid, FrameLayout.LayoutParams(MATCH, MATCH))
+        names.start()
+        names.view.visibility = View.GONE
+        addView(names.view, FrameLayout.LayoutParams(MATCH, MATCH))
     }
 
     override fun shown() = load()
@@ -87,22 +117,22 @@ class TrashTab(private val host: MainActivity) : Kit(host), Tab {
 
     private fun open(g: Group) {
         open = g
-        grid.adapter = Tiles(g.items)
+        val pics = pictures(g)
+        if (pics) grid.adapter = Tiles(g.items) else names.show(g.items)
         listPage.visibility = View.GONE
-        grid.visibility = View.VISIBLE
+        grid.visibility = if (pics) View.VISIBLE else View.GONE
+        names.view.visibility = if (pics) View.GONE else View.VISIBLE
         host.titleChanged()
     }
 
     override fun back(): Boolean {
         if (open == null) return false
-        open = null
-        grid.visibility = View.GONE
-        listPage.visibility = View.VISIBLE
+        reset()
         host.titleChanged()
         return true
     }
 
-    fun reset() { open = null; grid.visibility = View.GONE; listPage.visibility = View.VISIBLE }
+    fun reset() { open = null; grid.visibility = View.GONE; names.view.visibility = View.GONE; listPage.visibility = View.VISIBLE }
 
     private inner class Tiles(val l: List<Engine.TrashItem>) : BaseAdapter() {
         override fun getCount() = l.size
@@ -141,7 +171,8 @@ class TrashTab(private val host: MainActivity) : Kit(host), Tab {
 
     private fun restore(l: List<Engine.TrashItem>) {
         if (l.isEmpty()) return
-        host.work({ Engine.restoreItems(ctx, l) }) { (n, failed) ->
+        out(l)
+        host.behind({ Engine.restoreItems(ctx.applicationContext, l) }) { (n, failed) ->
             CleanLog.add("RESTORE: $n files back, failed=$failed")
             host.toast("${Ui.count(n, "item")} restored" + if (failed > 0) ", ${fmt(failed)} could not be" else "")
             load()
@@ -156,10 +187,21 @@ class TrashTab(private val host: MainActivity) : Kit(host), Tab {
         .setNegativeButton("Cancel", null)
         .show()
 
-    private fun deleteForever(l: List<Engine.TrashItem>) = host.work({ Engine.deleteFromTrash(ctx, l) }) { msg ->
-        CleanLog.add(msg)
-        host.toast("Deleted for good")
-        load()
-        host.refresh()
+    private fun deleteForever(l: List<Engine.TrashItem>) {
+        out(l)
+        host.behind({ Engine.deleteFromTrash(ctx.applicationContext, l) }) { msg ->
+            CleanLog.add(msg)
+            host.toast("Deleted for good")
+            load()
+            host.refresh()
+        }
+    }
+
+    /** These leave the page at once; the files follow in the background. */
+    private fun out(l: List<Engine.TrashItem>) {
+        val gone = l.toSet()
+        items = items.filter { it !in gone }
+        groups = groups.mapNotNull { g -> g.items.filter { it !in gone }.let { if (it.isEmpty()) null else if (it.size == g.items.size) g else Group(g.kind, g.day, it) } }
+        show()
     }
 }

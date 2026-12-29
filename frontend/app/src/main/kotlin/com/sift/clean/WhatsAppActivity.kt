@@ -98,6 +98,7 @@ class WhatsAppActivity : Activity(), PhotoGrid.Page, PickBar.Page {
     private lateinit var grid: PhotoGrid
     private lateinit var typeBox: FrameLayout
     private lateinit var allRow: View
+    private lateinit var docLook: View
     private lateinit var allCheck: CheckDot
     private lateinit var autoCard: View
     private lateinit var autoRow: Kit.Row
@@ -253,7 +254,7 @@ class WhatsAppActivity : Activity(), PhotoGrid.Page, PickBar.Page {
         for (f in l) if (on) selected.add(f.path) else selected.remove(f.path)
         selectionChanged()
     }
-    override fun delete(f: Stock.Item) { if (!bin.busy) bin.delete(listOf(f), "WhatsApp files", { gone(it.paths) }, ::back) }
+    override fun delete(f: Stock.Item) { bin.delete(listOf(f), "WhatsApp files", { gone(it.paths) }, ::back) }
     /** How long a video is and, in a group, who sent a picture; how large they are when the largest are first. */
     override fun note(f: Stock.Item): String? {
         if (!newest) return Ui.size(f.size)
@@ -261,6 +262,9 @@ class WhatsAppActivity : Activity(), PhotoGrid.Page, PickBar.Page {
         val w = shownWa[f.path] ?: return null
         return if (!w.isGroup) (if (Thumbs.isImage(f.path)) null else Ui.size(f.size)) else if (mine(w)) "You" else w.sender?.takeIf(String::isNotBlank)
     }
+
+    /** In a group, who sent it; in a chat with one person only what you sent is worth a word. */
+    override fun who(f: Stock.Item): String? = shownWa[f.path]?.let { w -> if (mine(w)) "you" else if (w.isGroup) w.sender?.takeIf(String::isNotBlank) else null }
 
     private fun ticked() = shown.filter { it.path in selected }
     private fun allTicked() = Cloud.tickAll(this, shown).let { l -> l.isNotEmpty() && l.all { it.path in selected } }
@@ -374,6 +378,7 @@ class WhatsAppActivity : Activity(), PhotoGrid.Page, PickBar.Page {
         allCheck = CheckDot(this)
         allRow = kit.selectAll(allCheck) { tick(Cloud.tickAll(this, shown), !allTicked()) }
         top.addView(allRow)
+        docLook = DocView.switch(kit, allRow) { applyFilter() }
         grid = PhotoGrid(this, this)
         files = ListView(this).apply {
             divider = null
@@ -442,7 +447,7 @@ class WhatsAppActivity : Activity(), PhotoGrid.Page, PickBar.Page {
             shownWa = l.associateBy { it.path }
             // Files of the same moment always in the same order: one that goes to the cloud stays exactly where it is.
             shown = l.map(::item).sortedWith(compareByDescending<Stock.Item> { if (newest) it.modified else it.size }.thenByDescending { it.path })
-            grid.show(shown, newest, if (q.isNotEmpty()) "Nothing matches \"$q\"." else "No files here")
+            shown = grid.show(shown, newest, if (q.isNotEmpty()) "Nothing matches \"$q\"." else "No files here")
         }
         // What the buttons act on is always on screen.
         selected.retainAll(shown.mapTo(HashSet()) { it.path })
@@ -469,6 +474,7 @@ class WhatsAppActivity : Activity(), PhotoGrid.Page, PickBar.Page {
         else shown.partition { it.cloud == null }.let { (here, away) -> meta.show(Ui.size(here.sumOf { it.size }) to kit.filesText(here.size, away.size)) }
         allRow.visibility = if (shown.size > 1) View.VISIBLE else View.GONE
         allCheck.checked = allTicked()
+        docLook.visibility = if (shown.any { it.kind == "whatsapp_document" }) View.VISIBLE else View.GONE
         bar.update()
         list.notifyDataSetChanged()
         grid.notifyDataSetChanged()

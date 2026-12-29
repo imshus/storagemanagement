@@ -250,14 +250,14 @@ object Docs {
 
     /** The words of a file that is no PDF, about [max] letters at most. */
     private fun words(f: File, ext: String, max: Int): String = when (ext) {
-        "docx" -> zipXml(f, max) { it == "word/document.xml" }
+        "docx", "docm", "dotx" -> zipXml(f, max) { Regex("""word/document\d*\.xml""").matches(it) }
         "xlsx", "xlsm" -> SheetText.read(f, max)
         "pptx" -> zipXml(f, max) { Regex("""ppt/slides/slide\d+\.xml""").matches(it) }
         "odt", "ods", "odp" -> zipXml(f, max) { it == "content.xml" }
         "epub" -> epub(f, max)
         "htm", "html" -> html(head(f, 300_000))
         "rtf" -> rtf(head(f, 300_000))
-        "doc", "xls", "ppt" -> oleText(f)
+        "doc", "dot", "xls", "ppt" -> oleText(f)
         else -> head(f, maxOf(64_000, max))
     }
 
@@ -268,11 +268,10 @@ object Docs {
      * The words of a document for the viewer, which stay on the phone (so nothing is masked); null
      * when there are none this phone can read. Not for PDFs: their pages are shown.
      */
-    fun preview(f: File): String? {
-        val ext = f.extension.lowercase(Locale.ROOT)
+    fun preview(f: File, /** What the file is; its name can be wrong. */ ext: String = f.extension.lowercase(Locale.ROOT)): String? {
         val s = try { tidy(words(f, ext, MAX_SHOWN)) } catch (_: Exception) { "" }
         // The old Office files are searched for words, which can also find noise.
-        if (s.isBlank() || ext in setOf("doc", "xls", "ppt") && !readable(s)) return null
+        if (s.isBlank() || ext in setOf("doc", "dot", "xls", "ppt") && !readable(s)) return null
         return if (s.length <= MAX_SHOWN) s else s.take(MAX_SHOWN).substringBeforeLast(' ') + "…\n\nThis is only the first part. Tap Open for the rest."
     }
 

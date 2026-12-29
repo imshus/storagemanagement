@@ -8,7 +8,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
 import android.widget.FrameLayout
-import android.widget.GridView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -161,19 +160,17 @@ class Sheets(private val host: MainActivity) : Kit(host) {
             title.text = "${fmt(on.size)} selected · ${Ui.size(on.sumOf { it.item.size })}"
             go.text = if (on.isEmpty()) "Keep all" else "Move to Trash"
         }
-        panel.addView(field("Untick what you want to keep. Swift will not clean those files again. Tap the eye to see a picture large or play a video."), lp(l = 4, r = 4, b = 12))
-        val grid = GridView(ctx).apply {
-            numColumns = 3
-            horizontalSpacing = dp(8)
-            verticalSpacing = dp(8)
+        panel.addView(field("Untick what you want to keep. Swift will not clean those files again. Tap the eye to look at a file."), lp(l = 4, r = 4, b = 12))
+        val files = Tiles(plan, keep) { update() }
+        val grid = android.widget.ListView(ctx).apply {
+            divider = null
             isVerticalScrollBarEnabled = false
             selector = ColorDrawable(Color.TRANSPARENT)
-            adapter = Tiles(plan, keep) { update() }
+            adapter = files
         }
         // As tall as its rows, but the whole panel stays under 82% of the screen.
         val tile = (host.root.width - dp(32) - dp(16)) / 3
-        val rows = (plan.size + 2) / 3
-        val tall = rows.toLong() * tile + (rows - 1L) * dp(8)
+        val tall = files.strips.toLong() * (tile + dp(8)) + files.names * dp(64).toLong()
         val cloud = Cloud.on(ctx)
         panel.addView(grid, lp(MATCH, minOf(tall, (host.root.height * 0.82f - dp(if (cloud) 228 else 170)).toLong()).toInt().coerceAtLeast(tile), b = 12))
         go.setOnClickListener {
@@ -193,14 +190,62 @@ class Sheets(private val host: MainActivity) : Kit(host) {
         show()
     }
 
-    private inner class Tiles(val l: List<Stock.Planned>, val keep: HashSet<String>, val changed: () -> Unit) : BaseAdapter() {
-        override fun getCount() = l.size
-        override fun getItem(p: Int) = l[p]
+    /** Pictures three in a row, then the other files with their names. */
+    private inner class Tiles(plan: List<Stock.Planned>, val keep: HashSet<String>, val changed: () -> Unit) : BaseAdapter() {
+        private val l: List<Stock.Planned>
+        private val lines: List<List<Stock.Planned>>
+        val strips: Int
+        val names: Int
+
+        init {
+            val (pics, others) = plan.partition { Thumbs.isImage(it.item.path) || Thumbs.isVideo(it.item.path) }
+            l = pics + others
+            val s = pics.chunked(3)
+            strips = s.size
+            names = others.size
+            lines = s + others.map { listOf(it) }
+        }
+
+        override fun getCount() = lines.size
+        override fun getItem(p: Int) = lines[p]
         override fun getItemId(p: Int) = p.toLong()
+        override fun getViewTypeCount() = 2
+        override fun getItemViewType(p: Int) = if (p < strips) 0 else 1
+        override fun isEnabled(p: Int) = false
 
         override fun getView(p: Int, old: View?, parent: ViewGroup?): View {
-            val x = l[p]
-            val sq = old as? SquareFrame ?: SquareFrame(ctx).apply {
+            if (p >= strips) return name(lines[p][0], old)
+            val row = old as? LinearLayout ?: LinearLayout(ctx).apply { setPadding(0, 0, 0, dp(8)) }
+            for (i in 0 until 3) {
+                val was = row.getChildAt(i)
+                val x = lines[p].getOrNull(i)
+                val v = if (x == null) was ?: SquareFrame(ctx) else tile(x, was)
+                v.visibility = if (x == null) View.INVISIBLE else View.VISIBLE
+                if (v !== was) { if (was != null) row.removeViewAt(i); row.addView(v, i, lp(0, WRAP, 1f, l = if (i > 0) 8 else 0)) }
+            }
+            return row
+        }
+
+        private inner class Name { val sign = Sign(this@Sheets); val check = CheckDot(ctx); val eye = mini(R.drawable.ic_eye) {}; val row = rowView(sign, "", "", listOf(eye, check)).also { it.sub.oneLine(); ripple(it.root); it.root.tag = this } }
+
+        private fun name(x: Stock.Planned, old: View?): View {
+            val h = old?.tag as? Name ?: Name()
+            h.sign.show(x.item) { notifyDataSetChanged() }
+            h.row.title.text = x.item.name
+            h.row.sub.text = lead(Ui.size(x.item.size), x.label, day(x.item.modified))
+            fun paint() {
+                h.check.checked = x.item.path !in keep
+                h.row.root.contentDescription = "${x.label}, ${x.item.name}, ${if (h.check.checked) "selected" else "kept"}"
+            }
+            paint()
+            h.row.root.setOnClickListener { if (!keep.remove(x.item.path)) keep.add(x.item.path); paint(); changed() }
+            h.eye.contentDescription = "Preview ${x.item.name}"
+            h.eye.setOnClickListener { host.view(l.map { it.item }, x.item, "Cleanup") }
+            return h.row.root
+        }
+
+        private fun tile(x: Stock.Planned, old: View?): View {
+            val sq = (old as? SquareFrame)?.takeIf { it.childCount > 0 } ?: SquareFrame(ctx).apply {
                 clipToOutline = true
                 addView(text("", 10f, Color.WHITE).apply { gravity = Gravity.CENTER; maxLines = 3; setPadding(dp(8), dp(28), dp(8), dp(24)) }, FrameLayout.LayoutParams(MATCH, MATCH))
                 addView(ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP }, FrameLayout.LayoutParams(MATCH, MATCH))

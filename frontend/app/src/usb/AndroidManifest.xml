@@ -13,5 +13,20 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+
+        <!-- Taps "Clear cache" on the phone's own page of an app (only after the user turns it on under
+             Accessibility). Not in the version for Google Play, which wants a declaration for it. -->
+        <service
+            android:name=".CacheHelper"
+            android:exported="true"
+            android:label="Swift cache cleaner"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/cache_helper" />
+        </service>
     </application>
 </manifest>
