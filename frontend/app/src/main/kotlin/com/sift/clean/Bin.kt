@@ -71,14 +71,13 @@ class Bin(private val from: Activity, val snack: Snack) {
         if (Engine.direct(from)) forever(can, what, gone, orTrash = { trash(can, what, gone, back) }) else trash(can, what, gone, back)
     }
 
-    /** Those that may be deleted; says why when there are none. Files of the camera are never deleted. */
+    /** Those that may be deleted; says why when there are none. */
     private fun able(files: List<Stock.Item>): List<Stock.Item>? {
-        val can = files.filter { !it.stays && Rules.folderKind(it.path) != Rules.CAMERA }
+        val can = files.filter { !it.stays }
         if (can.isEmpty()) snack.show(when {
             files.isEmpty() -> "Choose something first"
             files.all { it.cloud != null } -> if (files.size == 1) "This file is in the cloud, not on the phone." else "These files are in the cloud, not on the phone."
-            files.any { it.card && !it.camera } -> "Files on the SD card cannot go to the Trash."
-            else -> "Swift always keeps camera files. Use your Gallery to delete them."
+            else -> "Files on the SD card cannot go to the Trash."
         })
         return can.ifEmpty { null }
     }
@@ -104,10 +103,12 @@ class Bin(private val from: Activity, val snack: Snack) {
         val can = able(files) ?: return
         val risky = can.count { it.read == WaAuto.Read.IMPORTANT }
         val unread = can.count { it.read == WaAuto.Read.NOT_YET }
+        val camera = can.count { it.camera }
         val b = AlertDialog.Builder(from)
             .setTitle(if (can.size == 1) "Delete forever?" else "Delete ${Ui.count(can.size, "file")} forever?")
             .setMessage(
                 (if (can.size == 1) "${can[0].name}, ${Ui.size(can[0].size)}," else Ui.size(can.sumOf { it.size })) + " will be deleted from the phone for good. This cannot be undone." +
+                    (if (camera == 0) "" else "\n\n${if (can.size == 1) "It was" else "$camera of them were"} taken with the camera.") +
                     (if (risky == 0) "" else "\n\n${if (can.size == 1) "This looks" else "$risky of them look"} like an ID card, an important paper or a photo of a person.") +
                     if (unread == 0) "" else "\n\nThe AI has not read ${if (can.size == 1) "it" else "$unread of them"} yet, so Swift cannot tell if ${if (unread == 1) "it is" else "they are"} important.",
             )
@@ -162,8 +163,6 @@ class PickBar(private val from: Activity, /** Asked for at the first tap: made e
         fun reload()
         /** Why nothing can be deleted at the moment. */
         fun wait(): String? = null
-        /** Everything there is on the page is ticked, without a search: then only the cloud is offered. */
-        fun whole(): Boolean = false
     }
 
     private val bin: Bin get() = bins()
@@ -193,10 +192,9 @@ class PickBar(private val from: Activity, /** Asked for at the first tap: made e
         val l = picked()
         val can = l.filter { !it.stays }
         val out = ArrayList<Pill>()
-        val up = Cloud.offers(from, l)
-        if (up) out.add(Pill(Cloud.label(l), R.drawable.ic_cloud) { picked().let { Cloud.send(from, it, say) } })
+        if (Cloud.offers(from, l)) out.add(Pill(Cloud.label(l), R.drawable.ic_cloud) { picked().let { Cloud.send(from, it, say) } })
         else if (l.any { it.cloud != null }) out.add(Pill(Cloud.backLabel(l), R.drawable.ic_phone) { Cloud.restore(from, picked().mapNotNull { it.cloud }, say) })
-        if (can.isNotEmpty() && !(up && l.size > 1 && page.whole())) out.add(Pill("Delete · ${kit.fmt(can.size)}", R.drawable.ic_trash, red = true, hold = { ready { bin.forever(picked(), what(), { page.gone(it.paths) }) } }) {
+        if (can.isNotEmpty()) out.add(Pill("Delete · ${kit.fmt(can.size)}", R.drawable.ic_trash, red = true, hold = { ready { bin.forever(picked(), what(), { page.gone(it.paths) }) } }) {
             ready { bin.delete(picked(), what(), { page.gone(it.paths) }, page::back) }
         })
         pills.show(out)

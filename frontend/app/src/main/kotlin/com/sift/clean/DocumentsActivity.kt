@@ -189,7 +189,6 @@ class DocumentsActivity : Activity(), PickBar.Page {
     override fun back(paths: Set<String>) = show(Bin.with(all, before, paths) { it.doc.path })
     override fun paint(back: CloudAway) { all = Cloud.plus(all, back.docs) { it.doc.path }; applyFilter() }
     override fun reload() = load()
-    override fun whole() = wantKind == null && find.text.isBlank() && here().all { it.doc.path in selected }
     override fun wait() = if (Docs.isRunning()) "Wait until sorting is done, or tap Stop" else null
 
     private fun selectionChanged() {

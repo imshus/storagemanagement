@@ -135,7 +135,7 @@ class Sheets(private val host: MainActivity) : Kit(host) {
         panel.addView(field("What to delete (select one or more)"), lp(l = 4, b = 6))
         panel.addView(what, lp(b = 6))
         panel.addView(link("Select everything") { what.chooseAll(); update() }, lp(WRAP, WRAP, b = 6))
-        panel.addView(field("Camera photos and videos always stay. " + if (Engine.direct(ctx)) "The files are deleted for good, without the Trash." else "Files stay in the Trash for 7 days, where you can restore them."), lp(l = 4, r = 4, b = 14))
+        panel.addView(field("Camera photos and videos stay: open them and tick the ones to delete. " + if (Engine.direct(ctx)) "The files are deleted for good, without the Trash." else "Files stay in the Trash for 7 days, where you can restore them."), lp(l = 4, r = 4, b = 14))
         go.setOnClickListener {
             val l = files()
             val one = what.chosen().singleOrNull()?.let { Stock.fullName(parts[it]) }
@@ -174,12 +174,20 @@ class Sheets(private val host: MainActivity) : Kit(host) {
         val tile = (host.root.width - dp(32) - dp(16)) / 3
         val rows = (plan.size + 2) / 3
         val tall = rows.toLong() * tile + (rows - 1L) * dp(8)
-        panel.addView(grid, lp(MATCH, minOf(tall, (host.root.height * 0.82f - dp(170)).toLong()).toInt().coerceAtLeast(tile), b = 12))
+        val cloud = Cloud.on(ctx)
+        panel.addView(grid, lp(MATCH, minOf(tall, (host.root.height * 0.82f - dp(if (cloud) 228 else 170)).toLong()).toInt().coerceAtLeast(tile), b = 12))
         go.setOnClickListener {
             val (kept, on) = plan.partition { it.item.path in keep }
             close()
             host.move(on.map { it.item }, if (on.all { it.item.kind in Rules.TRASHABLE }) "Photos" else "Cleanup", kept.map { it.item })
         }
+        if (cloud) panel.addView(button("Move to cloud instead") {
+            val (kept, on) = plan.partition { it.item.path in keep }
+            if (on.isEmpty()) host.toast("Choose something first") else Cloud.send(host, on.map { it.item }, { host.toast(it) }) {
+                close()
+                if (kept.isNotEmpty()) host.work({ Engine.keep(host, kept.map { it.item }) }) { host.refresh() }
+            }
+        }, lp(b = 10))
         panel.addView(go)
         update()
         show()

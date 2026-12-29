@@ -179,5 +179,4 @@ class PhotosActivity : Activity(), PhotoGrid.Page, PickBar.Page {
     override fun back(paths: Set<String>) { all = Bin.with(all, before, paths) { it.path }; applyFilter() }
     override fun paint(back: CloudAway) { all = Cloud.plus(all, back.photos) { it.path }; applyFilter() }
     override fun reload() = load()
-    override fun whole() = wantGroup == null && find.text.isBlank() && allTicked()
 }

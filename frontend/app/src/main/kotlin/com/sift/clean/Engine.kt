@@ -264,9 +264,9 @@ object Engine {
         FILE_KINDS[cat] ?: Rules.TRASHABLE[cat] ?: Rules.PROTECTED_NAMES[cat] ?: Audio.KINDS[cat] ?: Docs.KINDS[cat]
             ?: FileGroups.UNTAGGED[cat] ?: when (cat) { Docs.UNSORTED -> "Document"; UNREAD -> "Not read by the AI yet"; UNREADABLE -> "Cannot be opened"; else -> cat }
 
-    /** Moves files chosen on the screen to the trash. The result can be undone with restoreItems. */
+    /** Moves files chosen on the screen to the trash, camera files too. The result can be undone with restoreItems. */
     fun moveChosen(ctx: Context, files: List<Pair<File, String>>, what: String): Batch {
-        val b = moveFiles(ctx, files)
+        val b = moveFiles(ctx, files, byHand = true)
         ServerSync.report(ctx, "trash", b.moved, b.bytes, b.failed, b.items.groupingBy { it.kind }.eachCount(), what = what)
         CleanLog.add("TRASH: moved ${b.moved} ($what), failed=${b.failed}")
         return b
@@ -282,7 +282,6 @@ object Engine {
         var bytes = 0L
         var failed = 0
         for ((f, kind) in files) {
-            if (Rules.folderKind(f.path) == Rules.CAMERA) continue // never deleted
             val len = f.length()
             if (f.isFile && f.delete()) { gone.add(TrashItem(f.path, f, kind, "")); bytes += len } else failed++
         }
@@ -455,8 +454,8 @@ object Engine {
         }
     }
 
-    /** Renames files into today's trash folder, writes the restore list, updates the gallery. */
-    private fun moveFiles(ctx: Context, files: List<Pair<File, String>>): Batch {
+    /** Renames files into today's trash folder, writes the restore list, updates the gallery. Camera files only go when a person chose them ([byHand]). */
+    private fun moveFiles(ctx: Context, files: List<Pair<File, String>>, byHand: Boolean = false): Batch {
         val day = dayStamp()
         val dayDir = File(trashRoot, day)
         val trashPath = trashRoot.canonicalPath
@@ -468,7 +467,7 @@ object Engine {
         val manifest = File(dayDir, "restore.tsv")
         for ((src, kind) in files) {
             if (src.canonicalPath.startsWith(trashPath)) continue
-            if (Rules.folderKind(src.path) == Rules.CAMERA) continue // camera photos and videos are never moved
+            if (!byHand && Rules.folderKind(src.path) == Rules.CAMERA) continue // the automatic clean never takes camera files
             if (!src.isFile || !ensureTrashDir(dayDir)) { failed++; continue }
             val dest = freeName(File(dayDir, src.name))
             if (src.renameTo(dest)) {

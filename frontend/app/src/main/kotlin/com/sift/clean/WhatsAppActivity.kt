@@ -276,7 +276,6 @@ class WhatsAppActivity : Activity(), PhotoGrid.Page, PickBar.Page {
     override fun back(paths: Set<String>) = show(Bin.with(all, before, paths) { it.path })
     override fun paint(back: CloudAway) = show(Cloud.plus(all, back.wa) { it.path })
     override fun reload() = load()
-    override fun whole() = type == null && from == null && find.text.isBlank() && allTicked()
 
     // --------------------------------------------------------------- data
 

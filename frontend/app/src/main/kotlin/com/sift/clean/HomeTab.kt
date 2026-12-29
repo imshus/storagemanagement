@@ -362,7 +362,7 @@ class HomeTab(private val host: MainActivity) : Kit(host), Tab {
             cloudRow = if (!Cloud.on(ctx)) null else row(more, badge(R.drawable.ic_cloud, Ui.ACCENT, Ui.SOFT), "Cloud", "", listOf(arrow())) { ctx.startActivity(Intent(ctx, CloudActivity::class.java)) }
             showCloud()
             val cam = s?.catalog?.count { it.isCamera } ?: 0
-            if (s == null || cam > 0) row(more, badge(R.drawable.ic_camera, Ui.GOOD), "Camera", if (s == null) "Never cleaned" else "${Ui.count(cam, "photo")} · never cleaned", listOf(arrow())) { host.openPhotos(Rules.CAMERA) }
+            if (s == null || cam > 0) row(more, badge(R.drawable.ic_camera, Ui.GOOD), "Camera", if (s == null) "Only deleted by you" else "${Ui.count(cam, "photo")} · only deleted by you", listOf(arrow())) { host.openPhotos(Rules.CAMERA) }
             row(more, badge(R.drawable.ic_photo, Ui.PHOTOS), "All photos", if (s == null) "By kind, with search in the text" else "${Ui.count(s.catalog.size, "photo")} · by kind, with search", listOf(arrow())) { host.openPhotos(null) }
             row(more, badge(R.drawable.ic_audio, Ui.AUDIO), "Audio by kind", "Auto delete per kind", listOf(arrow())) { host.go(MainActivity.Page.AUDIO_KINDS) }
             row(more, badge(R.drawable.ic_doc, Ui.DOCS), "Documents by kind", "Auto delete per kind", listOf(arrow())) { host.go(MainActivity.Page.DOC_KINDS) }

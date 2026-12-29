@@ -7,7 +7,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 
-/** One category in a list: icon, name, number of files, its share as a bar, its size, and a trash can for all of it. */
+/** One category in a list: icon, name, number of files, its share as a bar, its size, and the cloud and a trash can for all of it. */
 class GroupRow(private val kit: Kit, card: LinearLayout) {
     private val ctx = kit.ctx
     private val badge = kit.badge(R.drawable.ic_doc, Ui.ACCENT)
@@ -15,7 +15,9 @@ class GroupRow(private val kit: Kit, card: LinearLayout) {
     private val arrow = kit.arrow()
     private var clear: (() -> Unit)? = null
     private val bin = kit.bin("") { clear?.invoke() }
-    private val row = kit.rowView(badge, "", "", listOf(arrow, bin))
+    private var toCloud: Cloud.Act? = null
+    private val cloud = CloudMark(ctx).apply { layoutParams = kit.lp(kit.dp(36), kit.dp(44)); setOnClickListener { toCloud?.tap?.invoke() } }
+    private val row = kit.rowView(badge, "", "", listOf(cloud, arrow, bin))
     private val bar = View(ctx)
     private val rest = View(ctx)
     private val track = LinearLayout(ctx).apply { background = Ui.shape(ctx, Ui.LINE, 2); clipToOutline = true }
@@ -25,14 +27,16 @@ class GroupRow(private val kit: Kit, card: LinearLayout) {
         track.addView(bar, kit.lp(0, kit.MATCH, 1f))
         track.addView(rest, kit.lp(0, kit.MATCH, 0f))
         (row.title.parent as LinearLayout).addView(track, LinearLayout.LayoutParams(kit.MATCH, kit.dp(4)).apply { topMargin = kit.dp(6) })
-        row.root.addView(size, row.root.childCount - 2, kit.lp(kit.WRAP, kit.WRAP, l = 8))
+        row.root.addView(size, row.root.childCount - 3, kit.lp(kit.WRAP, kit.WRAP, l = 8))
         kit.ripple(row.root)
         card.addView(row.root)
     }
 
-    /** [share]: 0 to 1 of the biggest category; null = no bar. [clear] deletes all of it; null = it always stays. */
-    fun show(pic: Int, color: Int, name: String, sub: String, bytes: Long, share: Double?, clear: (() -> Unit)?, tap: () -> Unit) {
+    /** [share]: 0 to 1 of the biggest category; null = no bar. [clear] deletes all of it; null = it always stays. [toCloud]: the cloud button for all of it. */
+    fun show(pic: Int, color: Int, name: String, sub: String, bytes: Long, share: Double?, toCloud: Cloud.Act?, clear: (() -> Unit)?, tap: () -> Unit) {
         this.clear = clear
+        this.toCloud = toCloud
+        cloud.show(toCloud, "everything in $name")
         bin.contentDescription = "Delete all in $name"
         bin.visibility = if (clear == null) View.GONE else View.VISIBLE
         arrow.visibility = if (clear == null) View.VISIBLE else View.GONE
@@ -107,8 +111,9 @@ class GroupsTab(private val host: MainActivity) : Kit(host), Tab {
 
     private fun bind(h: GroupRow, g: Groups.Group) = h.show(
         g.icon, g.color, g.name,
-        Cloud.count(g.items.size, g.away.size) + if (g.id == "${Groups.KIND}:${Rules.CAMERA}") " · never cleaned" else if (g.card) " · not part of the phone's storage" else "",
+        Cloud.count(g.items.size, g.away.size) + if (g.id == "${Groups.KIND}:${Rules.CAMERA}") " · only deleted by you" else if (g.card) " · not part of the phone's storage" else "",
         g.bytes, if (g.card) null else g.bytes.toDouble() / max,
+        Cloud.button(host, g.items, g.away) { host.toast(it) },
         if (g.items.all { it.camera || it.card }) null else ({ host.askMove(g.items, Stock.fullName(key), all = true, name = g.name) }),
     ) { host.openGroup(key, g.id) }
 }

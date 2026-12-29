@@ -438,7 +438,6 @@ class AudioActivity : Activity(), PickBar.Page {
     override fun back(paths: Set<String>) { all = Bin.with(all, before, paths) { it.path }; applyFilter() }
     override fun paint(back: CloudAway) { all = Cloud.plus(all, back.clips) { it.path }; applyFilter() }
     override fun reload() = load()
-    override fun whole() = folder == null && find.text.isBlank() && here().all { it.path in selected }
 
     private fun selectionChanged() {
         val here = here()

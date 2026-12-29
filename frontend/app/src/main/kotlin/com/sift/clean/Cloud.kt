@@ -295,10 +295,25 @@ object Cloud {
     /** Null when the server has no cloud. */
     fun button(act: Activity, f: Stock.Item): Act? {
         val say = { m: String -> Toast.makeText(act, m, Toast.LENGTH_LONG).show() }
-        if (moves(f)) return Act(f.cloud != null, f.cloud != null, busy = true) { say(now?.let { "${it.doing.text} ${it.at} of ${it.of}, ${it.percent}%" } ?: "This file waits for its turn") }
+        if (moves(f)) return Act(f.cloud != null, f.cloud != null, busy = true) { say(where() ?: "This file waits for its turn") }
         val s = f.cloud ?: return if (offers(act, listOf(f))) Act(has(act, f), false) { send(act, listOf(f), say) } else null
         return Act(saved = true, far = true) { restore(act, listOf(s), say) }
     }
+
+    /**
+     * The cloud button of a whole category, next to its trash can and for the same files, so never for camera files.
+     * Green when nothing of it is left on the phone: then it brings everything in [away] back. Null: nothing to do.
+     */
+    fun button(act: Activity, here: List<Stock.Item>, away: List<Stock.Item>, say: (String) -> Unit): Act? {
+        if (moving.isNotEmpty() && (here.any(::moves) || away.any(::moves))) return Act(saved = false, far = false, busy = true) { say(where() ?: "These files wait for their turn") }
+        val go = here.filter { !it.stays && !it.camera }
+        if (go.isNotEmpty()) return if (offers(act, go)) Act(saved = false, far = false) { send(act, go, say) } else null
+        val back = if (here.isEmpty()) away.mapNotNull { it.cloud } else emptyList()
+        return if (back.isEmpty()) null else Act(saved = true, far = true) { restore(act, back, say) }
+    }
+
+    /** How far the running work is. */
+    private fun where() = now?.let { "${it.doing.text} ${it.at} of ${it.of}, ${it.percent}%" }
 
     /** "Move 3 to cloud" for a button. */
     fun label(files: List<Stock.Item>) = "Move to cloud · %,d".format(java.util.Locale.US, files.count(::canGo))
@@ -306,11 +321,11 @@ object Cloud {
     /** "To phone · 3". */
     fun backLabel(files: List<Stock.Item>) = "To phone · %,d".format(java.util.Locale.US, files.count { it.cloud != null })
 
-    /** Camera files and the memory card can be ticked for the cloud, and what is in the cloud to bring it back. */
+    /** The memory card can be ticked for the cloud, and what is in the cloud to bring it back. */
     fun canTick(ctx: Context, f: Stock.Item) = f.cloud != null || !f.stays || on(ctx)
 
-    /** What "Select all" takes: the files that can be deleted; where there are none, those for the cloud, and then those in it. */
-    fun tickAll(ctx: Context, l: List<Stock.Item>): List<Stock.Item> = l.filter { !it.stays }.ifEmpty { l.filter { it.cloud == null && on(ctx) } }.ifEmpty { l.filter { it.cloud != null } }
+    /** What "Select all" takes: the files that can be deleted, camera files only where there are no others; then those for the cloud, and then those in it. */
+    fun tickAll(ctx: Context, l: List<Stock.Item>): List<Stock.Item> = l.filter { !it.stays && !it.camera }.ifEmpty { l.filter { !it.stays } }.ifEmpty { l.filter { it.cloud == null && on(ctx) } }.ifEmpty { l.filter { it.cloud != null } }
 
     private var later: List<Stock.Item>? = null
     /** The files somebody chose before signing in. */

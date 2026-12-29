@@ -233,10 +233,9 @@ class CallsTab(private val host: MainActivity) : Kit(host), Tab {
 
     override fun dock(): List<Pill> {
         val on = if (open != null) listOfNotNull(person()) else people
-        val from = on.flatMap { it.clips }
         val sel = on.flatMap { it.clips + it.far }.filter { it.path in picked }
         if (sel.isEmpty()) return emptyList()
-        return host.tickedDock(sel.map(::item), "Call recordings", whole = open == null && from.all { it.path in picked }) { picked.removeAll(sel.map { it.path }.toSet()); update(); host.dockChanged() }
+        return host.tickedDock(sel.map(::item), "Call recordings") { picked.removeAll(sel.map { it.path }.toSet()); update(); host.dockChanged() }
     }
 
     companion object { private const val UNKNOWN = "\u0000unknown" }

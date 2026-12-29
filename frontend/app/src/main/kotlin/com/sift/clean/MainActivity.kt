@@ -598,14 +598,14 @@ class MainActivity : Activity() {
 
     /**
      * Deletes files with one tap: to the Trash, with Undo and without a question. With [all] files of a
-     * part or category, those that look important are kept (unless it has no others), and the message
-     * says so. Only without the Trash there is a question. [done] runs once they are on their way.
+     * part or category, camera files stay, those that look important are kept too (unless it has no others),
+     * and the message says so. Only without the Trash there is a question. [done] runs once they are on their way.
      * [what] is the part for the history, which also goes to the server; [name] is only shown (it can be
      * the name of a chat).
      */
     fun askMove(files: List<Stock.Item>, what: String, all: Boolean, name: String? = null, /** For good, whatever Settings say. */ forever: Boolean = false, done: () -> Unit = {}) {
-        val can = files.filter { !it.stays }
-        if (can.isEmpty()) return toast(if (files.isEmpty()) "Nothing to delete" else if (files.any { it.camera }) "Camera files are always kept" else "Files on the SD card cannot go to the Trash")
+        val can = files.filter { !it.stays && !(all && it.camera) }
+        if (can.isEmpty()) return toast(if (files.isEmpty()) "Nothing to delete" else if (files.any { it.camera }) "Tick camera files to delete them" else "Files on the SD card cannot go to the Trash")
         val normal = can.filter { it.read != WaAuto.Read.IMPORTANT }
         val risky = can.size - normal.size
         fun trash() {
@@ -618,8 +618,8 @@ class MainActivity : Activity() {
         if (risky > 0) msg.append("\n\n${Ui.count(risky, "file")} of these look like ID cards, important papers or photos of people.")
         val unread = can.count { it.read == WaAuto.Read.NOT_YET }
         if (unread > 0) msg.append("\n\nThe AI has not read ${Ui.count(unread, "file")} yet, so Swift cannot tell if they are important.")
-        val camera = files.count { it.camera && it.cloud == null }
-        if (camera > 0) msg.append("\n\n${Ui.count(camera, "camera file")} will stay.")
+        val camera = files.count { it.camera && !it.stays }
+        if (camera > 0) msg.append("\n\n${Ui.count(camera, "camera file")} ${if (all) "will stay" else if (camera == 1) "is among them" else "are among them"}.")
         AlertDialog.Builder(this)
             .setTitle((if (name != null) "$name: delete" else "Delete") + " ${if (all && can.size > 1) "all " else ""}${Ui.count(can.size, "file")} forever?")
             .setMessage(msg.toString())
@@ -633,17 +633,17 @@ class MainActivity : Activity() {
         if (Cloud.offers(this, files)) ({ Cloud.send(this, files, { toast(it) }, done) }) else null
 
     /**
-     * The buttons for ticked files: the cloud, and delete for those that may go (a long press deletes for good, after a question).
-     * [whole]: everything there is on the page is ticked; then only the cloud is offered, so one tap cannot empty it. [sent]: they are on their way.
+     * The buttons for ticked files: always the cloud next to delete, for those that may go (a long press deletes for good, after a question).
+     * [sent]: they are on their way.
      */
-    fun tickedDock(ticked: List<Stock.Item>, what: String, whole: Boolean = false, sent: () -> Unit): List<Pill> {
+    fun tickedDock(ticked: List<Stock.Item>, what: String, sent: () -> Unit): List<Pill> {
         val del = ticked.filter { !it.stays }
         val up = toCloud(ticked, sent)
         val far = ticked.mapNotNull { it.cloud }
         val out = ArrayList<Pill>()
         if (up != null) out.add(Pill(Cloud.label(ticked), R.drawable.ic_cloud, tap = up))
         else if (far.isNotEmpty()) out.add(Pill(Cloud.backLabel(ticked), R.drawable.ic_phone) { Cloud.restore(this, far, { toast(it) }, done = sent) })
-        if (del.isNotEmpty() && !(whole && up != null && ticked.size > 1)) out.add(Pill("Delete · ${kit.fmt(del.size)}", R.drawable.ic_trash, red = true, hold = { askMove(del, what, all = false, forever = true, done = sent) }) { askMove(del, what, all = false, done = sent) })
+        if (del.isNotEmpty()) out.add(Pill("Delete · ${kit.fmt(del.size)}", R.drawable.ic_trash, red = true, hold = { askMove(del, what, all = false, forever = true, done = sent) }) { askMove(del, what, all = false, done = sent) })
         return out
     }
 

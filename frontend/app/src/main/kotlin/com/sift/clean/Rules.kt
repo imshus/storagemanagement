@@ -22,7 +22,7 @@ object Rules {
     /** Cleaned automatically unless the user switches a kind off. */
     val AUTO = listOf("wishes_greeting", "god_religious", "meme_forward", "festival", "food", "nature")
 
-    /** Photos taken with the phone's camera (by folder, not by the AI). Sift never removes them. */
+    /** Photos taken with the phone's camera (by folder, not by the AI). The automatic clean never takes them; a person can delete them. */
     const val CAMERA = "camera"
     const val SCREENSHOT = "screenshot"
 

@@ -80,8 +80,8 @@ object Stock {
         val card: Boolean = FileGroups.onCard(path)
         val file: File get() = File(path)
         val name: String get() = path.substringAfterLast('/')
-        /** Cannot be deleted from the phone: a camera file, on the memory card, or not here at all. */
-        val stays: Boolean get() = camera || card || cloud != null
+        /** Cannot be deleted from the phone: on the memory card, or not here at all. Camera files can, but only one by one or ticked: never by a rule or with a whole category. */
+        val stays: Boolean get() = card || cloud != null
         /** The same file, on the phone again. Brought back on purpose, so the automatic clean leaves it alone. */
         fun here() = Item(path, size, modified, kind, seen, id, hash, who, camera, byMe, kept = true, read = read, tag = tag, chat = chat)
     }

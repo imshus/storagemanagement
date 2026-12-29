@@ -76,21 +76,37 @@ class KindsTab(private val host: MainActivity, private val docs: Boolean) : Kit(
         val (used, empty) = names.keys.partition { (all[it]?.first ?: 0) + (away[it] ?: 0) > 0 }
         for (k in used.sortedByDescending { (all[it]?.second ?: 0L) + both[it].orEmpty().sum() } + if (showEmpty) empty else emptyList()) {
             val (n, bytes) = all[k] ?: (0 to 0L)
-            row(l, badge(if (docs) R.drawable.ic_doc else R.drawable.ic_audio, if (docs) Ui.DOCS else Ui.AUDIO), names[k] ?: k, Cloud.count(n, away[k] ?: 0) + if (n > 0) " · ${Ui.size(bytes)}" else "", listOfNotNull(clear(k, n), toggle(k))) { open(k) }.title.apply { isSingleLine = false; maxLines = 2 }
+            row(l, badge(if (docs) R.drawable.ic_doc else R.drawable.ic_audio, if (docs) Ui.DOCS else Ui.AUDIO), names[k] ?: k, Cloud.count(n, away[k] ?: 0) + if (n > 0) " · ${Ui.size(bytes)}" else "", listOfNotNull(cloud(k), clear(k, n), toggle(k))) { open(k) }.title.apply { isSingleLine = false; maxLines = 2 }
         }
         val left = all[Docs.UNSORTED]?.first ?: 0
-        if (docs && left > 0) row(l, badge(R.drawable.ic_dots, Ui.OTHER, Ui.SOFT), "Not sorted yet", "${Ui.count(left, "file")} the AI has not read", listOfNotNull(clear(Docs.UNSORTED, left), arrow())) { open(Docs.UNSORTED) }
+        if (docs && left > 0) row(l, badge(R.drawable.ic_dots, Ui.OTHER, Ui.SOFT), "Not sorted yet", "${Ui.count(left, "file")} the AI has not read", listOfNotNull(cloud(Docs.UNSORTED), clear(Docs.UNSORTED, left), arrow())) { open(Docs.UNSORTED) }
         if (l.childCount == 0) l.addView(none(if (docs) "No documents on this phone" else "No audio on this phone"))
         if (empty.isNotEmpty()) body.addView(link(if (showEmpty) "Hide empty categories" else "Show ${Ui.count(empty.size, "empty category", "empty categories")}") { showEmpty = !showEmpty; update() }, lp(l = 4, b = 6))
         body.addView(button(if (docs) "All documents" else "All audio") { open(null) }, lp(t = 4))
     }
 
+    /** The files of one kind on the phone. */
+    private fun files(kind: String): List<Stock.Item> = host.snap?.let { s ->
+        if (docs) s.docs.filter { it.kind == kind }.map { Stock.ofDoc(it) } else s.clips.filter { it.kind == kind }.map { Stock.ofClip(it) }
+    }.orEmpty()
+
+    /** And those that are only in the cloud. */
+    private fun away(kind: String): List<Stock.Item> =
+        if (docs) Cloud.away.docs.filter { it.kind == kind }.map { Stock.ofDoc(it, cloud = Cloud.far(it.doc.path)) }
+        else Cloud.away.clips.filter { it.kind == kind }.map { Stock.ofClip(it, cloud = Cloud.far(it.path)) }
+
+    /** The cloud button of one kind. */
+    private fun cloud(kind: String): View? = Cloud.button(host, files(kind), away(kind)) { host.toast(it) }?.let { act ->
+        CloudMark(ctx).apply {
+            layoutParams = lp(dp(36), dp(44))
+            show(act, "everything in ${Engine.kindName(kind)}")
+            setOnClickListener { act.tap() }
+        }
+    }
+
     /** The trash can of one kind. */
     private fun clear(kind: String, n: Int): View? = if (n == 0) null else Engine.kindName(kind).let { name ->
-        bin("all in $name") {
-            val s = host.snap ?: return@bin
-            host.askMove(if (docs) s.docs.filter { it.kind == kind }.map { Stock.ofDoc(it) } else s.clips.filter { it.kind == kind }.map { Stock.ofClip(it) }, title, all = true, name = if (kind == Docs.UNSORTED) "Not sorted yet" else name)
-        }
+        bin("all in $name") { host.askMove(files(kind), title, all = true, name = if (kind == Docs.UNSORTED) "Not sorted yet" else name) }
     }
 
     private fun open(kind: String?) {

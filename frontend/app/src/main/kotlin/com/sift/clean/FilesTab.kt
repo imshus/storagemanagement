@@ -138,7 +138,7 @@ class FilesTab(private val host: MainActivity) : Kit(host), Tab {
         h.swipe.bind(f.path, f.name, Cloud.button(host, f), if (f.stays) null else ({ delete(f) }))
         h.name.text = f.name
         val tickable = Cloud.canTick(ctx, f)
-        h.sub.text = lead(Ui.size(f.size), day(f.modified), if (f.cloud != null) "in the cloud" else if (!f.stays) null else if (f.camera) "always kept" else "SD card", f.who)
+        h.sub.text = lead(Ui.size(f.size), day(f.modified), if (f.cloud != null) "in the cloud" else if (f.card) "SD card" else if (f.camera) "camera" else null, f.who)
         // A video gets a larger picture, with its play mark even when there is no picture of it.
         val video = Thumbs.isVideo(f.path)
         val side = dp(if (video) 52 else 32)
@@ -159,11 +159,11 @@ class FilesTab(private val host: MainActivity) : Kit(host), Tab {
         val tick = h.check.parent as View
         tick.visibility = if (tickable) View.VISIBLE else View.INVISIBLE
         h.kept.visibility = if (tickable) View.GONE else View.VISIBLE
-        h.kept.text = if (f.camera) "Kept" else "SD card"
-        h.kept.setTextColor(if (f.camera) Ui.GOOD else Ui.MUTED)
+        h.kept.text = "SD card"
+        h.kept.setTextColor(Ui.MUTED)
         h.root.contentDescription = "${f.name}, ${Ui.size(f.size)}"
         fun pick() {
-            if (!tickable) return host.toast(if (f.camera) "Camera files are always kept" else "Files on the SD card cannot go to the Trash")
+            if (!tickable) return host.toast("Files on the SD card cannot go to the Trash")
             h.check.pop = true
             tick(listOf(f), f.path !in picked)
         }
@@ -175,6 +175,6 @@ class FilesTab(private val host: MainActivity) : Kit(host), Tab {
 
     /** Only for ticked files, like in a gallery: with nothing ticked no tap here can delete anything. */
     override fun dock(): List<Pill> = list.items.filter { it.path in picked }.let { l ->
-        if (l.isEmpty()) emptyList() else host.tickedDock(l, Stock.fullName(key), whole = group == null && allTicked()) { picked.clear(); pickedChanged() }
+        if (l.isEmpty()) emptyList() else host.tickedDock(l, Stock.fullName(key)) { picked.clear(); pickedChanged() }
     }
 }

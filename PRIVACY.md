@@ -1,6 +1,6 @@
 # Swift: Privacy Policy
 
-Last updated: 28 December 2026
+Last updated: 29 December 2026
 
 Swift ("the app") helps you clean your Android phone: it sorts photos, documents and audio, and moves the ones you choose to a trash folder on your phone. This policy explains what the app reads, what it sends, and what is kept.
 
@@ -66,7 +66,7 @@ To sort photos and documents, the server sends the reduced photo or the masked d
 - It does not upload WhatsApp messages, contacts or the list of your apps. It does not upload your audio, call recordings, videos or WhatsApp files unless you send them with Move to cloud. (Photos and documents in WhatsApp folders are sorted by the AI like other photos and documents, as described above.)
 - It does not send anything from your Google account to our server or to the AI.
 - It uninstalls an app only when you ask for it and confirm Android's own question.
-- It never deletes photos taken with the phone's camera (they leave the phone only when you move them to the cloud), and the automatic clean never moves photos the AI recognises as ID cards or documents. It moves personal photos only from WhatsApp chats where you switch on auto delete.
+- It deletes photos and videos taken with the phone's camera only when you choose them yourself; the automatic clean never takes them. The automatic clean also never moves photos the AI recognises as ID cards or documents. It moves personal photos only from WhatsApp chats where you switch on auto delete.
 
 ## Automatic clean
 
