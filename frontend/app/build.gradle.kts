@@ -36,8 +36,8 @@ android {
         applicationId = "com.sift.clean"
         minSdk = 26
         targetSdk = 36
-        versionCode = 50
-        versionName = "4.0"
+        versionCode = 52
+        versionName = "4.0.2"
         buildConfigField("String", "BACKEND_URL", "\"$backendUrl\"")
     }
 
@@ -48,23 +48,27 @@ android {
     //          (India fraud protection).
     //  share = without both, so it installs from WhatsApp or Files. Names come from chat import.
     //  play  = for Google Play (bundlePlayRelease): with the reader, without the cache helper, for
-    //          which Play wants a declaration and a video.
+    //          which Play wants a declaration and a video, and without "Allow cleaning" on the Google
+    //          page until Google has checked the app (see Google.cleans).
     flavorDimensions += "install"
     productFlavors {
         create("usb") {
             dimension = "install"
             versionNameSuffix = "-usb"
+            buildConfigField("boolean", "GOOGLE_CLEANING", "true")
             buildConfigField("boolean", "WA_READER", "true")
             buildConfigField("boolean", "CACHE_HELPER", "true")
         }
         create("share") {
             dimension = "install"
             versionNameSuffix = "-share"
+            buildConfigField("boolean", "GOOGLE_CLEANING", "true")
             buildConfigField("boolean", "WA_READER", "false")
             buildConfigField("boolean", "CACHE_HELPER", "false")
         }
         create("play") {
             dimension = "install"
+            buildConfigField("boolean", "GOOGLE_CLEANING", "false")
             buildConfigField("boolean", "WA_READER", "true")
             buildConfigField("boolean", "CACHE_HELPER", "false")
         }

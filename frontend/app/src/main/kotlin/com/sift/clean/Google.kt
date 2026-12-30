@@ -74,6 +74,11 @@ object Google {
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("google", Context.MODE_PRIVATE)
     private fun granted(ctx: Context): Set<String> = prefs(ctx).getStringSet("access", null).orEmpty()
     fun isOn(ctx: Context) = granted(ctx).isNotEmpty()
+    /**
+     * May Swift ask for the access to clean? Not in the version for Google Play until Google has checked the app: its rules
+     * keep that access out of a public app before, and only 100 people in all can give it, counted for good.
+     */
+    val cleans: Boolean get() = BuildConfig.GOOGLE_CLEANING
     fun email(ctx: Context): String? = prefs(ctx).getString("email", null)
     /** The user may have allowed only to see the storage, only Drive or only Gmail. */
     fun can(ctx: Context, access: String) = access in granted(ctx)
@@ -103,9 +108,12 @@ object Google {
             .addOnFailureListener(act) { failed(it, say) }
     }
 
+    /** Google does not say why its page was closed: by the user, or because it let the account in no further. */
+    private const val LEFT = "Not connected: Google's page was closed before the last step"
+
     /** The user has answered on Google's page. */
     fun answered(act: Activity, data: Intent?, say: (String) -> Unit) {
-        if (data == null) return say("Not connected") // Back was pressed
+        if (data == null) return say(LEFT) // Back was pressed
         try {
             connected(act, Identity.getAuthorizationClient(act).getAuthorizationResultFromIntent(data), say)
         } catch (e: ApiException) { failed(e, say) }
@@ -127,7 +135,7 @@ object Google {
         say(
             when {
                 code == CommonStatusCodes.DEVELOPER_ERROR || e.message.orEmpty().contains("console", ignoreCase = true) -> "Swift is not registered at Google yet, so it cannot connect"
-                code == CommonStatusCodes.CANCELED -> "Not connected"
+                code == CommonStatusCodes.CANCELED -> LEFT
                 code == CommonStatusCodes.NETWORK_ERROR -> "No connection to Google. Try again"
                 else -> "Google did not connect. Is Google Play services up to date?"
             },

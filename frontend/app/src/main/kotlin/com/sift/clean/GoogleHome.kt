@@ -13,7 +13,8 @@ import android.widget.Toast
 /**
  * The third page of Home: the storage of the user's Google account, and under it what can be cleaned there. It works in
  * steps, so that somebody whom Google does not let in still gets on: first Google's own pages, which need no connection;
- * then the light access that only shows what fills the account; then the access to clean from here.
+ * then the light access that only shows what fills the account; then the access to clean from here. The last step is left
+ * out where Swift may not ask for it ([Google.cleans]): there Google's own pages do the cleaning.
  */
 class GoogleHome(private val host: MainActivity) : Kit(host) {
     private val off = column()
@@ -32,7 +33,7 @@ class GoogleHome(private val host: MainActivity) : Kit(host) {
         shadow(off)
         off.addView(badge(R.drawable.ic_drive, Ui.ACCENT, Ui.SOFT), LinearLayout.LayoutParams(dp(56), dp(56)).apply { bottomMargin = dp(16) })
         off.addView(text("Clean your Google storage", 18f).apply { typeface = Ui.serif(); gravity = Gravity.CENTER })
-        off.addView(text("See what fills your 15 GB, then delete large files, mails with large attachments and old promotions from here.", 13f, Ui.MUTED).apply { gravity = Gravity.CENTER }, lp(t = 6, b = 18))
+        off.addView(text(if (Google.cleans) "See what fills your 15 GB, then delete large files, mails with large attachments and old promotions from here." else "See what fills your 15 GB, then free up space on Google's own pages.", 13f, Ui.MUTED).apply { gravity = Gravity.CENTER }, lp(t = 6, b = 18))
         off.addView(button("Connect Google account", Style.PRIMARY) { connect() })
         card.addView(off, FrameLayout.LayoutParams(MATCH, WRAP))
         card.addView(storage.view, FrameLayout.LayoutParams(MATCH, WRAP))
@@ -59,7 +60,7 @@ class GoogleHome(private val host: MainActivity) : Kit(host) {
             fill()
             rows()
         } else {
-            below.addView(text("Swift first asks only to see how full your storage is. The connection stays on this phone: your files and mails never go to our server, and you can end it at any time.", 13f, Ui.MUTED), lp(l = 8, t = 14, r = 8))
+            below.addView(text((if (Google.cleans) "Swift first asks only" else "Swift asks only") + " to see how full your storage is. The connection stays on this phone: your files and mails never go to our server, and you can end it at any time.", 13f, Ui.MUTED), lp(l = 8, t = 14, r = 8))
             pages("Clean without connecting")
             help()
         }
@@ -81,8 +82,12 @@ class GoogleHome(private val host: MainActivity) : Kit(host) {
         )
     }
 
-    /** A part whose cleaning is not allowed yet asks for that first. */
-    private fun open(p: Google.Part) = if (may(p.access)) host.openGoogle(p) else connect(p.access)
+    /** A part whose cleaning is not allowed yet asks for that first, or opens Google's page for it. */
+    private fun open(p: Google.Part) = when {
+        may(p.access) -> host.openGoogle(p)
+        Google.cleans -> connect(p.access)
+        else -> web(if (p == Google.Part.FILES) LARGEST else SPACE)
+    }
 
     private fun rows() {
         if (Google.problem != null || Google.ended) {
@@ -96,17 +101,17 @@ class GoogleHome(private val host: MainActivity) : Kit(host) {
             head(below, "Clean Google", if (Google.loading) text("Reading…", 13f, Ui.MUTED) else link("Read again") { Google.load(ctx, now = true) })
             val l = list(below)
             for (p in Google.Part.entries) if (may(p.access)) part(l, p)
-            if (!drive) row(l, badge(R.drawable.ic_drive, Ui.MUTED), "Google Drive", "Not allowed yet", listOf(pill("Allow") { connect(GoogleApi.DRIVE_ACCESS) }))
-            if (!mail) row(l, badge(R.drawable.ic_mail, Ui.MUTED), "Gmail", "Not allowed yet", listOf(pill("Allow") { connect(GoogleApi.MAIL_ACCESS) }))
+            if (!drive && Google.cleans) row(l, badge(R.drawable.ic_drive, Ui.MUTED), "Google Drive", "Not allowed yet", listOf(pill("Allow") { connect(GoogleApi.DRIVE_ACCESS) }))
+            if (!mail && Google.cleans) row(l, badge(R.drawable.ic_mail, Ui.MUTED), "Gmail", "Not allowed yet", listOf(pill("Allow") { connect(GoogleApi.MAIL_ACCESS) }))
             below.addView(text("What you delete goes to Google's own Trash for 30 days. Its space is free when that Trash is emptied.", 12f, Ui.MUTED), lp(l = 4, r = 4, b = 4))
-        } else {
+        } else if (Google.cleans) {
             val c = card(below.also { it.addView(View(ctx), lp(MATCH, dp(14))) })
             c.addView(text("Clean from here too", 15f, weight = 700))
             c.addView(text("Swift then finds large files, mails with large attachments and old promotions. Google asks you once more; tick every box there.", 13f, Ui.MUTED), lp(t = 2, b = 12))
             c.addView(button("Allow cleaning", Style.PRIMARY) { connect(GoogleApi.DRIVE_ACCESS, GoogleApi.MAIL_ACCESS) })
         }
-        pages("At Google itself")
-        if (stuck || !drive || !mail) help()
+        pages(if (Google.cleans) "At Google itself" else "Clean at Google")
+        if (stuck || Google.cleans && !(drive && mail)) help()
         val who = Google.email(ctx) ?: "Google account"
         val first = text(who.take(1).uppercase(), 16f, Ui.ACCENT, 700).apply { gravity = Gravity.CENTER; background = Ui.shape(ctx, Ui.SOFT, 10) }
         below.addView(View(ctx), lp(MATCH, dp(14)))
@@ -130,8 +135,8 @@ class GoogleHome(private val host: MainActivity) : Kit(host) {
     private fun pages(title: String) {
         head(below, title)
         val l = list(below)
-        row(l, badge(R.drawable.ic_cloud, Ui.ACCENT, Ui.SOFT), "Free up space", "Drive, Gmail and Photos on one page", listOf(arrow())) { web("https://one.google.com/storage/management") }
-        if (!may(GoogleApi.DRIVE_ACCESS)) row(l, badge(Google.Part.FILES.icon, Google.Part.FILES.color), "Largest files in Drive", "Opens Drive, the largest first", listOf(arrow())) { web("https://drive.google.com/drive/quota") }
+        row(l, badge(R.drawable.ic_cloud, Ui.ACCENT, Ui.SOFT), "Free up space", "Drive, Gmail and Photos on one page", listOf(arrow())) { web(SPACE) }
+        if (!may(GoogleApi.DRIVE_ACCESS)) row(l, badge(Google.Part.FILES.icon, Google.Part.FILES.color), "Largest files in Drive", "Opens Drive, the largest first", listOf(arrow())) { web(LARGEST) }
         if (!may(GoogleApi.MAIL_ACCESS)) row(l, badge(Google.Part.MAILS.icon, Google.Part.MAILS.color), "Mails with large files", "Opens Gmail. Paste the search there", listOf(arrow())) { mails() }
         row(l, badge(R.drawable.ic_photo, Ui.PHOTOS), "Google Photos", "Only Google's own app can clean it", listOf(arrow())) { photos() }
     }
@@ -153,17 +158,12 @@ class GoogleHome(private val host: MainActivity) : Kit(host) {
             more.addView(text(title, 13.5f, weight = 700), lp(t = 12))
             more.addView(text(words, 13f, Ui.MUTED), lp(t = 2))
         }
-        say("“Access blocked”", "Until Google has checked Swift, it lets in only addresses that are on Swift's test list. Send your Google address to the person who gave you Swift. Once it is on the list, connect again.")
-        more.addView(pill("Send my address") { send() }, lp(WRAP, WRAP, t = 8))
-        say("“Google hasn't verified this app”", "Google shows this for every new app it has not checked yet. If you trust Swift, tap Advanced and then Go to Swift.")
-        say("It wants to connect again after a week", "Google ends the connection of test addresses after 7 days. Connect again, nothing is lost.")
+        say("Not connected", "Google's page was closed before the last step. Connect again and go on until you have tapped Continue or Allow at the end.")
+        if (Google.cleans) say("“Google hasn't verified this app”", "Google shows this when Swift asks for cleaning, because it has not checked Swift yet. If you trust Swift, tap Advanced and then Go to Swift.")
+        if (Google.cleans) say("“Access blocked” or “This app is blocked”", "Connecting is open to every private Google account. Until Google has checked Swift, only a limited number of people can allow cleaning. If Google stops you there, use Google's own pages on this screen. They always work.")
+        say("It asks to connect again", "Google ended the connection, for example after you changed your password. Connect again, nothing is lost.")
         say("A work or school account", "Its administrator can block other apps. Use your private Google account.")
     }
-
-    /** A message to whoever keeps the test list; the user chooses to whom and through which app, and types the address. */
-    private fun send() = try {
-        ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "Please add my Google address to the test list of Swift: ${Google.email(ctx).orEmpty()}"), "Send my address"))
-    } catch (_: Exception) { host.toast("No app to send it with") }
 
     private fun leave() = Google.disconnect(ctx) { ok ->
         if (!host.isDestroyed) host.toast(if (ok) "Google account disconnected" else "Disconnected here. To be sure, remove Swift at myaccount.google.com too")
@@ -182,5 +182,12 @@ class GoogleHome(private val host: MainActivity) : Kit(host) {
     private fun photos() {
         Toast.makeText(ctx, "Tap your picture, Photos settings, Backup, Manage storage", Toast.LENGTH_LONG).show()
         web("https://photos.google.com/")
+    }
+
+    private companion object {
+        /** Google's page for everything that fills the account, its trash too. */
+        const val SPACE = "https://one.google.com/storage/management"
+        /** Drive with the largest files first. */
+        const val LARGEST = "https://drive.google.com/drive/quota"
     }
 }

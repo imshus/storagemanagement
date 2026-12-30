@@ -2,6 +2,15 @@
 
 Every version of the app and every change of the design is written down here, the newest first. When something changes, add it at the top in the same commit.
 
+## App 4.0.2 (code 52), 2026-12-30
+
+- Google Play version only: "Allow cleaning" is left out until Google has checked the app. Google keeps that access out of public apps before its check, and only 100 people in total can give it. Connecting still shows how full the account is; a tap on a part opens Google's own page for it. The other two versions stay as they are.
+
+## App 4.0.1 (code 51), 2026-12-30
+
+- Google page, "Google does not let you in?": there is no test list and no weekly reconnecting any more, so both texts and "Send my address" are gone. The help now explains the warning page, a block and the limit on cleaning.
+- When Google's page closes too early, Swift says so instead of only "Not connected".
+
 ## Google: open for every account, 2026-12-30
 
 - The Google project is **In production**. Connecting no longer needs a place on the test list. Allow cleaning still shows Google's warning page, and until Google has verified the app it works for 100 people in total; the five former testers are counted.
