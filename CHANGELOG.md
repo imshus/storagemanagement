@@ -2,6 +2,11 @@
 
 Every version of the app and every change of the design is written down here, the newest first. When something changes, add it at the top in the same commit.
 
+## Google: open for every account, 2026-12-30
+
+- The Google project is **In production**. Connecting no longer needs a place on the test list. Allow cleaning still shows Google's warning page, and until Google has verified the app it works for 100 people in total; the five former testers are counted.
+- The home page and the privacy policy that Google asks for are on GitHub Pages (branch `gh-pages`) until the server serves them. `npm run static-pages` in `backend` writes these copies.
+
 ## Server: home page, 2026-12-30
 
 The public home page describes the Google connection as app 4.0 does it: connecting first, cleaning as a second step.

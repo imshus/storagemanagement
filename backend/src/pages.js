@@ -100,11 +100,22 @@ const foot = (who, mail) => `<footer>${esc(who)} · <a href="mailto:${esc(mail)}
 </html>
 `;
 
+function bodies(developer, email) {
+  const policy = readFileSync(POLICY, 'utf8').replace('[Company or developer name]', () => developer).replace('[contact email]', () => email);
+  return { '/': home(developer, email), '/privacy': page(`${APP}: privacy policy`, `What the ${APP} app reads, what it sends and what is kept.`, toHtml(policy)) + foot(developer, email) };
+}
+
+/** The same pages as plain files, for a host that keeps them in a folder (GitHub Pages): the links between them are relative. */
+export function staticPages({ developer, email }) {
+  const html = bodies(developer, email);
+  const links = (body, start, policy) => body.replaceAll('href="/privacy"', `href="${policy}"`).replaceAll('href="/"', `href="${start}"`);
+  return { 'index.html': links(html['/'], './', 'privacy/'), 'privacy/index.html': links(html['/privacy'], '../', './') };
+}
+
 /** The routes of the pages; none while the name or the address is missing. */
 export function createPages({ developer, email } = {}) {
   if (!developer || !email) return {};
-  const policy = readFileSync(POLICY, 'utf8').replace('[Company or developer name]', () => developer).replace('[contact email]', () => email);
-  const html = { '/': home(developer, email), '/privacy': page(`${APP}: privacy policy`, `What the ${APP} app reads, what it sends and what is kept.`, toHtml(policy)) + foot(developer, email) };
+  const html = bodies(developer, email);
   const answer = (body) => async (req, res) => {
     res.writeHead(200, {
       'content-type': 'text/html; charset=utf-8', 'content-length': Buffer.byteLength(body), 'cache-control': 'public, max-age=300',

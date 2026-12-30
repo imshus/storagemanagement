@@ -15,7 +15,8 @@
     "test": "node --test",
     "try": "node scripts/try-image.js",
     "cloud-key": "node -p \"crypto.randomBytes(32).toString('hex')\"",
-    "check-cloud": "node scripts/check-cloud.js"
+    "check-cloud": "node scripts/check-cloud.js",
+    "static-pages": "node scripts/static-pages.js"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1197.0",

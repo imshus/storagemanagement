@@ -74,7 +74,7 @@ All `/v1` calls except register need `Authorization: Bearer <token>`.
 | `GET /v1/stats` | Calls, tokens and dollars spent, per model |
 
 ### Public pages
-`GET /` says what the app is and why it asks for Google Drive and Gmail; `GET /privacy` is [PRIVACY.md](../PRIVACY.md) as a web page. Google wants both, on a domain of your own, before it opens the Google connection to everyone. They are off (404) until `APP_DEVELOPER` and `APP_CONTACT_EMAIL` are in `.env`; both values are shown to everyone.
+`GET /` says what the app is and why it asks for Google Drive and Gmail; `GET /privacy` is [PRIVACY.md](../PRIVACY.md) as a web page. Google wants both, on a domain of your own, before it opens the Google connection to everyone. They are off (404) until `APP_DEVELOPER` and `APP_CONTACT_EMAIL` are in `.env`; both values are shown to everyone. Until the live server serves them, copies are on GitHub Pages (branch `gh-pages`): with the same two values set, `npm run static-pages -- <folder>` writes them. Make them again whenever `PRIVACY.md` or `src/pages.js` changes.
 
 ### Calls behind the app screens
 

@@ -1,7 +1,7 @@
 // The public pages: off without a name and an address, otherwise complete and without placeholders.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createPages, toHtml } from '../src/pages.js';
+import { createPages, staticPages, toHtml } from '../src/pages.js';
 
 async function get(pages, route) {
   const out = {};
@@ -30,6 +30,16 @@ test('the policy is PRIVACY.md, with the name and address filled in', async () =
   assert.ok(!r.body.includes('**') && !r.body.includes('\u0000') && !/^(#|- )/m.test(r.body), 'Markdown is left');
   for (const want of ['<strong>Developer:</strong> Example &amp; Sons $&amp; Ltd', '<h2>Google account (optional)</h2>', 'https://developers.google.com/terms/api-services-user-data-policy']) assert.ok(r.body.includes(want), want);
   assert.equal((r.body.match(/<ul>/g) ?? []).length, (r.body.match(/<\/ul>/g) ?? []).length);
+});
+
+test('as plain files the pages are the same, and their links work in any folder', async () => {
+  const files = staticPages({ developer: 'Example & Sons $& Ltd', email: 'help@example.com' });
+  assert.deepEqual(Object.keys(files), ['index.html', 'privacy/index.html']);
+  for (const body of Object.values(files)) assert.ok(!/href="\//.test(body), 'a link to the top of the host is left');
+  assert.ok(files['index.html'].includes('href="privacy/"') && files['privacy/index.html'].includes('href="../"'));
+  const words = (html) => html.replace(/<[^>]+>/g, '');
+  assert.equal(words(files['index.html']), words((await get(on(), 'GET /')).body));
+  assert.equal(words(files['privacy/index.html']), words((await get(on(), 'GET /privacy')).body));
 });
 
 test('HEAD answers without a body', async () => {
